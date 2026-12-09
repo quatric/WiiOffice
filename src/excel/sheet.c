@@ -40,6 +40,7 @@ int ref_parse(const char *s, int *r, int *c)
 	if (!n) return -1;
 	if (*s == '$') s++;
 	if (!isdigit((unsigned char)*s)) return -1;
+	if (strspn(s, "0123456789") > 7) return -1;
 	int row = atoi(s);
 	while (isdigit((unsigned char)*s)) s++;
 	if (*s) return -1;
@@ -367,6 +368,11 @@ static Val range_val(int sheet, int r1, int c1, int r2, int c2)
 {
 	if (r1 > r2) { int t = r1; r1 = r2; r2 = t; }
 	if (c1 > c2) { int t = c1; c1 = c2; c2 = t; }
+	/* refs past the grid (e.g. A1:ZZ99999) must not index outside it */
+	if (r2 >= MAXR) r2 = MAXR - 1;
+	if (c2 >= MAXC) c2 = MAXC - 1;
+	if (r1 > r2) r1 = r2;
+	if (c1 > c2) c1 = c2;
 	if (rng_sp >= 64) rng_sp = 0;
 	rng_stack[rng_sp] = (Rng){ sheet, r1, c1, r2, c2 };
 	Val v; memset(&v, 0, sizeof v); v.t = V_RANGE; v.n = rng_sp++;

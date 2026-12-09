@@ -244,7 +244,7 @@ static void sx_end(void *ud, const char *el)
 	else if (!strcmp(l, "is")) x->in_is = 0;
 	else if (!strcmp(l, "c")) {
 		x->in_c = 0;
-		if (x->r < 0 || x->r >= MAXR || x->c >= MAXC) return;
+		if (x->r < 0 || x->r >= MAXR || x->c < 0 || x->c >= MAXC) return;
 		Cell *c = sheet_cell(x->sh, x->r, x->c, 1);
 		if (!c) return;
 		c->style = x->style;
@@ -615,7 +615,7 @@ int xlsx_save(const char *path)
 					if (v.t == V_STR || v.t == V_ERR) { buf_s(&sx, "<v>"); buf_esc(&sx, v.s, strlen(v.s)); buf_s(&sx, "</v>"); }
 					else if (v.t == V_NUM || v.t == V_BOOL) buf_f(&sx, "<v>%.15g</v>", v.n);
 					buf_s(&sx, "</c>");
-				} else if (x->type == V_NUM) buf_f(&sx, "><v>%.17g</v></c>", x->num);
+				} else if (x->type == V_NUM && isfinite(x->num)) buf_f(&sx, "><v>%.17g</v></c>", x->num);
 				else if (x->type == V_STR) { buf_s(&sx, " t=\"inlineStr\"><is><t xml:space=\"preserve\">"); buf_esc(&sx, x->text, strlen(x->text)); buf_s(&sx, "</t></is></c>"); }
 				else buf_s(&sx, "/>");
 			}
@@ -680,7 +680,8 @@ int csv_load(const char *path)
 	book_reset();
 	Sheet *sh = B.s[0];
 	int r = 0, c = 0; Buf f = { 0 }; int q = 0;
-	for (long i = 0; i <= n; i++) {
+	long i0 = (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) ? 3 : 0;   /* skip UTF-8 BOM */
+	for (long i = i0; i <= n; i++) {
 		int ch = i < n ? d[i] : -1;
 		int end_field = 0, end_row = 0;
 		if (q) { if (ch == '"') { if (i + 1 < n && d[i + 1] == '"') { buf_put(&f, "\"", 1); i++; } else q = 0; } else if (ch >= 0) buf_put(&f, &d[i], 1); else end_row = 1; }
