@@ -114,7 +114,7 @@ int zipw_add(ZipW *w, const char *name, const void *data, long n)
 	u8 *tmp = malloc(cap);
 	if (!tmp) return 0;
 	z_stream s; memset(&s, 0, sizeof s);
-	deflateInit2(&s, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
+	if (deflateInit2(&s, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) { free(tmp); return 0; }
 	s.next_in = (Bytef *)data; s.avail_in = n; s.next_out = tmp; s.avail_out = cap;
 	int r = deflate(&s, Z_FINISH);
 	e->csize = s.total_out;
@@ -151,6 +151,7 @@ int zipw_save(ZipW *w, const char *path)
 	int ok = f && fwrite(o->b, 1, o->n, f) == (size_t)o->n;
 	if (f && fclose(f)) ok = 0;
 	if (ok) { remove(path); ok = rename(tmp, path) == 0; }
+	else if (f) remove(tmp);
 	zipw_free(w);
 	return ok;
 }

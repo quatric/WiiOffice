@@ -94,7 +94,7 @@ static void ss_end(void *ud, const char *el)
 	if (!strcmp(l, "t")) s->in_t = 0;
 	else if (!strcmp(l, "rPh")) s->in_rph = 0;
 	else if (!strcmp(l, "si")) {
-		if (s->n >= s->cap) { s->cap = s->cap ? s->cap * 2 : 256; s->s = realloc(s->s, s->cap * sizeof(char *)); }
+		if (s->n >= s->cap) { int nc = s->cap ? s->cap * 2 : 256; char **p = realloc(s->s, nc * sizeof(char *)); if (!p) { s->in_si = 0; return; } s->s = p; s->cap = nc; }
 		s->s[s->n++] = strdup(s->cur.b ? (char *)s->cur.b : "");
 		s->in_si = 0;
 	}

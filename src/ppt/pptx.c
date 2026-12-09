@@ -204,7 +204,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
 	}
 	else if (!strcmp(el, "latin") && (p->in_rPr || p->in_end)) { SPara *s = cur_para(p); if (s && !p->p_has_text) s->font = font_map(attr(a, "typeface")); }
 	else if (!strcmp(el, "t") && p->in_p) p->in_t = 1;
-	else if (!strcmp(el, "br") && p->in_p) { SPara *s = cur_para(p); if (s) { size_t n = strlen(s->s); s->s = realloc(s->s, n + 2); s->s[n] = '\n'; s->s[n + 1] = 0; } }
+	else if (!strcmp(el, "br") && p->in_p) { SPara *s = cur_para(p); if (s && s->s) { size_t n = strlen(s->s); char *ns = realloc(s->s, n + 2); if (ns) { s->s = ns; s->s[n] = '\n'; s->s[n + 1] = 0; } } }
 	else if (!strcmp(el, "blip") && o->type == OB_PIC && !p->nopics) {
 		const Rel *r = rel_find(p->rels, attr(a, "embed"));
 		if (r) {

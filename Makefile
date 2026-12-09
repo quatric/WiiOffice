@@ -69,4 +69,6 @@ clean:
 	@rm -rf build *.dol dist
 
 libs:
-	@for l in libwiiinput libwiiosk libwiiupdate; do $(MAKE) -C vendor/$$l || exit 1; done
+	@$(MAKE) -C vendor/libwiiinput LIBOGC=$(DEVKITPRO)/libogc2/wii
+	@$(MAKE) -C vendor/libwiiosk LIBOGC_INC=$(LIBOGC_INC)
+	@$(MAKE) -C vendor/libwiiupdate

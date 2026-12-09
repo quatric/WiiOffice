@@ -115,7 +115,7 @@ static int zip_add(Buf *out, ZEnt *ents, int *ne, const char *name, const void *
 	u8 *tmp = malloc(cap);
 	if (!tmp) return 0;
 	z_stream s; memset(&s, 0, sizeof s);
-	deflateInit2(&s, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
+	if (deflateInit2(&s, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) { free(tmp); return 0; }
 	s.next_in = (Bytef *)data; s.avail_in = n; s.next_out = tmp; s.avail_out = cap;
 	int r = deflate(&s, Z_FINISH);
 	e->csize = s.total_out; e->method = 8;
@@ -236,7 +236,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
 		return;
 	}
 	if (s->in_r) {
-		if (!strcmp(el, "w:t")) { s->in_t = 1; s->text.n = 0; }
+		if (!strcmp(el, "w:t")) { s->in_t = 1; s->text.n = 0; if (s->text.b) s->text.b[0] = 0; }
 		else if (!strcmp(el, "w:tab")) { curfmt = s->rf; ed_insert_cp('\t'); }
 		else if (!strcmp(el, "w:br")) {
 			const char *t = attr(a, "w:type");
@@ -292,6 +292,7 @@ int docx_load(const char *path)
 	RS s; memset(&s, 0, sizeof s);
 	s.first_para = 1;
 	XML_Parser p = XML_ParserCreate(NULL);
+	if (!p) { free(xml); free(z); return 0; }
 	XML_SetUserData(p, &s);
 	XML_SetElementHandler(p, on_start, on_end);
 	XML_SetCharacterDataHandler(p, on_chars);
@@ -344,7 +345,7 @@ static void write_para(Buf *b, const Para *p)
 {
 	char t[160];
 	buf_s(b, "<w:p><w:pPr>");
-	if (p->style) { snprintf(t, sizeof t, "<w:pStyle w:val=\"%s\"/>", style_ids[p->style]); buf_s(b, t); }
+	if (p->style > 0 && p->style < ST_COUNT) { snprintf(t, sizeof t, "<w:pStyle w:val=\"%s\"/>", style_ids[p->style]); buf_s(b, t); }
 	if (p->pagebreak) buf_s(b, "<w:pageBreakBefore/>");
 	if (p->list) { snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"%d\"/></w:numPr>", p->list); buf_s(b, t); }
 	snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"/>", (int)(p->before * 20), (int)(p->after * 20));
@@ -448,6 +449,7 @@ int docx_save(const char *path)
 		ok = f && fwrite(out.b, 1, out.n, f) == (size_t)out.n;
 		if (f && fclose(f)) ok = 0;
 		if (ok) { remove(path); ok = rename(tmp, path) == 0; }
+		else if (f) remove(tmp);
 	}
 	free(doc.b); free(out.b);
 	if (ok) doc_modified = 0;
@@ -462,6 +464,7 @@ int txt_load(const char *path)
 	if (!b) return 0;
 	doc_reset();
 	char *s = malloc(n + 1);
+	if (!s) { free(b); return 0; }
 	memcpy(s, b, n); s[n] = 0; free(b);
 	curfmt = fmt_default();
 	ed_insert_utf8(s);
