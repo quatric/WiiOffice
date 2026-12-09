@@ -40,6 +40,7 @@ static u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 		u32 csize = rd32(z + cd + 20), usize = rd32(z + cd + 24);
 		int nl = rd16(z + cd + 28), xl = rd16(z + cd + 30), cl = rd16(z + cd + 32);
 		u32 lho = rd32(z + cd + 42);
+		if (cd + 46 + nl > zn) break;
 		if (nl == (int)strlen(name) && !memcmp(z + cd + 46, name, nl)) {
 			if (lho + 30 > (u32)zn || rd32(z + lho) != 0x04034b50) return NULL;
 			long ds = lho + 30 + rd16(z + lho + 26) + rd16(z + lho + 28);
@@ -151,6 +152,7 @@ typedef struct {
 	Fmt base, rf;
 	int style, align, list, pbbefore;
 	int depth_skip;       /* inside w:instrText / drawing etc. */
+	const char *numxml;   /* word/numbering.xml, for bullet vs. numbered lists */
 	Buf text;
 } RS;
 
@@ -171,6 +173,30 @@ static int font_id(const char *n)
 	    strstr(l, "book") || strstr(l, "tinos") || (strstr(l, "serif") && !strstr(l, "sans"))) return 3;
 	if (strstr(l, "arial") || strstr(l, "helvet") || strstr(l, "arimo") || strstr(l, "liberation sans") || strstr(l, "verdana") || strstr(l, "tahoma")) return 2;
 	return 0;
+}
+
+/* 1 = bullet, 2 = numbered, for a w:numId; 1 when unknown. */
+static int num_kind(const char *nx, const char *id)
+{
+	char key[64], abs[16];
+	if (!nx || !id || strlen(id) > 12) return 1;
+	snprintf(key, sizeof key, "<w:num w:numId=\"%s\"", id);
+	const char *p = strstr(nx, key);
+	if (!p) return 1;
+	p = strstr(p, "<w:abstractNumId w:val=\"");
+	if (!p) return 1;
+	p += strlen("<w:abstractNumId w:val=\"");
+	int i = 0;
+	while (*p && *p != '"' && i < 15) abs[i++] = *p++;
+	abs[i] = 0;
+	snprintf(key, sizeof key, "<w:abstractNum w:abstractNumId=\"%s\"", abs);
+	p = strstr(nx, key);
+	if (!p) return 1;
+	const char *end = strstr(p, "</w:abstractNum>");
+	p = strstr(p, "<w:numFmt w:val=\"");
+	if (!p || (end && p > end)) return 1;
+	p += strlen("<w:numFmt w:val=\"");
+	return strncmp(p, "bullet", 6) ? 2 : 1;
 }
 
 static int onoff(const char **a)
@@ -219,6 +245,11 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
 			const char *v = attr(a, "w:val");
 			if (v) s->align = !strcmp(v, "center") ? AL_CENTER : (!strcmp(v, "right") || !strcmp(v, "end")) ? AL_RIGHT : !strcmp(v, "both") ? AL_JUSTIFY : AL_LEFT;
 		} else if (!strcmp(el, "w:numPr")) { if (!s->list) s->list = 1; }
+		else if (!strcmp(el, "w:numId")) {
+			const char *v = attr(a, "w:val");
+			if (v && !strcmp(v, "0")) s->list = 0;
+			else if (v) s->list = num_kind(s->numxml, v);
+		}
 		else if (!strcmp(el, "w:pageBreakBefore")) s->pbbefore = 1;
 		else if (!strcmp(el, "w:rPr")) s->in_rpr = 1;
 		return;
@@ -291,6 +322,9 @@ int docx_load(const char *path)
 	doc_reset();
 	RS s; memset(&s, 0, sizeof s);
 	s.first_para = 1;
+	long nxn = 0;
+	u8 *numxml = zip_extract(z, zn, "word/numbering.xml", &nxn);
+	s.numxml = (const char *)numxml;
 	XML_Parser p = XML_ParserCreate(NULL);
 	if (!p) { free(xml); free(z); return 0; }
 	XML_SetUserData(p, &s);
@@ -299,6 +333,7 @@ int docx_load(const char *path)
 	int ok = XML_Parse(p, (char *)xml, xn, 1) != XML_STATUS_ERROR;
 	XML_ParserFree(p);
 	free(s.text.b);
+	free(numxml);
 	{
 		char *sect = strstr((char *)xml, "<w:sectPr");
 		while (sect) { char *n = strstr(sect + 1, "<w:sectPr"); if (!n) break; sect = n; }

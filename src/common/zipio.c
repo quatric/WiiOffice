@@ -71,6 +71,7 @@ u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 		u32 csize = rd32(z + cd + 20), usize = rd32(z + cd + 24);
 		int nl = rd16(z + cd + 28), xl = rd16(z + cd + 30), cl = rd16(z + cd + 32);
 		u32 lho = rd32(z + cd + 42);
+		if (cd + 46 + nl > zn) break;
 		if (nl == (int)strlen(name) && !memcmp(z + cd + 46, name, nl)) {
 			if (lho + 30 > (u32)zn || rd32(z + lho) != 0x04034b50) return NULL;
 			long ds = lho + 30 + rd16(z + lho + 26) + rd16(z + lho + 28);
