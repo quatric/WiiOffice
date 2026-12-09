@@ -1,0 +1,75 @@
+#ifndef DECK_H
+#define DECK_H
+#include <gccore.h>
+
+#define COLOR_AUTO   0x1000000u   /* theme text color */
+#define COLOR_ACCENT 0x1000001u   /* theme accent fill */
+#define COLOR_NONE   0x2000000u
+
+enum { OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW, OB_PIC };
+enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
+enum { AL_L, AL_C, AL_R };
+enum { F_B = 1, F_I = 2, F_U = 4 };
+enum { VA_TOP, VA_MID, VA_BOT };
+
+typedef struct { char *s; u8 flags, align, font, bullet; u16 size2; u32 color; } SPara;   /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
+
+typedef struct {
+	int type, ph;
+	float x, y, w, h;
+	u32 fill, line; float linew;
+	u8 valign;
+	SPara *p; int np, pcap;
+	u8 *img; long imgn; char imgext[8]; char label[32];
+} Obj;
+
+typedef struct { Obj *o; int n, cap; u32 bg; u8 fade; } Slide;
+
+typedef struct { const char *name; u32 bg, text, title, accent[6]; } Theme;
+
+typedef struct { Slide **s; int n, cap; float w, h; int theme; } Deck;
+extern Deck DK;
+extern const Theme THEMES[];
+#define NTHEMES 6
+extern int deck_modified;
+extern int deck_dropped;     /* unsupported objects dropped on load */
+
+void deck_reset(void);
+Slide *slide_new(int at);                    /* empty slide */
+Slide *slide_new_layout(int at, int layout); /* 0 title slide, 1 title+content, 2 title only, 3 blank */
+Slide *slide_dup(int at);
+void slide_delete(int at);
+void slide_move(int from, int to);
+Obj *slide_add(Slide *s, int type, float x, float y, float w, float h);
+void obj_free(Obj *o);
+void slide_del_obj(Slide *s, int i);
+void slide_to_front(Slide *s, int i);
+void slide_to_back(Slide *s, int i);
+SPara *obj_add_para(Obj *o, const char *text);
+void obj_set_text(Obj *o, const char *text);   /* replaces text; keeps first paragraph format */
+char *obj_get_text(Obj *o);                    /* malloc'd, '\n' separated */
+u32  theme_color(u32 c, int is_fill);          /* resolve AUTO/ACCENT */
+void fmt_default_para(SPara *p, int ph);
+
+/* snapshot undo */
+typedef struct DeckSnap DeckSnap;
+DeckSnap *deck_snap(void);
+void deck_snap_restore(DeckSnap *s);
+void deck_snap_free(DeckSnap *s);
+
+/* text layout inside an object */
+typedef struct { int para, start, end; float x, y, w, h, asc; } TLine;
+typedef struct { TLine ln[256]; int n; float scale, total_h, top; } TLayout;
+void obj_layout(const Obj *o, TLayout *L);
+int  obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx);       /* local point in pts relative to object */
+int  obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h);
+
+/* rendering. k = pixels per point; (ox,oy) = slide top-left in pixels */
+enum { R_THUMB = 1 };
+void slide_render(const Slide *s, float ox, float oy, float k, int flags, const Obj *editing, int cp, int ci);
+void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, int cp, int ci);
+float font_adv(int face, u32 cp, float pt);
+
+int pptx_load(const char *path);
+int pptx_save(const char *path);
+#endif

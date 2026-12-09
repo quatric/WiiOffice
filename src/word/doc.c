@@ -1,0 +1,721 @@
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "doc.h"
+#include "gfx.h"
+
+Doc D;
+Page PG = { 595.f, 842.f, 72.f, 72.f, 72.f, 72.f };
+Pos caret, anchor;
+Fmt curfmt;
+int doc_modified;
+int doc_pages = 1;
+float doc_height;
+
+/* ------------------------------------------------------------ format table */
+#define MAXFMT 4096
+static Fmt ftab[MAXFMT];
+static int nfmt;
+
+Fmt fmt_default(void) { Fmt f = { 0, 0, 22, 0x000000 }; return f; }
+Fmt fmt_of(u16 id) { return id < nfmt ? ftab[id] : ftab[0]; }
+int fmt_face(Fmt f) { return FACE(f.font & 1, f.flags & F_B, f.flags & F_I); }  /* fonts: 0 Calibri 1 Times 2 Arial 3 Cambria */
+
+u16 fmt_intern(Fmt f)
+{
+	if (!nfmt) { ftab[0] = fmt_default(); nfmt = 1; }
+	for (int i = 0; i < nfmt; i++)
+		if (!memcmp(&ftab[i], &f, sizeof f)) return i;
+	if (nfmt >= MAXFMT) return 0;
+	ftab[nfmt] = f;
+	return nfmt++;
+}
+
+/* --------------------------------------------------------------- paragraphs */
+static void para_init(Para *p)
+{
+	memset(p, 0, sizeof *p);
+	p->cap = 16; p->t = malloc(p->cap * 4); p->f = malloc(p->cap * 2);
+	p->after = 8.f; p->dirty = 1;
+}
+
+static void para_free(Para *p) { free(p->t); free(p->f); free(p->ln); }
+
+static int para_reserve(Para *p, int need)
+{
+	if (need <= p->cap) return 1;
+	int nc = p->cap;
+	while (nc < need) nc *= 2;
+	u32 *t = realloc(p->t, nc * 4); if (!t) return 0; p->t = t;
+	u16 *f = realloc(p->f, nc * 2); if (!f) return 0; p->f = f;
+	p->cap = nc;
+	return 1;
+}
+
+static void para_copy_props(Para *d, const Para *s)
+{
+	d->align = s->align; d->style = s->style; d->list = s->list;
+	d->before = s->before; d->after = s->after;
+}
+
+static int doc_ins_para(int at)
+{
+	if (D.n + 1 > D.cap) {
+		int nc = D.cap ? D.cap * 2 : 64;
+		Para *p = realloc(D.p, nc * sizeof(Para));
+		if (!p) return 0;
+		D.p = p; D.cap = nc;
+	}
+	memmove(&D.p[at + 1], &D.p[at], (D.n - at) * sizeof(Para));
+	para_init(&D.p[at]);
+	D.n++;
+	return 1;
+}
+
+static void doc_del_para(int at)
+{
+	para_free(&D.p[at]);
+	memmove(&D.p[at], &D.p[at + 1], (D.n - at - 1) * sizeof(Para));
+	D.n--;
+}
+
+void doc_reset(void)
+{
+	for (int i = 0; i < D.n; i++) para_free(&D.p[i]);
+	D.n = 0;
+	PG = (Page){ 595.f, 842.f, 72.f, 72.f, 72.f, 72.f };
+	doc_ins_para(0);
+	caret.p = caret.i = anchor.p = anchor.i = 0;
+	curfmt = fmt_default();
+	if (!nfmt) fmt_intern(curfmt);
+	doc_modified = 0;
+	doc_layout();
+}
+
+/* ---------------------------------------------------------------- styles */
+static void style_props(int st, float *before, float *after, int *size2, int *bold, u32 *color)
+{
+	*before = 0; *after = 8; *size2 = 22; *bold = 0; *color = 0;
+	switch (st) {
+	case ST_TITLE: *after = 4; *size2 = 56; break;
+	case ST_H1: *before = 12; *after = 0; *size2 = 32; *color = 0x2F5496; break;
+	case ST_H2: *before = 2; *after = 0; *size2 = 26; *color = 0x2F5496; break;
+	case ST_H3: *before = 2; *after = 0; *size2 = 24; *color = 0x1F3763; break;
+	}
+}
+
+/* ---------------------------------------------------------------- layout */
+float para_indent(const Para *p) { return p->list ? 36.f : 0.f; }
+
+static float adv_at(const Para *p, int i, float xcur)
+{
+	u32 c = p->t[i];
+	Fmt f = fmt_of(p->f[i]);
+	if (c == '\t') {
+		float next = (floorf(xcur / 36.f) + 1.f) * 36.f;
+		return next - xcur;
+	}
+	if (c == '\n') return 0;
+	return gfx_adv_em(fmt_face(f), c) * (f.size2 / 2.0f);
+}
+
+static void para_break(Para *p)
+{
+	float avail = PG.w - PG.ml - PG.mr - para_indent(p);
+	if (avail < 20) avail = 20;
+	p->nln = 0;
+	int start = 0, hard = 0;
+	do {
+		float x = 0, brkx = 0; int brk = -1;
+		hard = 0;
+		float asc = 0, desc = 0;
+		int i = start, end = -1;
+		for (; i < p->len; i++) {
+			u32 c = p->t[i];
+			Fmt f = fmt_of(p->f[i]);
+			int face = fmt_face(f);
+			float pt = f.size2 / 2.0f;
+			float a = gfx_ascent_em(face) * pt, d = gfx_descent_em(face) * pt;
+			if (c == '\n') { end = i + 1; hard = 1; break; }
+			float adv = adv_at(p, i, x);
+			if (x + adv > avail + 0.01f && i > start && c != ' ') {
+				if (brk >= 0) { end = brk; i = brk; x = brkx; /* rewind metrics */ }
+				else end = i;
+				break;
+			}
+			x += adv;
+			if (a > asc) asc = a;
+			if (d > desc) desc = d;
+			if (c == ' ' || c == '\t' || c == '-') { brk = i + 1; brkx = x; }
+		}
+		if (end < 0) end = i;
+		/* an overlong space run stays on the line */
+		if (end > p->len) end = p->len;
+		/* recompute width, ascent and descent for the chosen range */
+		x = 0; asc = desc = 0;
+		float wvis = 0;
+		for (int k = start; k < end; k++) {
+			Fmt f = fmt_of(p->f[k]); int face = fmt_face(f); float pt = f.size2 / 2.0f;
+			float a = gfx_ascent_em(face) * pt, d = gfx_descent_em(face) * pt;
+			if (a > asc) asc = a;
+			if (d > desc) desc = d;
+			if (p->t[k] == '\n') continue;
+			x += adv_at(p, k, x);
+			if (p->t[k] != ' ') wvis = x;
+		}
+		if (asc == 0) {   /* empty line: use the format at the paragraph end */
+			Fmt f = p->len ? fmt_of(p->f[p->len - 1]) : fmt_default();
+			int face = fmt_face(f); float pt = f.size2 / 2.0f;
+			asc = gfx_ascent_em(face) * pt; desc = gfx_descent_em(face) * pt;
+		}
+		if (p->nln + 1 > p->lncap) {
+			int nc = p->lncap ? p->lncap * 2 : 4;
+			Ln *l = realloc(p->ln, nc * sizeof(Ln));
+			if (!l) break;
+			p->ln = l; p->lncap = nc;
+		}
+		Ln *l = &p->ln[p->nln++];
+		l->start = start; l->end = end;
+		l->w = wvis; l->asc = asc * LINE_MULT; l->h = (asc + desc) * LINE_MULT;
+		l->x = p->align == AL_CENTER ? (avail - wvis) / 2 : p->align == AL_RIGHT ? avail - wvis : 0;
+		if (l->x < 0) l->x = 0;
+		l->absy = 0;
+		/* skip the spaces the break left at the start of the next line */
+		start = end;
+	} while (start < p->len || hard);
+	p->dirty = 0;
+}
+
+void doc_layout(void)
+{
+	float contentH = PG.h - PG.mt - PG.mb;
+	float y = 0; int page = 0;
+	for (int pi = 0; pi < D.n; pi++) {
+		Para *p = &D.p[pi];
+		if (p->dirty || !p->nln) para_break(p);
+		if (p->pagebreak && y > 0) { page++; y = 0; }
+		if (y > 0) y += p->before;
+		for (int li = 0; li < p->nln; li++) {
+			Ln *l = &p->ln[li];
+			if (y + l->h > contentH + 0.01f && y > 0) { page++; y = 0; }
+			l->absy = page * (PG.h + PAGE_GAP) + PG.mt + y;
+			y += l->h;
+		}
+		y += p->after;
+	}
+	doc_pages = page + 1;
+	doc_height = doc_pages * (PG.h + PAGE_GAP);
+}
+
+float line_x_at(const Para *p, const Ln *l, int idx)
+{
+	float x = 0;
+	for (int k = l->start; k < idx && k < l->end; k++) x += adv_at(p, k, x);
+	return PG.ml + para_indent(p) + l->x + x;
+}
+
+int para_number(int pi)
+{
+	int n = 1;
+	while (pi - n >= 0 && D.p[pi - n].list == 2) n++;
+	return n;
+}
+
+static int find_ln(const Para *p, int idx)
+{
+	for (int i = 0; i < p->nln; i++) {
+		int last = i == p->nln - 1;
+		if (idx < p->ln[i].end || last) return i;
+		if (idx == p->ln[i].end && p->ln[i].end < p->len && p->t[idx - 1] == '\n') continue;
+	}
+	return p->nln - 1;
+}
+
+int pos_to_view(Pos pos, float *x, float *absy, float *h)
+{
+	if (pos.p < 0 || pos.p >= D.n) return 0;
+	Para *p = &D.p[pos.p];
+	if (!p->nln) return 0;
+	int li = find_ln(p, pos.i);
+	Ln *l = &p->ln[li];
+	if (x) *x = line_x_at(p, l, pos.i);
+	if (absy) *absy = l->absy;
+	if (h) *h = l->h;
+	return 1;
+}
+
+Pos view_to_pos(float x, float absy)
+{
+	Pos r = { 0, 0 };
+	if (!D.n) return r;
+	/* binary search the last paragraph whose first line starts at or above absy */
+	int lo = 0, hi = D.n - 1;
+	while (lo < hi) {
+		int mid = (lo + hi + 1) / 2;
+		if (D.p[mid].nln && D.p[mid].ln[0].absy <= absy) lo = mid; else hi = mid - 1;
+	}
+	Para *p = &D.p[lo];
+	if (!p->nln) return r;
+	int li = 0;
+	for (int i = 0; i < p->nln; i++) if (p->ln[i].absy <= absy) li = i;
+	Ln *l = &p->ln[li];
+	float cx = PG.ml + para_indent(p) + l->x;
+	int idx = l->start;
+	for (; idx < l->end; idx++) {
+		if (p->t[idx] == '\n') break;
+		float a = adv_at(p, idx, cx - PG.ml - para_indent(p) - l->x);
+		if (x < cx + a / 2) break;
+		cx += a;
+	}
+	r.p = lo; r.i = idx;
+	return r;
+}
+
+/* ---------------------------------------------------------------- undo */
+typedef struct { Doc d; Pos c, a; float pw, ph; } Snap;
+#define MAXUNDO 24
+static Snap ustack[MAXUNDO], rstack[MAXUNDO];
+static int nu, nr;
+
+static void snap_take(Snap *s)
+{
+	s->d.n = s->d.cap = D.n;
+	s->d.p = malloc(D.n * sizeof(Para));
+	for (int i = 0; i < D.n; i++) {
+		Para *a = &D.p[i], *b = &s->d.p[i];
+		*b = *a;
+		b->t = malloc(a->len * 4 + 4); memcpy(b->t, a->t, a->len * 4);
+		b->f = malloc(a->len * 2 + 2); memcpy(b->f, a->f, a->len * 2);
+		b->cap = a->len; if (!b->cap) b->cap = 1;
+		b->ln = NULL; b->nln = b->lncap = 0; b->dirty = 1;
+	}
+	s->c = caret; s->a = anchor;
+}
+
+static void snap_free(Snap *s)
+{
+	for (int i = 0; i < s->d.n; i++) { free(s->d.p[i].t); free(s->d.p[i].f); }
+	free(s->d.p); s->d.p = NULL; s->d.n = 0;
+}
+
+static void snap_restore(Snap *s)
+{
+	for (int i = 0; i < D.n; i++) para_free(&D.p[i]);
+	free(D.p);
+	D = s->d;
+	for (int i = 0; i < D.n; i++) {
+		Para *p = &D.p[i];
+		if (p->cap < 16) {   /* keep the doubling invariant in para_reserve */
+			p->t = realloc(p->t, 16 * 4); p->f = realloc(p->f, 16 * 2); p->cap = 16;
+		}
+	}
+	s->d.p = NULL; s->d.n = 0;
+	caret = s->c; anchor = s->a;
+	doc_layout();
+}
+
+static void drop_oldest(Snap *st, int *n)
+{
+	snap_free(&st[0]);
+	memmove(&st[0], &st[1], (*n - 1) * sizeof(Snap));
+	(*n)--;
+}
+
+void undo_checkpoint(void)
+{
+	for (int i = 0; i < nr; i++) snap_free(&rstack[i]);
+	nr = 0;
+	if (nu == MAXUNDO) drop_oldest(ustack, &nu);
+	snap_take(&ustack[nu++]);
+}
+
+void undo(void)
+{
+	if (!nu) return;
+	if (nr == MAXUNDO) drop_oldest(rstack, &nr);
+	snap_take(&rstack[nr++]);
+	nu--;
+	snap_restore(&ustack[nu]);
+	doc_modified = 1;
+}
+
+void redo(void)
+{
+	if (!nr) return;
+	if (nu == MAXUNDO) drop_oldest(ustack, &nu);
+	snap_take(&ustack[nu++]);
+	nr--;
+	snap_restore(&rstack[nr]);
+	doc_modified = 1;
+}
+
+int can_undo(void) { return nu > 0; }
+int can_redo(void) { return nr > 0; }
+
+/* ------------------------------------------------------------------- editing */
+static int pos_cmp(Pos a, Pos b) { return a.p != b.p ? a.p - b.p : a.i - b.i; }
+int ed_has_sel(void) { return pos_cmp(caret, anchor) != 0; }
+
+void ed_sel_range(Pos *a, Pos *b)
+{
+	if (pos_cmp(caret, anchor) <= 0) { *a = caret; *b = anchor; } else { *a = anchor; *b = caret; }
+}
+
+static void touch(int pi) { if (pi >= 0 && pi < D.n) D.p[pi].dirty = 1; doc_modified = 1; }
+
+static void raw_insert(Pos at, u32 cp, u16 fid)
+{
+	Para *p = &D.p[at.p];
+	if (!para_reserve(p, p->len + 1)) return;
+	memmove(p->t + at.i + 1, p->t + at.i, (p->len - at.i) * 4);
+	memmove(p->f + at.i + 1, p->f + at.i, (p->len - at.i) * 2);
+	p->t[at.i] = cp; p->f[at.i] = fid; p->len++;
+	touch(at.p);
+}
+
+static void raw_split(Pos at)
+{
+	if (!doc_ins_para(at.p + 1)) return;
+	Para *a = &D.p[at.p], *b = &D.p[at.p + 1];
+	para_copy_props(b, a);
+	if (a->style != ST_NORMAL && at.i == a->len) { b->style = ST_NORMAL; b->before = 0; b->after = 8; }
+	int rest = a->len - at.i;
+	para_reserve(b, rest ? rest : 1);
+	memcpy(b->t, a->t + at.i, rest * 4);
+	memcpy(b->f, a->f + at.i, rest * 2);
+	b->len = rest; a->len = at.i;
+	a->dirty = b->dirty = 1;
+	b->pagebreak = 0;
+	doc_modified = 1;
+}
+
+static void raw_join(int pi)   /* merge paragraph pi+1 into pi */
+{
+	Para *a = &D.p[pi], *b = &D.p[pi + 1];
+	if (!para_reserve(a, a->len + b->len + 1)) return;
+	memcpy(a->t + a->len, b->t, b->len * 4);
+	memcpy(a->f + a->len, b->f, b->len * 2);
+	a->len += b->len;
+	a->dirty = 1;
+	doc_del_para(pi + 1);
+	doc_modified = 1;
+}
+
+static void raw_delete_range(Pos a, Pos b)
+{
+	if (a.p == b.p) {
+		Para *p = &D.p[a.p];
+		memmove(p->t + a.i, p->t + b.i, (p->len - b.i) * 4);
+		memmove(p->f + a.i, p->f + b.i, (p->len - b.i) * 2);
+		p->len -= b.i - a.i;
+		touch(a.p);
+		return;
+	}
+	Para *pa = &D.p[a.p], *pb = &D.p[b.p];
+	pa->len = a.i;
+	int rest = pb->len - b.i;
+	para_reserve(pa, a.i + rest + 1);
+	memcpy(pa->t + a.i, pb->t + b.i, rest * 4);
+	memcpy(pa->f + a.i, pb->f + b.i, rest * 2);
+	pa->len = a.i + rest;
+	pa->dirty = 1;
+	for (int k = b.p; k > a.p; k--) doc_del_para(k);
+	doc_modified = 1;
+}
+
+void ed_delete_sel(void)
+{
+	if (!ed_has_sel()) return;
+	Pos a, b; ed_sel_range(&a, &b);
+	raw_delete_range(a, b);
+	caret = anchor = a;
+}
+
+static Fmt fmt_at_caret(void)
+{
+	Para *p = &D.p[caret.p];
+	if (p->len == 0) return curfmt;
+	return fmt_of(p->f[caret.i > 0 ? caret.i - 1 : 0]);
+}
+
+void ed_insert_cp(u32 cp)
+{
+	if (cp < 32 && cp != '\t' && cp != '\n') return;
+	ed_delete_sel();
+	raw_insert(caret, cp, fmt_intern(curfmt));
+	caret.i++; anchor = caret;
+}
+
+void ed_insert_utf8(const char *s)
+{
+	u32 c;
+	while ((c = gfx_utf8_next(&s))) {
+		if (c == '\n') ed_newline();
+		else if (c == '\r') continue;
+		else ed_insert_cp(c);
+	}
+}
+
+void ed_newline(void)
+{
+	ed_delete_sel();
+	raw_split(caret);
+	caret.p++; caret.i = 0; anchor = caret;
+}
+
+void ed_backspace(void)
+{
+	if (ed_has_sel()) { ed_delete_sel(); return; }
+	if (caret.i > 0) {
+		Pos a = { caret.p, caret.i - 1 };
+		raw_delete_range(a, caret);
+		caret = anchor = a;
+	} else if (caret.p > 0) {
+		int len = D.p[caret.p - 1].len;
+		raw_join(caret.p - 1);
+		caret.p--; caret.i = len; anchor = caret;
+	}
+}
+
+void ed_delete(void)
+{
+	if (ed_has_sel()) { ed_delete_sel(); return; }
+	Para *p = &D.p[caret.p];
+	if (caret.i < p->len) {
+		Pos b = { caret.p, caret.i + 1 };
+		raw_delete_range(caret, b);
+	} else if (caret.p + 1 < D.n) raw_join(caret.p);
+}
+
+static float goalx = -1;
+
+static int is_word(u32 c) { return c > ' ' && c != '.' && c != ',' && c != ';' && c != ':' && c != '!' && c != '?'; }
+
+Pos word_bounds(Pos p, Pos *end)
+{
+	Para *pa = &D.p[p.p];
+	int a = p.i, b = p.i;
+	if (a >= pa->len && a > 0) a = b = pa->len - 1 < 0 ? 0 : pa->len - 1;
+	int w = a < pa->len && is_word(pa->t[a]);
+	while (a > 0 && (is_word(pa->t[a - 1]) == w) && pa->t[a - 1] != '\n') a--;
+	while (b < pa->len && (is_word(pa->t[b]) == w) && pa->t[b] != '\n') b++;
+	Pos s = { p.p, a }; *end = (Pos){ p.p, b };
+	return s;
+}
+
+void ed_move(int dir, int extend)
+{
+	Para *p = &D.p[caret.p];
+	float x, y, h;
+	int keepgoal = 0;
+	switch (dir) {
+	case MV_LEFT:
+		if (!extend && ed_has_sel()) { Pos a, b; ed_sel_range(&a, &b); caret = a; break; }
+		if (caret.i > 0) caret.i--; else if (caret.p > 0) { caret.p--; caret.i = D.p[caret.p].len; }
+		break;
+	case MV_RIGHT:
+		if (!extend && ed_has_sel()) { Pos a, b; ed_sel_range(&a, &b); caret = b; break; }
+		if (caret.i < p->len) caret.i++; else if (caret.p + 1 < D.n) { caret.p++; caret.i = 0; }
+		break;
+	case MV_WORDL:
+		while (caret.i > 0 && !is_word(p->t[caret.i - 1])) caret.i--;
+		while (caret.i > 0 && is_word(p->t[caret.i - 1])) caret.i--;
+		break;
+	case MV_WORDR:
+		while (caret.i < p->len && is_word(p->t[caret.i])) caret.i++;
+		while (caret.i < p->len && !is_word(p->t[caret.i])) caret.i++;
+		break;
+	case MV_UP: case MV_DOWN: case MV_PGUP: case MV_PGDN: {
+		if (!pos_to_view(caret, &x, &y, &h)) break;
+		if (goalx < 0) goalx = x;
+		float dy = dir == MV_UP ? -(h * 0.5f) - 1 : dir == MV_DOWN ? h * 1.5f + 1 :
+		           dir == MV_PGUP ? -(PG.h - PG.mt - PG.mb) : (PG.h - PG.mt - PG.mb);
+		float ny = y + dy;
+		if (ny < 0) { caret.p = caret.i = 0; break; }
+		caret = view_to_pos(goalx, ny);
+		keepgoal = 1;
+		break; }
+	case MV_HOME: { int li = find_ln(p, caret.i); caret.i = p->ln[li].start; break; }
+	case MV_END: { int li = find_ln(p, caret.i); caret.i = p->ln[li].end;
+		if (li < p->nln - 1 && caret.i > 0 && caret.i <= p->len && p->t[caret.i - 1] == ' ') caret.i--;
+		if (caret.i > 0 && p->t[caret.i - 1] == '\n') caret.i--;
+		break; }
+	case MV_DOCSTART: caret.p = caret.i = 0; break;
+	case MV_DOCEND: caret.p = D.n - 1; caret.i = D.p[caret.p].len; break;
+	}
+	if (!keepgoal) goalx = -1;
+	if (!extend) anchor = caret;
+	if (D.p[caret.p].len) curfmt = fmt_at_caret();
+}
+
+void ed_select_all(void)
+{
+	anchor.p = anchor.i = 0;
+	caret.p = D.n - 1; caret.i = D.p[caret.p].len;
+}
+
+/* ---------------------------------------------------------------- formatting */
+typedef void (*FmtFn)(Fmt *f, void *arg);
+
+static void apply_fmt(FmtFn fn, void *arg)
+{
+	if (!ed_has_sel()) { fn(&curfmt, arg); return; }
+	Pos a, b; ed_sel_range(&a, &b);
+	for (int pi = a.p; pi <= b.p; pi++) {
+		Para *p = &D.p[pi];
+		int s = pi == a.p ? a.i : 0, e = pi == b.p ? b.i : p->len;
+		for (int i = s; i < e; i++) { Fmt f = fmt_of(p->f[i]); fn(&f, arg); p->f[i] = fmt_intern(f); }
+		touch(pi);
+	}
+	Pos c = caret;
+	if (c.i > 0 || c.p > 0) curfmt = fmt_at_caret();
+}
+
+static int sel_all_have(int flag)
+{
+	if (!ed_has_sel()) return curfmt.flags & flag;
+	Pos a, b; ed_sel_range(&a, &b);
+	for (int pi = a.p; pi <= b.p; pi++) {
+		Para *p = &D.p[pi];
+		int s = pi == a.p ? a.i : 0, e = pi == b.p ? b.i : p->len;
+		for (int i = s; i < e; i++) if (!(fmt_of(p->f[i]).flags & flag)) return 0;
+	}
+	return 1;
+}
+
+static void fn_flag(Fmt *f, void *arg) { int v = *(int *)arg; if (v > 0) f->flags |= v; else f->flags &= ~(-v); }
+static void fn_size(Fmt *f, void *arg) { f->size2 = *(int *)arg; }
+static void fn_font(Fmt *f, void *arg) { f->font = *(int *)arg; }
+static void fn_color(Fmt *f, void *arg) { f->color = *(u32 *)arg; }
+
+void ed_toggle(int flag)
+{
+	int v = sel_all_have(flag) ? -flag : flag;
+	apply_fmt(fn_flag, &v);
+}
+
+static int sel_size(void)
+{
+	if (ed_has_sel()) { Pos a, b; ed_sel_range(&a, &b); if (a.i < D.p[a.p].len) return fmt_of(D.p[a.p].f[a.i]).size2; }
+	return curfmt.size2;
+}
+
+void ed_size_set(int s2) { if (s2 < 2) s2 = 2; if (s2 > 400) s2 = 400; apply_fmt(fn_size, &s2); }
+
+void ed_size_delta(int d)
+{
+	/* Word-style steps: 8 9 10 10.5 11 12 14 16 18 20 24 28 36 48 72 */
+	static const int steps[] = { 16, 18, 20, 21, 22, 24, 28, 32, 36, 40, 48, 56, 72, 96, 144 };
+	int n = sizeof steps / sizeof steps[0], cur = sel_size(), i;
+	if (d > 0) { for (i = 0; i < n && steps[i] <= cur; i++); ed_size_set(i < n ? steps[i] : cur + 2); }
+	else { for (i = n - 1; i >= 0 && steps[i] >= cur; i--); ed_size_set(i >= 0 ? steps[i] : cur - 2); }
+}
+
+void ed_font(int fam) { apply_fmt(fn_font, &fam); }
+void ed_color(u32 rgb) { apply_fmt(fn_color, &rgb); }
+
+static void for_sel_paras(void (*fn)(Para *, int), int arg)
+{
+	Pos a, b; ed_sel_range(&a, &b);
+	for (int pi = a.p; pi <= b.p; pi++) { fn(&D.p[pi], arg); touch(pi); }
+}
+
+static void fn_align(Para *p, int a) { p->align = a; }
+static void fn_list(Para *p, int l) { p->list = p->list == l ? 0 : l; }
+
+void ed_align(int a) { for_sel_paras(fn_align, a); }
+void ed_list(int l) { for_sel_paras(fn_list, l); }
+
+static void fn_style(Para *p, int st)
+{
+	float before, after; int size2, bold; u32 color;
+	style_props(st, &before, &after, &size2, &bold, &color);
+	p->style = st; p->before = before; p->after = after;
+	for (int i = 0; i < p->len; i++) {
+		Fmt f = fmt_of(p->f[i]);
+		f.size2 = size2; f.color = color;
+		if (st == ST_NORMAL) f.flags &= ~F_B; else if (st == ST_H1 || st == ST_H2 || st == ST_H3) f.flags |= F_B;
+		p->f[i] = fmt_intern(f);
+	}
+}
+
+void ed_style(int st)
+{
+	for_sel_paras(fn_style, st);
+	float before, after; int size2, bold; u32 color;
+	style_props(st, &before, &after, &size2, &bold, &color);
+	curfmt.size2 = size2; curfmt.color = color;
+}
+
+void ed_pagebreak(void)
+{
+	ed_newline();
+	D.p[caret.p].pagebreak = 1;
+	touch(caret.p);
+}
+
+void ed_set_margins(float t, float b, float l, float r)
+{
+	PG.mt = t; PG.mb = b; PG.ml = l; PG.mr = r;
+	for (int i = 0; i < D.n; i++) D.p[i].dirty = 1;
+	doc_modified = 1;
+}
+
+void ed_set_page(float w, float h)
+{
+	PG.w = w; PG.h = h;
+	for (int i = 0; i < D.n; i++) D.p[i].dirty = 1;
+	doc_modified = 1;
+}
+
+/* ------------------------------------------------------------------ clipboard */
+static u32 *clip_t[64]; static u16 *clip_f[64]; static int clip_len[64]; static int clip_n;
+
+static void clip_clear(void)
+{
+	for (int i = 0; i < clip_n; i++) { free(clip_t[i]); free(clip_f[i]); }
+	clip_n = 0;
+}
+
+void ed_copy(void)
+{
+	if (!ed_has_sel()) return;
+	Pos a, b; ed_sel_range(&a, &b);
+	clip_clear();
+	for (int pi = a.p; pi <= b.p && clip_n < 64; pi++) {
+		Para *p = &D.p[pi];
+		int s = pi == a.p ? a.i : 0, e = pi == b.p ? b.i : p->len;
+		clip_len[clip_n] = e - s;
+		clip_t[clip_n] = malloc((e - s) * 4 + 4); clip_f[clip_n] = malloc((e - s) * 2 + 2);
+		memcpy(clip_t[clip_n], p->t + s, (e - s) * 4);
+		memcpy(clip_f[clip_n], p->f + s, (e - s) * 2);
+		clip_n++;
+	}
+}
+
+void ed_cut(void) { ed_copy(); ed_delete_sel(); }
+
+void ed_paste(void)
+{
+	if (!clip_n) return;
+	ed_delete_sel();
+	for (int k = 0; k < clip_n; k++) {
+		if (k > 0) { raw_split(caret); caret.p++; caret.i = 0; }
+		for (int i = 0; i < clip_len[k]; i++) { raw_insert(caret, clip_t[k][i], clip_f[k][i]); caret.i++; }
+	}
+	anchor = caret;
+}
+
+int doc_word_count(void)
+{
+	int n = 0;
+	for (int pi = 0; pi < D.n; pi++) {
+		Para *p = &D.p[pi]; int in = 0;
+		for (int i = 0; i < p->len; i++) {
+			int w = p->t[i] > ' ';
+			if (w && !in) n++;
+			in = w;
+		}
+	}
+	return n;
+}

@@ -1,0 +1,721 @@
+/* .xlsx (Office Open XML spreadsheet) reader and writer, plus CSV. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <ctype.h>
+#include <math.h>
+#include <expat.h>
+#include "zipio.h"
+#include "sheet.h"
+#include "xlsx.h"
+
+static const char *attr(const char **a, const char *name)
+{
+	for (; a && a[0]; a += 2) if (!strcmp(a[0], name)) return a[1];
+	return NULL;
+}
+
+/* strip namespace prefix: "x:foo" -> "foo" */
+static const char *local(const char *n) { const char *c = strrchr(n, ':'); return c ? c + 1 : n; }
+
+typedef int (*PartFn)(void);
+static int parse_xml(const u8 *data, long n, XML_StartElementHandler s, XML_EndElementHandler e, XML_CharacterDataHandler c, void *ud)
+{
+	XML_Parser p = XML_ParserCreate(NULL);
+	XML_SetUserData(p, ud);
+	XML_SetElementHandler(p, s, e);
+	if (c) XML_SetCharacterDataHandler(p, c);
+	int ok = XML_Parse(p, (const char *)data, n, 1) != XML_STATUS_ERROR;
+	XML_ParserFree(p);
+	return ok;
+}
+
+/* ================================================================ workbook + rels */
+typedef struct { char name[32], rid[16]; } SheetRef;
+typedef struct { SheetRef s[MAXSHEETS]; int n; } WbInfo;
+
+static void wb_start(void *ud, const char *el, const char **a)
+{
+	WbInfo *w = ud;
+	if (!strcmp(local(el), "sheet") && w->n < MAXSHEETS) {
+		const char *nm = attr(a, "name"), *rid = attr(a, "r:id");
+		if (!rid) rid = attr(a, "id");
+		snprintf(w->s[w->n].name, 32, "%s", nm ? nm : "Sheet");
+		snprintf(w->s[w->n].rid, 16, "%s", rid ? rid : "");
+		w->n++;
+	}
+}
+static void noop_end(void *ud, const char *el) { (void)ud; (void)el; }
+
+typedef struct { char id[16], target[96], type[96]; } Rel;
+typedef struct { Rel r[64]; int n; } Rels;
+static void rel_start(void *ud, const char *el, const char **a)
+{
+	Rels *r = ud;
+	if (!strcmp(local(el), "Relationship") && r->n < 64) {
+		const char *id = attr(a, "Id"), *t = attr(a, "Target"), *ty = attr(a, "Type");
+		snprintf(r->r[r->n].id, 16, "%s", id ? id : "");
+		snprintf(r->r[r->n].target, 96, "%s", t ? t : "");
+		snprintf(r->r[r->n].type, 96, "%s", ty ? ty : "");
+		r->n++;
+	}
+}
+static const char *rel_find(Rels *r, const char *id) { for (int i = 0; i < r->n; i++) if (!strcmp(r->r[i].id, id)) return r->r[i].target; return NULL; }
+
+/* resolve target relative to base dir ("xl/") unless absolute */
+static void resolve(const char *base, const char *target, char *out, int n)
+{
+	if (target[0] == '/') { snprintf(out, n, "%s", target + 1); return; }
+	char tmp[160]; snprintf(tmp, sizeof tmp, "%s%s", base, target);
+	/* collapse ../ */
+	char *p;
+	while ((p = strstr(tmp, "/../"))) {
+		char *q = p; while (q > tmp && q[-1] != '/') q--;
+		if (q == p) break;
+		/* remove "dir/../" */
+		memmove(q, p + 4, strlen(p + 4) + 1);
+	}
+	snprintf(out, n, "%s", tmp);
+}
+
+/* ================================================================ shared strings */
+typedef struct { char **s; int n, cap; int in_si, in_t, in_rph; Buf cur; } SS;
+static void ss_start(void *ud, const char *el, const char **a)
+{
+	SS *s = ud; (void)a; const char *l = local(el);
+	if (!strcmp(l, "si")) { s->in_si = 1; s->cur.n = 0; if (s->cur.b) s->cur.b[0] = 0; }
+	else if (!strcmp(l, "rPh")) s->in_rph = 1;
+	else if (!strcmp(l, "t") && s->in_si && !s->in_rph) s->in_t = 1;
+}
+static void ss_end(void *ud, const char *el)
+{
+	SS *s = ud; const char *l = local(el);
+	if (!strcmp(l, "t")) s->in_t = 0;
+	else if (!strcmp(l, "rPh")) s->in_rph = 0;
+	else if (!strcmp(l, "si")) {
+		if (s->n >= s->cap) { s->cap = s->cap ? s->cap * 2 : 256; s->s = realloc(s->s, s->cap * sizeof(char *)); }
+		s->s[s->n++] = strdup(s->cur.b ? (char *)s->cur.b : "");
+		s->in_si = 0;
+	}
+}
+static void ss_chars(void *ud, const char *t, int n) { SS *s = ud; if (s->in_t) buf_put(&s->cur, t, n); }
+
+/* ================================================================ styles */
+typedef struct { u8 flags; u32 color; } XFont;
+typedef struct { int numfmt, font, fill, border; u8 align, wrap; } XXf;
+typedef struct {
+	XFont fonts[128]; int nfonts;
+	struct { int has; u32 rgb; } fills[128]; int nfills;
+	u8 borders[64]; int nborders;
+	struct { int id; char code[48]; } nfm[32]; int nnf;
+	XXf xf[512]; int nxf;
+	int in_fonts, in_fills, in_borders, in_xfs, in_font, in_fill, in_border, in_xf;
+	int in_numfmts, in_cellxfs;
+} Styles;
+
+static u32 parse_rgb(const char *s)
+{
+	if (!s) return 0;
+	size_t n = strlen(s);
+	if (n == 8) return strtoul(s + 2, NULL, 16) & 0xFFFFFF;
+	if (n == 6) return strtoul(s, NULL, 16);
+	return 0;
+}
+
+static void st_start(void *ud, const char *el, const char **a)
+{
+	Styles *s = ud; const char *l = local(el);
+	if (!strcmp(l, "numFmt")) {
+		const char *id = attr(a, "numFmtId"), *c = attr(a, "formatCode");
+		if (id && c && s->nnf < 32) { s->nfm[s->nnf].id = atoi(id); snprintf(s->nfm[s->nnf].code, 48, "%s", c); s->nnf++; }
+	} else if (!strcmp(l, "fonts")) s->in_fonts = 1;
+	else if (!strcmp(l, "fills")) s->in_fills = 1;
+	else if (!strcmp(l, "borders")) s->in_borders = 1;
+	else if (!strcmp(l, "cellXfs")) s->in_cellxfs = 1;
+	else if (!strcmp(l, "font") && s->in_fonts && s->nfonts < 128) { s->in_font = 1; memset(&s->fonts[s->nfonts], 0, sizeof(XFont)); }
+	else if (s->in_font) {
+		XFont *f = &s->fonts[s->nfonts];
+		const char *v = attr(a, "val");
+		int off = v && (!strcmp(v, "0") || !strcmp(v, "false"));
+		if (!strcmp(l, "b") && !off) f->flags |= S_B;
+		else if (!strcmp(l, "i") && !off) f->flags |= S_I;
+		else if (!strcmp(l, "u") && !(v && !strcmp(v, "none"))) f->flags |= S_U;
+		else if (!strcmp(l, "color")) f->color = parse_rgb(attr(a, "rgb"));
+	}
+	else if (!strcmp(l, "fill") && s->in_fills && s->nfills < 128) { s->in_fill = 1; s->fills[s->nfills].has = 0; s->fills[s->nfills].rgb = 0; }
+	else if (s->in_fill && !strcmp(l, "patternFill")) { const char *t = attr(a, "patternType"); s->fills[s->nfills].has = t && !strcmp(t, "solid"); }
+	else if (s->in_fill && !strcmp(l, "fgColor")) s->fills[s->nfills].rgb = parse_rgb(attr(a, "rgb"));
+	else if (!strcmp(l, "border") && s->in_borders && s->nborders < 64) { s->in_border = 1; s->borders[s->nborders] = 0; }
+	else if (s->in_border && (!strcmp(l, "left") || !strcmp(l, "right") || !strcmp(l, "top") || !strcmp(l, "bottom"))) { if (attr(a, "style")) s->borders[s->nborders] = 1; }
+	else if (!strcmp(l, "xf") && s->in_cellxfs && s->nxf < 512) {
+		XXf *x = &s->xf[s->nxf]; memset(x, 0, sizeof *x);
+		const char *v;
+		if ((v = attr(a, "numFmtId"))) x->numfmt = atoi(v);
+		if ((v = attr(a, "fontId"))) x->font = atoi(v);
+		if ((v = attr(a, "fillId"))) x->fill = atoi(v);
+		if ((v = attr(a, "borderId"))) x->border = atoi(v);
+		s->in_xf = 1;
+	}
+	else if (s->in_xf && !strcmp(l, "alignment")) {
+		XXf *x = &s->xf[s->nxf]; const char *h = attr(a, "horizontal"), *w = attr(a, "wrapText");
+		if (h) x->align = !strcmp(h, "left") ? AL_LEFT : !strcmp(h, "center") ? AL_CENTER : !strcmp(h, "right") ? AL_RIGHT : 0;
+		if (w && (!strcmp(w, "1") || !strcmp(w, "true"))) x->wrap = 1;
+	}
+}
+static void st_end(void *ud, const char *el)
+{
+	Styles *s = ud; const char *l = local(el);
+	if (!strcmp(l, "fonts")) s->in_fonts = 0;
+	else if (!strcmp(l, "fills")) s->in_fills = 0;
+	else if (!strcmp(l, "borders")) s->in_borders = 0;
+	else if (!strcmp(l, "cellXfs")) s->in_cellxfs = 0;
+	else if (!strcmp(l, "font") && s->in_font) { s->in_font = 0; s->nfonts++; }
+	else if (!strcmp(l, "fill") && s->in_fill) { s->in_fill = 0; s->nfills++; }
+	else if (!strcmp(l, "border") && s->in_border) { s->in_border = 0; s->nborders++; }
+	else if (!strcmp(l, "xf") && s->in_xf) { s->in_xf = 0; s->nxf++; }
+}
+
+static int map_numfmt(Styles *s, int id)
+{
+	switch (id) {
+	case 0: return NF_GENERAL; case 1: return NF_INT; case 2: return NF_2DEC; case 3: return NF_THOUSANDS; case 4: return NF_THOUSANDS2;
+	case 9: return NF_PERCENT0; case 10: return NF_PERCENT2;
+	case 5: case 6: case 7: case 8: case 41: case 42: case 43: case 44: return NF_CURRENCY;
+	case 14: case 15: case 16: case 17: case 22: return NF_DATE;
+	}
+	for (int i = 0; i < s->nnf; i++) if (s->nfm[i].id == id) {
+		const char *c = s->nfm[i].code;
+		if (strchr(c, '%')) return strchr(c, '.') ? NF_PERCENT2 : NF_PERCENT0;
+		if (strstr(c, "yy") || strstr(c, "mmm") || strstr(c, "dd")) return NF_DATE;
+		if (strchr(c, '$')) return NF_CURRENCY;
+		if (strstr(c, "#,##0.00")) return NF_THOUSANDS2;
+		if (strstr(c, "#,##0")) return NF_THOUSANDS;
+		if (strstr(c, "0.00")) return NF_2DEC;
+		if (!strcmp(c, "0")) return NF_INT;
+	}
+	return NF_GENERAL;
+}
+
+/* ================================================================ sheet */
+typedef struct {
+	Sheet *sh; SS *ss; u16 *xf2style; int nxf;
+	int in_c, in_v, in_f, in_t, in_is, r, c, row_ht_set;
+	char type[16]; u16 style; Buf v, f, t; char ftype[12]; int si; char fref[24];
+	struct { int r, c; char *f; } shared[256]; int nshared;
+	char drawing_rid[16];
+	int in_cols;
+} SX;
+
+static void sx_start(void *ud, const char *el, const char **a)
+{
+	SX *x = ud; const char *l = local(el), *v;
+	if (!strcmp(l, "col")) {
+		int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
+		double w = (v = attr(a, "width")) ? atof(v) : 0;
+		const char *hid = attr(a, "hidden");
+		float px = hid && !strcmp(hid, "1") ? 0 : (float)floor(w * 7 + 5);
+		if (w > 0) for (int c = mn - 1; c < mx && c < MAXC; c++) if (c >= 0) x->sh->colw[c] = px;
+	} else if (!strcmp(l, "row")) {
+		int r = (v = attr(a, "r")) ? atoi(v) - 1 : -1;
+		const char *ht = attr(a, "ht");
+		if (r >= 0 && r < MAXR && ht) x->sh->rowh[r] = (float)(atof(ht) * 4.0 / 3.0);
+	} else if (!strcmp(l, "c")) {
+		x->in_c = 1; x->r = x->c = -1; x->type[0] = 0; x->style = 0; x->v.n = x->f.n = x->t.n = 0; x->ftype[0] = 0; x->si = -1;
+		if ((v = attr(a, "r"))) ref_parse(v, &x->r, &x->c);
+		if ((v = attr(a, "t"))) snprintf(x->type, sizeof x->type, "%s", v);
+		if ((v = attr(a, "s"))) { int i = atoi(v); x->style = i < x->nxf ? x->xf2style[i] : 0; }
+	} else if (x->in_c && !strcmp(l, "v")) x->in_v = 1;
+	else if (x->in_c && !strcmp(l, "f")) {
+		x->in_f = 1;
+		if ((v = attr(a, "t"))) snprintf(x->ftype, sizeof x->ftype, "%s", v);
+		if ((v = attr(a, "si"))) x->si = atoi(v);
+	} else if (x->in_c && !strcmp(l, "is")) x->in_is = 1;
+	else if (x->in_c && x->in_is && !strcmp(l, "t")) x->in_t = 1;
+	else if (!strcmp(l, "drawing")) { v = attr(a, "r:id"); if (v) snprintf(x->drawing_rid, sizeof x->drawing_rid, "%s", v); }
+}
+
+static void sx_end(void *ud, const char *el)
+{
+	SX *x = ud; const char *l = local(el);
+	if (!strcmp(l, "v")) x->in_v = 0;
+	else if (!strcmp(l, "f")) x->in_f = 0;
+	else if (!strcmp(l, "t")) x->in_t = 0;
+	else if (!strcmp(l, "is")) x->in_is = 0;
+	else if (!strcmp(l, "c")) {
+		x->in_c = 0;
+		if (x->r < 0 || x->r >= MAXR || x->c >= MAXC) return;
+		Cell *c = sheet_cell(x->sh, x->r, x->c, 1);
+		if (!c) return;
+		c->style = x->style;
+		const char *vt = x->v.b ? (const char *)x->v.b : "";
+		const char *ft = x->f.b ? (const char *)x->f.b : "";
+		if (x->f.n > 0 || x->ftype[0]) {
+			char out[512] = "";
+			if (!strcmp(x->ftype, "shared") && x->si >= 0 && x->si < 256) {
+				if (x->f.n > 0) { x->shared[x->si].r = x->r; x->shared[x->si].c = x->c; free(x->shared[x->si].f); x->shared[x->si].f = strdup(ft); if (x->si >= x->nshared) x->nshared = x->si + 1; snprintf(out, sizeof out, "%s", ft); }
+				else if (x->shared[x->si].f) shift_formula(x->shared[x->si].f, x->r - x->shared[x->si].r, x->c - x->shared[x->si].c, out, sizeof out);
+			} else snprintf(out, sizeof out, "%s", ft);
+			if (out[0]) { c->isf = 1; c->text = strdup(out); return; }
+		}
+		if (!strcmp(x->type, "s")) { int i = atoi(vt); if (i >= 0 && i < x->ss->n) { c->type = V_STR; c->text = strdup(x->ss->s[i]); } }
+		else if (!strcmp(x->type, "str") || !strcmp(x->type, "e")) { c->type = V_STR; c->text = strdup(vt); }
+		else if (!strcmp(x->type, "inlineStr")) { c->type = V_STR; c->text = strdup(x->t.b ? (char *)x->t.b : ""); }
+		else if (!strcmp(x->type, "b")) { c->type = V_NUM; c->num = atoi(vt) ? 1 : 0; }
+		else if (x->v.n > 0) { c->type = V_NUM; c->num = atof(vt); }
+	}
+}
+static void sx_chars(void *ud, const char *t, int n)
+{
+	SX *x = ud;
+	if (x->in_v) buf_put(&x->v, t, n);
+	else if (x->in_f) buf_put(&x->f, t, n);
+	else if (x->in_t) buf_put(&x->t, t, n);
+}
+
+/* ================================================================ charts */
+typedef struct { int type; char refs[12][96]; int nrefs; int in_f; Buf f; int ser_open; } CX;
+static void cx_start(void *ud, const char *el, const char **a)
+{
+	CX *c = ud; (void)a; const char *l = local(el);
+	if (!strcmp(l, "barChart")) c->type = 0;
+	else if (!strcmp(l, "lineChart")) c->type = 1;
+	else if (!strcmp(l, "pieChart") || !strcmp(l, "doughnutChart")) c->type = 2;
+	else if (!strcmp(l, "f")) { c->in_f = 1; c->f.n = 0; }
+}
+static void cx_end(void *ud, const char *el)
+{
+	CX *c = ud;
+	if (!strcmp(local(el), "f") && c->in_f) {
+		c->in_f = 0;
+		if (c->nrefs < 12) snprintf(c->refs[c->nrefs++], 96, "%s", c->f.b ? (char *)c->f.b : "");
+	}
+}
+static void cx_chars(void *ud, const char *t, int n) { CX *c = ud; if (c->in_f) buf_put(&c->f, t, n); }
+
+/* "'Sheet 1'!$A$2:$A$5" -> sheet index, r1,c1,r2,c2 */
+static int parse_range_ref(const char *s, int *sheet, int *r1, int *c1, int *r2, int *c2)
+{
+	char name[40]; const char *bang = strrchr(s, '!');
+	if (!bang) return -1;
+	int n = bang - s; const char *st = s;
+	if (*st == '\'') { st++; n -= 2; }
+	if (n > 39) n = 39;
+	memcpy(name, st, n); name[n] = 0;
+	*sheet = -1;
+	for (int i = 0; i < B.n; i++) if (!strcasecmp(B.s[i]->name, name)) *sheet = i;
+	if (*sheet < 0) return -1;
+	char a[24], b[24]; const char *rng = bang + 1; const char *colon = strchr(rng, ':');
+	snprintf(a, sizeof a, "%.*s", colon ? (int)(colon - rng) : 20, rng);
+	snprintf(b, sizeof b, "%s", colon ? colon + 1 : a);
+	if (ref_parse(a, r1, c1) || ref_parse(b, r2, c2)) return -1;
+	return 0;
+}
+
+typedef struct { int fc, fr, tc, tr; char rid[16]; int in_from, in_to, in_col, in_row; Buf t; } DX;
+typedef struct { DX d[8]; int n; int cur; int in; } DrawX;
+static void dr_start(void *ud, const char *el, const char **a)
+{
+	DrawX *x = ud; const char *l = local(el);
+	if (!strcmp(l, "twoCellAnchor") && x->n < 8) { x->cur = x->n++; memset(&x->d[x->cur], 0, sizeof(DX)); x->d[x->cur].tc = 8; x->d[x->cur].tr = 15; }
+	else if (x->n == 0) return;
+	else if (!strcmp(l, "from")) x->in = 1;
+	else if (!strcmp(l, "to")) x->in = 2;
+	else if (!strcmp(l, "col")) x->d[x->cur].in_col = 1;
+	else if (!strcmp(l, "row")) x->d[x->cur].in_row = 1;
+	else if (!strcmp(l, "chart")) { const char *v = attr(a, "r:id"); if (v) snprintf(x->d[x->cur].rid, 16, "%s", v); }
+}
+static void dr_end(void *ud, const char *el)
+{
+	DrawX *x = ud; const char *l = local(el);
+	if (x->n == 0) return;
+	DX *d = &x->d[x->cur];
+	if (!strcmp(l, "col") || !strcmp(l, "row")) {
+		int v = d->t.b ? atoi((char *)d->t.b) : 0;
+		if (!strcmp(l, "col")) { if (x->in == 1) d->fc = v; else d->tc = v; d->in_col = 0; }
+		else { if (x->in == 1) d->fr = v; else d->tr = v; d->in_row = 0; }
+		d->t.n = 0;
+	} else if (!strcmp(l, "from") || !strcmp(l, "to")) x->in = 0;
+}
+static void dr_chars(void *ud, const char *t, int n) { DrawX *x = ud; if (x->n && (x->d[x->cur].in_col || x->d[x->cur].in_row)) buf_put(&x->d[x->cur].t, t, n); }
+
+static float col_x(Sheet *sh, int c) { float x = 0; for (int i = 0; i < c && i < MAXC; i++) x += sh->colw[i]; return x; }
+static float row_y(Sheet *sh, int r) { float y = 0; for (int i = 0; i < r && i < MAXR; i++) y += sh->rowh[i]; return y; }
+
+static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const char *sheet_path, const char *drawing_rid)
+{
+	/* sheet rels -> drawing */
+	char relp[160]; const char *sl = strrchr(sheet_path, '/');
+	snprintf(relp, sizeof relp, "%.*s/_rels/%s.rels", (int)(sl - sheet_path), sheet_path, sl + 1);
+	long n; u8 *x = zip_extract(z, zn, relp, &n);
+	if (!x) return;
+	Rels rl; memset(&rl, 0, sizeof rl); parse_xml(x, n, rel_start, noop_end, NULL, &rl); free(x);
+	const char *dt = rel_find(&rl, drawing_rid);
+	if (!dt) return;
+	char dpath[160]; resolve("xl/worksheets/", dt, dpath, sizeof dpath);
+	u8 *dx = zip_extract(z, zn, dpath, &n);
+	if (!dx) return;
+	DrawX *dw = calloc(1, sizeof *dw);
+	parse_xml(dx, n, dr_start, dr_end, dr_chars, dw); free(dx);
+	/* drawing rels */
+	const char *dsl = strrchr(dpath, '/');
+	snprintf(relp, sizeof relp, "%.*s/_rels/%s.rels", (int)(dsl - dpath), dpath, dsl + 1);
+	Rels dr; memset(&dr, 0, sizeof dr);
+	u8 *rx = zip_extract(z, zn, relp, &n);
+	if (rx) { parse_xml(rx, n, rel_start, noop_end, NULL, &dr); free(rx); }
+	for (int i = 0; i < dw->n && sh->nchart < 6; i++) {
+		const char *ct = rel_find(&dr, dw->d[i].rid);
+		if (!ct) continue;
+		char cpath[160]; resolve("xl/drawings/", ct, cpath, sizeof cpath);
+		u8 *cx = zip_extract(z, zn, cpath, &n);
+		if (!cx) continue;
+		CX c; memset(&c, 0, sizeof c);
+		parse_xml(cx, n, cx_start, cx_end, cx_chars, &c); free(cx); free(c.f.b);
+		/* series: refs come as [tx?, cat, val] per series; find first and last value range */
+		int sheet = 0, r1 = 0, c1 = 0, r2 = 0, c2 = 0, found = 0;
+		int fr1 = 0, fc1 = 0, fr2 = 0, fc2 = 0, fs = 0;
+		for (int k = 0; k < c.nrefs; k++) {
+			int s_, a1, b1, a2, b2;
+			if (parse_range_ref(c.refs[k], &s_, &a1, &b1, &a2, &b2)) continue;
+			if (!found) { sheet = s_; fr1 = a1; fc1 = b1; fr2 = a2; fc2 = b2; fs = s_; found = 1; r1 = a1; c1 = b1; r2 = a2; c2 = b2; }
+			else {
+				if (a1 < r1) r1 = a1; if (b1 < c1) c1 = b1; if (a2 > r2) r2 = a2; if (b2 > c2) c2 = b2;
+			}
+		}
+		(void)fr1; (void)fc1; (void)fr2; (void)fc2; (void)fs;
+		if (!found) continue;
+		Chart *ch = &sh->charts[sh->nchart++];
+		memset(ch, 0, sizeof *ch);
+		ch->type = c.type; ch->sheet = sheet; ch->r1 = r1; ch->c1 = c1; ch->r2 = r2; ch->c2 = c2;
+		ch->x = (int)col_x(sh, dw->d[i].fc); ch->y = (int)row_y(sh, dw->d[i].fr);
+		ch->w = (int)(col_x(sh, dw->d[i].tc) - ch->x); ch->h = (int)(row_y(sh, dw->d[i].tr) - ch->y);
+		if (ch->w < 120) ch->w = 240; if (ch->h < 80) ch->h = 160;
+		snprintf(ch->title, sizeof ch->title, "Chart %d", sh->nchart);
+		(void)sheet_idx;
+	}
+	for (int i = 0; i < dw->n; i++) free(dw->d[i].t.b);
+	free(dw);
+}
+
+/* ================================================================ load */
+int xlsx_load(const char *path)
+{
+	long zn; u8 *z = zip_file_read(path, &zn);
+	if (!z) return 0;
+	long n;
+	u8 *wb = zip_extract(z, zn, "xl/workbook.xml", &n);
+	if (!wb) { free(z); return 0; }
+	WbInfo *info = calloc(1, sizeof *info);
+	parse_xml(wb, n, wb_start, noop_end, NULL, info); free(wb);
+	Rels *rels = calloc(1, sizeof *rels);
+	u8 *rx = zip_extract(z, zn, "xl/_rels/workbook.xml.rels", &n);
+	if (rx) { parse_xml(rx, n, rel_start, noop_end, NULL, rels); free(rx); }
+
+	SS ss; memset(&ss, 0, sizeof ss);
+	u8 *sx = zip_extract(z, zn, "xl/sharedStrings.xml", &n);
+	if (sx) { parse_xml(sx, n, ss_start, ss_end, ss_chars, &ss); free(sx); }
+	free(ss.cur.b);
+
+	Styles *st = calloc(1, sizeof *st);
+	u16 *xf2style = calloc(512, sizeof(u16)); int nxf = 0;
+	u8 *tx = zip_extract(z, zn, "xl/styles.xml", &n);
+	if (tx) {
+		parse_xml(tx, n, st_start, st_end, NULL, st); free(tx);
+		for (int i = 0; i < st->nxf && i < 512; i++) {
+			XXf *x = &st->xf[i]; CStyle cs; memset(&cs, 0, sizeof cs);
+			if (x->font < st->nfonts) { cs.flags = st->fonts[x->font].flags; cs.color = st->fonts[x->font].color; }
+			if (x->fill < st->nfills && st->fills[x->fill].has) { cs.hasfill = 1; cs.fill = st->fills[x->fill].rgb; }
+			if (x->border < st->nborders && st->borders[x->border]) cs.border = BD_ALL;
+			if (x->wrap) cs.flags |= S_WRAP;
+			cs.align = x->align; cs.numfmt = map_numfmt(st, x->numfmt);
+			xf2style[i] = style_intern(cs);
+		}
+		nxf = st->nxf;
+	}
+
+	book_reset();
+	int ok = 0;
+	for (int i = 0; i < info->n; i++) {
+		const char *t = rel_find(rels, info->s[i].rid);
+		if (!t) continue;
+		char sp[160]; resolve("xl/", t, sp, sizeof sp);
+		u8 *sd = zip_extract(z, zn, sp, &n);
+		if (!sd) continue;
+		Sheet *sh = ok ? book_add_sheet(info->s[i].name) : B.s[0];
+		if (!sh) { free(sd); break; }
+		if (!ok) snprintf(sh->name, sizeof sh->name, "%s", info->s[i].name);
+		SX *x = calloc(1, sizeof *x);
+		x->sh = sh; x->ss = &ss; x->xf2style = xf2style; x->nxf = nxf;
+		parse_xml(sd, n, sx_start, sx_end, sx_chars, x);
+		free(sd);
+		if (x->drawing_rid[0]) load_charts(z, zn, sh, B.n - 1, sp, x->drawing_rid);
+		for (int k = 0; k < 256; k++) free(x->shared[k].f);
+		free(x->v.b); free(x->f.b); free(x->t.b); free(x);
+		ok = 1;
+	}
+	for (int i = 0; i < ss.n; i++) free(ss.s[i]);
+	free(ss.s); free(st); free(xf2style); free(info); free(rels); free(z);
+	if (ok) for (int i = 0; i < B.n; i++) sheet_extent(B.s[i]);
+	book_modified = 0; sheet_gen++;
+	return ok;
+}
+
+/* ================================================================ save */
+static int nf_to_id(int nf)
+{
+	static const int m[NF_COUNT] = { 0, 2, 3, 9, 164, 10, 14, 1, 4 };
+	return m[nf];
+}
+
+static const char *sheet_xml_name(int i, char *b) { sprintf(b, "xl/worksheets/sheet%d.xml", i + 1); return b; }
+
+static void put_ref_abs(Buf *b, Sheet *sh, int r, int c)
+{
+	char cn[8]; col_name(c, cn);
+	char nm[40]; snprintf(nm, sizeof nm, "%s", sh->name);
+	buf_s(b, "'"); buf_esc(b, nm, strlen(nm)); buf_f(b, "'!$%s$%d", cn, r + 1);
+}
+
+static void write_chart(Buf *b, Chart *ch)
+{
+	Sheet *sh = B.s[ch->sheet];
+	buf_s(b, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><c:chart><c:autoTitleDeleted val=\"1\"/><c:plotArea><c:layout/>");
+	const char *tag = ch->type == 0 ? "barChart" : ch->type == 1 ? "lineChart" : "pieChart";
+	buf_f(b, "<c:%s>", tag);
+	if (ch->type == 0) buf_s(b, "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>");
+	if (ch->type == 1) buf_s(b, "<c:grouping val=\"standard\"/>");
+	buf_s(b, "<c:varyColors val=\"0\"/>");
+	int ncols = ch->c2 - ch->c1 + 1, first = ncols > 1 ? ch->c1 + 1 : ch->c1, dr1 = ncols > 1 || 1 ? ch->r1 + 1 : ch->r1;
+	if (ch->r2 <= ch->r1) dr1 = ch->r1;
+	int idx = 0;
+	for (int c = first; c <= ch->c2; c++, idx++) {
+		buf_f(b, "<c:ser><c:idx val=\"%d\"/><c:order val=\"%d\"/><c:tx><c:strRef><c:f>", idx, idx);
+		put_ref_abs(b, sh, ch->r1, c);
+		buf_s(b, "</c:f></c:strRef></c:tx>");
+		if (ncols > 1) {
+			buf_s(b, "<c:cat><c:strRef><c:f>"); put_ref_abs(b, sh, dr1, ch->c1);
+			char cn[8]; col_name(ch->c1, cn); buf_f(b, ":$%s$%d</c:f></c:strRef></c:cat>", cn, ch->r2 + 1);
+		}
+		buf_s(b, "<c:val><c:numRef><c:f>"); put_ref_abs(b, sh, dr1, c);
+		char cn[8]; col_name(c, cn); buf_f(b, ":$%s$%d</c:f></c:numRef></c:val></c:ser>", cn, ch->r2 + 1);
+		if (ch->type == 2) break;
+	}
+	if (ch->type == 1) buf_s(b, "<c:marker val=\"1\"/>");
+	if (ch->type != 2) buf_s(b, "<c:axId val=\"111\"/><c:axId val=\"222\"/>");
+	buf_f(b, "</c:%s>", tag);
+	if (ch->type != 2) buf_s(b, "<c:catAx><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"222\"/></c:catAx>"
+		"<c:valAx><c:axId val=\"222\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:majorGridlines/><c:crossAx val=\"111\"/></c:valAx>");
+	buf_s(b, "</c:plotArea><c:legend><c:legendPos val=\"r\"/></c:legend><c:plotVisOnly val=\"1\"/></c:chart></c:chartSpace>");
+}
+
+static void anchor_cell(Sheet *sh, float px, int is_x, int *cell, int *off)
+{
+	float acc = 0; int n = is_x ? MAXC : MAXR;
+	for (int i = 0; i < n; i++) {
+		float w = is_x ? sh->colw[i] : sh->rowh[i];
+		if (acc + w > px) { *cell = i; *off = (int)((px - acc) * 9525); return; }
+		acc += w;
+	}
+	*cell = n - 1; *off = 0;
+}
+
+int xlsx_save(const char *path)
+{
+	ZipW zw; memset(&zw, 0, sizeof zw);
+	Buf ct = { 0 }, wbx = { 0 }, wbr = { 0 }, stx = { 0 };
+	char nm[96];
+	int nchartfiles = 0, ndrawings = 0;
+	int chart_of_sheet[MAXSHEETS][6]; int drawing_of_sheet[MAXSHEETS];
+	memset(drawing_of_sheet, 0, sizeof drawing_of_sheet);
+
+	/* styles */
+	int nst = style_count();
+	int any_border = 0;
+	for (int i = 0; i < nst; i++) if (style_get(i).border) any_border = 1;
+	buf_s(&stx, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
+	buf_s(&stx, "<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"&quot;$&quot;#,##0.00\"/></numFmts>");
+	buf_f(&stx, "<fonts count=\"%d\">", nst);
+	for (int i = 0; i < nst; i++) {
+		CStyle s = style_get(i);
+		buf_s(&stx, "<font>");
+		if (s.flags & S_B) buf_s(&stx, "<b/>");
+		if (s.flags & S_I) buf_s(&stx, "<i/>");
+		if (s.flags & S_U) buf_s(&stx, "<u/>");
+		buf_s(&stx, "<sz val=\"11\"/>");
+		if (s.color) buf_f(&stx, "<color rgb=\"FF%06X\"/>", s.color & 0xFFFFFF); else buf_s(&stx, "<color theme=\"1\"/>");
+		buf_s(&stx, "<name val=\"Calibri\"/><family val=\"2\"/></font>");
+	}
+	buf_f(&stx, "</fonts><fills count=\"%d\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>", nst + 2);
+	for (int i = 0; i < nst; i++) {
+		CStyle s = style_get(i);
+		if (s.hasfill) buf_f(&stx, "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF%06X\"/><bgColor indexed=\"64\"/></patternFill></fill>", s.fill & 0xFFFFFF);
+		else buf_s(&stx, "<fill><patternFill patternType=\"none\"/></fill>");
+	}
+	buf_s(&stx, "</fills>");
+	buf_f(&stx, "<borders count=\"%d\"><border><left/><right/><top/><bottom/><diagonal/></border>", any_border ? 2 : 1);
+	if (any_border) buf_s(&stx, "<border><left style=\"thin\"><color auto=\"1\"/></left><right style=\"thin\"><color auto=\"1\"/></right><top style=\"thin\"><color auto=\"1\"/></top><bottom style=\"thin\"><color auto=\"1\"/></bottom><diagonal/></border>");
+	buf_s(&stx, "</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
+	buf_f(&stx, "<cellXfs count=\"%d\">", nst);
+	for (int i = 0; i < nst; i++) {
+		CStyle s = style_get(i);
+		static const char *al[4] = { "", "left", "center", "right" };
+		buf_f(&stx, "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
+		      nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, s.border && any_border ? 1 : 0);
+		if (s.align || (s.flags & S_WRAP)) {
+			buf_s(&stx, "<alignment");
+			if (s.align) buf_f(&stx, " horizontal=\"%s\"", al[s.align & 3]);
+			if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
+			buf_s(&stx, "/>");
+		}
+		buf_s(&stx, "</xf>");
+	}
+	buf_s(&stx, "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>");
+
+	buf_s(&ct, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
+	buf_s(&wbx, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
+	buf_s(&wbr, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+
+	int ok = 1;
+	for (int si = 0; si < B.n && ok; si++) {
+		Sheet *sh = B.s[si];
+		Buf sx = { 0 };
+		buf_s(&sx, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
+		sheet_extent(sh);
+		buf_f(&sx, "<dimension ref=\"A1:%s\"/>", "A1");
+		/* fix up dimension to real extent */
+		{ char last[16]; ref_str(sh->maxr < 0 ? 0 : sh->maxr, sh->maxc < 0 ? 0 : sh->maxc, last); sx.n = 0; sx.b[0] = 0;
+		  buf_s(&sx, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
+		  buf_f(&sx, "<dimension ref=\"A1:%s\"/>", last); }
+		buf_s(&sx, "<sheetViews><sheetView workbookViewId=\"0\"/></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/>");
+		int ncol = 0; for (int c = 0; c < MAXC; c++) if (fabsf(sh->colw[c] - DEF_COLW) > 0.5f) ncol++;
+		if (ncol) {
+			buf_s(&sx, "<cols>");
+			for (int c = 0; c < MAXC; c++) if (fabsf(sh->colw[c] - DEF_COLW) > 0.5f)
+				buf_f(&sx, "<col min=\"%d\" max=\"%d\" width=\"%.2f\" customWidth=\"1\"/>", c + 1, c + 1, (sh->colw[c] - 5) / 7.0);
+			buf_s(&sx, "</cols>");
+		}
+		buf_s(&sx, "<sheetData>");
+		for (int r = 0; r <= sh->maxr; r++) {
+			int any = 0; for (int c = 0; c <= sh->maxc; c++) if (sh->cells[r][c]) { any = 1; break; }
+			int custom = fabsf(sh->rowh[r] - DEF_ROWH) > 0.5f;
+			if (!any && !custom) continue;
+			buf_f(&sx, "<row r=\"%d\"", r + 1);
+			if (custom) buf_f(&sx, " ht=\"%.2f\" customHeight=\"1\"", sh->rowh[r] * 0.75);
+			buf_s(&sx, ">");
+			for (int c = 0; c <= sh->maxc; c++) {
+				Cell *x = sh->cells[r][c];
+				if (!x) continue;
+				char ref[16]; ref_str(r, c, ref);
+				buf_f(&sx, "<c r=\"%s\"", ref);
+				if (x->style) buf_f(&sx, " s=\"%d\"", x->style);
+				if (x->isf) {
+					Val v = cell_value(sh, r, c);
+					if (v.t == V_STR) buf_s(&sx, " t=\"str\""); else if (v.t == V_BOOL) buf_s(&sx, " t=\"b\""); else if (v.t == V_ERR) buf_s(&sx, " t=\"e\"");
+					buf_s(&sx, "><f>"); buf_esc(&sx, x->text, strlen(x->text)); buf_s(&sx, "</f>");
+					if (v.t == V_STR || v.t == V_ERR) { buf_s(&sx, "<v>"); buf_esc(&sx, v.s, strlen(v.s)); buf_s(&sx, "</v>"); }
+					else if (v.t == V_NUM || v.t == V_BOOL) buf_f(&sx, "<v>%.15g</v>", v.n);
+					buf_s(&sx, "</c>");
+				} else if (x->type == V_NUM) buf_f(&sx, "><v>%.17g</v></c>", x->num);
+				else if (x->type == V_STR) { buf_s(&sx, " t=\"inlineStr\"><is><t xml:space=\"preserve\">"); buf_esc(&sx, x->text, strlen(x->text)); buf_s(&sx, "</t></is></c>"); }
+				else buf_s(&sx, "/>");
+			}
+			buf_s(&sx, "</row>");
+		}
+		buf_s(&sx, "</sheetData>");
+		if (sh->nchart) { ndrawings++; drawing_of_sheet[si] = ndrawings; buf_s(&sx, "<drawing r:id=\"rId1\"/>"); }
+		buf_s(&sx, "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/></worksheet>");
+		ok = zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
+		free(sx.b);
+		buf_f(&ct, "<Override PartName=\"/xl/worksheets/sheet%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", si + 1);
+		buf_f(&wbx, "<sheet name=\""); buf_esc(&wbx, sh->name, strlen(sh->name)); buf_f(&wbx, "\" sheetId=\"%d\" r:id=\"rId%d\"/>", si + 1, si + 1);
+		buf_f(&wbr, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet%d.xml\"/>", si + 1, si + 1);
+
+		if (ok && sh->nchart) {
+			int d = drawing_of_sheet[si];
+			Buf dx = { 0 }, drel = { 0 }, srel = { 0 };
+			buf_s(&dx, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">");
+			buf_s(&drel, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+			for (int k = 0; k < sh->nchart; k++) {
+				Chart *ch = &sh->charts[k];
+				nchartfiles++; chart_of_sheet[si][k] = nchartfiles;
+				int fc, fo, fr, fro, tc, to, tr, tro;
+				anchor_cell(sh, ch->x, 1, &fc, &fo); anchor_cell(sh, ch->y, 0, &fr, &fro);
+				anchor_cell(sh, ch->x + ch->w, 1, &tc, &to); anchor_cell(sh, ch->y + ch->h, 0, &tr, &tro);
+				buf_f(&dx, "<xdr:twoCellAnchor><xdr:from><xdr:col>%d</xdr:col><xdr:colOff>%d</xdr:colOff><xdr:row>%d</xdr:row><xdr:rowOff>%d</xdr:rowOff></xdr:from><xdr:to><xdr:col>%d</xdr:col><xdr:colOff>%d</xdr:colOff><xdr:row>%d</xdr:row><xdr:rowOff>%d</xdr:rowOff></xdr:to>", fc, fo, fr, fro, tc, to, tr, tro);
+				buf_f(&dx, "<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"%d\" name=\"Chart %d\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId%d\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>", k + 2, k + 1, k + 1);
+				buf_f(&drel, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart%d.xml\"/>", k + 1, nchartfiles);
+				Buf cx = { 0 }; write_chart(&cx, ch);
+				snprintf(nm, sizeof nm, "xl/charts/chart%d.xml", nchartfiles);
+				ok = ok && zipw_add(&zw, nm, cx.b, cx.n); free(cx.b);
+				buf_f(&ct, "<Override PartName=\"/xl/charts/chart%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>", nchartfiles);
+			}
+			buf_s(&dx, "</xdr:wsDr>"); buf_s(&drel, "</Relationships>");
+			snprintf(nm, sizeof nm, "xl/drawings/drawing%d.xml", d); ok = ok && zipw_add(&zw, nm, dx.b, dx.n);
+			snprintf(nm, sizeof nm, "xl/drawings/_rels/drawing%d.xml.rels", d); ok = ok && zipw_add(&zw, nm, drel.b, drel.n);
+			buf_f(&srel, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing%d.xml\"/></Relationships>", d);
+			snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1); ok = ok && zipw_add(&zw, nm, srel.b, srel.n);
+			buf_f(&ct, "<Override PartName=\"/xl/drawings/drawing%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>", d);
+			free(dx.b); free(drel.b); free(srel.b);
+		}
+	}
+	buf_s(&wbx, "</sheets></workbook>");
+	buf_f(&wbr, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>", B.n + 1);
+	buf_s(&ct, "</Types>");
+	static const char rels[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
+	ok = ok && zipw_add(&zw, "[Content_Types].xml", ct.b, ct.n) && zipw_add(&zw, "_rels/.rels", rels, sizeof rels - 1) &&
+	     zipw_add(&zw, "xl/workbook.xml", wbx.b, wbx.n) && zipw_add(&zw, "xl/_rels/workbook.xml.rels", wbr.b, wbr.n) &&
+	     zipw_add(&zw, "xl/styles.xml", stx.b, stx.n);
+	free(ct.b); free(wbx.b); free(wbr.b); free(stx.b);
+	if (!ok) { zipw_free(&zw); return 0; }
+	ok = zipw_save(&zw, path);
+	if (ok) book_modified = 0;
+	return ok;
+}
+
+/* ================================================================ CSV */
+int csv_load(const char *path)
+{
+	long n; u8 *d = zip_file_read(path, &n);
+	if (!d) return 0;
+	book_reset();
+	Sheet *sh = B.s[0];
+	int r = 0, c = 0; Buf f = { 0 }; int q = 0;
+	for (long i = 0; i <= n; i++) {
+		int ch = i < n ? d[i] : -1;
+		int end_field = 0, end_row = 0;
+		if (q) { if (ch == '"') { if (i + 1 < n && d[i + 1] == '"') { buf_put(&f, "\"", 1); i++; } else q = 0; } else if (ch >= 0) buf_put(&f, &d[i], 1); else end_row = 1; }
+		else if (ch == '"') q = 1;
+		else if (ch == ',') end_field = 1;
+		else if (ch == '\n' || ch == -1) end_row = 1;
+		else if (ch != '\r') buf_put(&f, &d[i], 1);
+		if (end_field || end_row) {
+			if (f.n > 0 && r < MAXR && c < MAXC) sheet_set_input(sh, r, c, (char *)f.b);
+			f.n = 0; if (f.b) f.b[0] = 0;
+			if (end_row) { if (ch != -1 || c > 0) { r++; } c = 0; } else c++;
+		}
+	}
+	free(f.b); free(d);
+	sheet_extent(sh); book_modified = 0; sheet_gen++;
+	return 1;
+}
+
+int csv_save(const char *path)
+{
+	FILE *f = fopen(path, "wb");
+	if (!f) return 0;
+	Sheet *sh = B.s[B.active];
+	sheet_extent(sh);
+	for (int r = 0; r <= sh->maxr; r++) {
+		for (int c = 0; c <= sh->maxc; c++) {
+			char t[256]; Val v = cell_value(sh, r, c); val_text(&v, 0, t, sizeof t);
+			if (c) fputc(',', f);
+			if (strpbrk(t, ",\"\n")) { fputc('"', f); for (char *p = t; *p; p++) { if (*p == '"') fputc('"', f); fputc(*p, f); } fputc('"', f); }
+			else fputs(t, f);
+		}
+		fputc('\n', f);
+	}
+	int ok = !ferror(f);
+	if (fclose(f)) ok = 0;
+	if (ok) book_modified = 0;
+	return ok;
+}

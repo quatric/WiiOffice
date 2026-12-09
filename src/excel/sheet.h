@@ -1,0 +1,80 @@
+#ifndef SHEET_H
+#define SHEET_H
+#include <gccore.h>
+
+#define MAXR 1000
+#define MAXC 52
+#define MAXSHEETS 8
+#define DEF_COLW 64.f
+#define DEF_ROWH 20.f
+
+enum { AL_GENERAL, AL_LEFT, AL_CENTER, AL_RIGHT };
+enum { NF_GENERAL, NF_2DEC, NF_THOUSANDS, NF_PERCENT0, NF_CURRENCY, NF_PERCENT2, NF_DATE, NF_INT, NF_THOUSANDS2, NF_COUNT };
+enum { S_B = 1, S_I = 2, S_U = 4, S_WRAP = 8 };
+enum { V_EMPTY, V_NUM, V_STR, V_BOOL, V_ERR, V_RANGE };
+
+typedef struct { u8 flags, align, numfmt, hasfill; u32 fill, color; u8 border; u8 pad[3]; } CStyle;   /* colors 0xRRGGBB; color 0 = auto */
+enum { BD_ALL = 1 };
+
+typedef struct {
+	u8 type;      /* V_EMPTY / V_NUM / V_STR for constants; formulas set isf */
+	u8 isf;
+	u16 style;
+	double num;
+	char *text;   /* string constant, or formula source without '=' */
+	/* cached formula result */
+	u8 vt; double vn; char *vs; u32 gen;
+	u8 busy;
+} Cell;
+
+typedef struct { int type, sheet, r1, c1, r2, c2; char title[32]; int x, y, w, h; } Chart;   /* type 0 bar, 1 line, 2 pie; x,y,w,h in 100% pixels */
+
+typedef struct {
+	char name[32];
+	Cell *cells[MAXR][MAXC];
+	float colw[MAXC], rowh[MAXR];
+	Chart charts[6]; int nchart;
+	int maxr, maxc;   /* used extents (0-based inclusive, -1 when empty) */
+} Sheet;
+
+typedef struct { Sheet *s[MAXSHEETS]; int n, active; } Book;
+
+extern Book B;
+extern u32 sheet_gen;
+extern int book_modified;
+
+u16  style_intern(CStyle s);
+CStyle style_get(u16 id);
+int  style_count(void);
+
+void book_reset(void);
+Sheet *book_add_sheet(const char *name);
+void sheet_set_input(Sheet *sh, int r, int c, const char *txt);   /* parses numbers, '=' formulas */
+Cell *sheet_cell(Sheet *sh, int r, int c, int create);
+void sheet_clear_cell(Sheet *sh, int r, int c);
+void sheet_set_style(Sheet *sh, int r, int c, u16 st);
+void book_touch(void);
+
+typedef struct { int t; double n; char s[256]; } Val;
+Val  cell_value(Sheet *sh, int r, int c);
+void val_text(const Val *v, u8 numfmt, char *out, int n);    /* display string */
+void cell_display(Sheet *sh, int r, int c, char *out, int n);
+void cell_input_text(Sheet *sh, int r, int c, char *out, int n);   /* what the formula bar shows */
+
+void col_name(int c, char *out);
+int  ref_parse(const char *s, int *r, int *c);             /* "B12" -> 0 on success */
+void ref_str(int r, int c, char *out);
+void shift_formula(const char *src, int dr, int dc, char *out, int n);
+void adjust_for_insert(int sheet, int is_row, int at, int delta);   /* delta +1 insert, -1 delete */
+void sheet_insert(Sheet *sh, int is_row, int at);
+void sheet_delete(Sheet *sh, int is_row, int at);
+void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);
+void sheet_extent(Sheet *sh);
+double date_serial_today(void);
+
+/* undo: sparse whole-book snapshots */
+typedef struct BookSnap BookSnap;
+BookSnap *book_snap(void);
+void book_snap_restore(BookSnap *s);   /* replaces the current book; the snapshot stays valid */
+void book_snap_free(BookSnap *s);
+#endif

@@ -1,0 +1,825 @@
+/* WiiPoint - an Office-style presentation app for the Wii. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <math.h>
+#include <sys/stat.h>
+#include <gccore.h>
+#include <wiiuse/wpad.h>
+#include <fat.h>
+#include <input_wii.h>
+#include <wiiosk.h>
+#include <wiiupdate.h>
+#include "ui.h"
+#include "deck.h"
+
+#define APP_NAME    "WiiPoint"
+#define APP_VERSION "0.2.0"
+#define UPD_OWNER   "quatric"
+#ifdef SUITE
+#define UPD_REPO    "WiiOffice"
+#define main ppt_main
+#else
+#define UPD_REPO    "WiiPoint"
+#endif
+#define DOC_DIR     "/WiiPoint"
+#define PANE_W 124
+#define C_ORANGE RGB(210, 71, 38)
+
+enum { TAB_FILE, TAB_HOME, TAB_INSERT, TAB_DESIGN, TAB_SHOW, NTABS };
+static const char *tab_names[NTABS] = { "File", "Home", "Insert", "Design", "Slide Show" };
+
+enum {
+	CMD_NONE, CMD_BOLD, CMD_ITALIC, CMD_UL, CMD_SIZE, CMD_FONTMENU, CMD_FONT, CMD_COLORMENU, CMD_COLOR, CMD_BULLET, CMD_ALIGN,
+	CMD_FILLMENU, CMD_FILL, CMD_LINEMENU, CMD_LINE, CMD_LINEW, CMD_FRONT, CMD_BACK, CMD_NEWMENU, CMD_NEWSLIDE, CMD_DUPSLIDE, CMD_DELSLIDE,
+	CMD_SLIDEUP, CMD_SLIDEDOWN, CMD_SHAPE, CMD_THEME, CMD_BGMENU, CMD_BG, CMD_SHOW, CMD_UNDO, CMD_REDO, CMD_SAVE, CMD_SAVEAS, CMD_NEW,
+	CMD_OPEN, CMD_UPDATE, CMD_ABOUT, CMD_EXIT, CMD_DELOBJ, CMD_DUPOBJ, CMD_COPY, CMD_PASTE, CMD_EDITTEXT, CMD_SHAPEMENU
+};
+
+static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1, last_tab_frame;
+static char path[256];
+static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
+static int showing, show_idx;
+static int osk_slide, osk_obj;
+
+static Slide *CS(void) { return DK.s[cur]; }
+static Obj *SO(void) { return sel >= 0 && sel < CS()->n ? &CS()->o[sel] : NULL; }
+static int view_top(void) { return TITLE_H + TAB_H + (ribbon_open ? RIB_H : 0); }
+
+static void canvas(float *sx, float *sy, float *k)
+{
+	float ax = PANE_W, ay = view_top(), aw = gfx_w() - PANE_W, ah = gfx_h() - STATUS_H - ay;
+	float kk = fminf((aw - 28) / DK.w, (ah - 28) / DK.h);
+	*k = kk; *sx = ax + (aw - DK.w * kk) / 2; *sy = ay + (ah - DK.h * kk) / 2;
+}
+
+/* ------------------------------------------------------------ undo */
+#define MAXU 12
+static DeckSnap *ustack[MAXU], *rstack[MAXU]; static int nu, nr;
+static void ckpt(void)
+{
+	for (int i = 0; i < nr; i++) deck_snap_free(rstack[i]);
+	nr = 0;
+	if (nu == MAXU) { deck_snap_free(ustack[0]); memmove(ustack, ustack + 1, (MAXU - 1) * sizeof *ustack); nu--; }
+	ustack[nu++] = deck_snap();
+}
+static void fix_sel(void) { if (cur >= DK.n) cur = DK.n - 1; if (cur < 0) cur = 0; sel = -1; edit_obj = -1; want_thumb = 1; }
+static void do_undo(void)
+{
+	if (!nu) return; edit_obj = -1;
+	if (nr == MAXU) { deck_snap_free(rstack[0]); memmove(rstack, rstack + 1, (MAXU - 1) * sizeof *rstack); nr--; }
+	rstack[nr++] = deck_snap();
+	DeckSnap *s = ustack[--nu]; deck_snap_restore(s); deck_snap_free(s); fix_sel();
+}
+static void do_redo(void)
+{
+	if (!nr) return; edit_obj = -1;
+	if (nu == MAXU) { deck_snap_free(ustack[0]); memmove(ustack, ustack + 1, (MAXU - 1) * sizeof *ustack); nu--; }
+	ustack[nu++] = deck_snap();
+	DeckSnap *s = rstack[--nr]; deck_snap_restore(s); deck_snap_free(s); fix_sel();
+}
+static void undo_clear(void) { for (int i = 0; i < nu; i++) deck_snap_free(ustack[i]); for (int i = 0; i < nr; i++) deck_snap_free(rstack[i]); nu = nr = 0; }
+
+/* ------------------------------------------------------------ files */
+static int save_to(const char *p)
+{
+	mkdir(DOC_DIR, 0777);
+	int ok = pptx_save(p);
+	if (ok) { if (p != path) snprintf(path, sizeof path, "%s", p); ui_toast("Saved."); }
+	else ui_toast("Could not save (is an SD card inserted?).");
+	return ok;
+}
+static int load_from(const char *p)
+{
+	int ok = pptx_load(p);
+	if (ok) {
+		if (p != path) snprintf(path, sizeof path, "%s", p);
+		cur = 0; sel = edit_obj = -1; thumb_top = 0; undo_clear();
+		if (deck_dropped) { static char t[96]; snprintf(t, sizeof t, "%d table/chart object(s) can't be shown and are dropped when saving.", deck_dropped); ui_toast(t); }
+	} else ui_toast("Could not open that file.");
+	return ok;
+}
+static char flist[40][64]; static int fcount;
+static void scan_files(void) { fcount = ui_scan(DOC_DIR, ".pptx", NULL, flist, 40); }
+
+enum { A_NONE, A_NEW, A_OPEN, A_EXIT };
+static int pending, pending_arg;
+static void perform(int act, int arg)
+{
+	switch (act) {
+	case A_NEW: deck_reset(); path[0] = 0; cur = 0; sel = edit_obj = -1; undo_clear(); backstage = 0; break;
+	case A_OPEN: { char p[256]; snprintf(p, sizeof p, "%s/%s", DOC_DIR, flist[arg]); if (load_from(p)) backstage = 0; break; }
+	case A_EXIT: quit_req = 1; break;
+	}
+}
+static void do_cmd(int cmd, int arg);
+static void on_osk_name(const char *t);
+static void on_modal(int res)
+{
+	if (res == 0) {
+		if (path[0]) { if (save_to(path)) perform(pending, pending_arg); }
+		else ui_osk("File name", "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
+	} else if (res == 1) { deck_modified = 0; perform(pending, pending_arg); }
+}
+static void request(int act, int arg)
+{
+	if (!deck_modified) { perform(act, arg); return; }
+	pending = act; pending_arg = arg;
+	ui_modal("WiiPoint", "Do you want to save changes to this presentation?", "Save", "Don't Save", "Cancel", on_modal);
+}
+static void on_osk_name(const char *t)
+{
+	char buf[200], p[300];
+	snprintf(buf, sizeof buf, "%s", t);
+	if (!buf[0]) return;
+	if (!*ui_ext(buf)) strncat(buf, ".pptx", sizeof buf - strlen(buf) - 1);
+	snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
+	if (save_to(p) && pending) { int a = pending; pending = 0; perform(a, pending_arg); }
+}
+
+/* ------------------------------------------------------------ text editing */
+static void ob_bounds(const Obj *o, float *x, float *y, float *w, float *h)
+{
+	*x = o->x; *y = o->y; *w = o->w; *h = o->h;
+	if (*w < 0) { *x += *w; *w = -*w; }
+	if (*h < 0) { *y += *h; *h = -*h; }
+}
+static int text_capable(const Obj *o) { return o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC; }
+
+static void start_edit(int i)
+{
+	Obj *o = &CS()->o[i];
+	if (!text_capable(o)) return;
+	ckpt();
+	edit_obj = i; sel = i;
+	if (!o->np) { SPara base; fmt_default_para(&base, o->ph); if (o->type != OB_TEXT && !o->ph) { base.color = 0xFFFFFF; base.align = AL_C; } SPara *p = obj_add_para(o, ""); char *s = p->s; *p = base; p->s = s; }
+	ep = o->np - 1; eidx = strlen(o->p[ep].s);
+}
+static void stop_edit(void) { edit_obj = -1; }
+
+static SPara *epara(void) { Obj *o = &CS()->o[edit_obj]; return &o->p[ep]; }
+static void ins_str(const char *t)
+{
+	SPara *p = epara(); int n = strlen(p->s), m = strlen(t);
+	char *ns = realloc(p->s, n + m + 1); if (!ns) return;
+	memmove(ns + eidx + m, ns + eidx, n - eidx + 1); memcpy(ns + eidx, t, m); p->s = ns; eidx += m; deck_modified = 1;
+}
+static void split_para(void)
+{
+	Obj *o = &CS()->o[edit_obj];
+	SPara *cp = &o->p[ep]; char *rest = strdup(cp->s + eidx);
+	cp->s[eidx] = 0;
+	SPara *np = obj_add_para(o, ""); free(np->s); (void)np;
+	/* obj_add_para appended at end; shift into place */
+	SPara tmp = o->p[o->np - 1];
+	memmove(&o->p[ep + 2], &o->p[ep + 1], (o->np - ep - 2) * sizeof(SPara));
+	o->p[ep + 1] = o->p[ep]; o->p[ep + 1].s = rest;
+	(void)tmp;
+	ep++; eidx = 0; deck_modified = 1;
+}
+static void para_del_at(Obj *o, int i)
+{
+	free(o->p[i].s); memmove(&o->p[i], &o->p[i + 1], (o->np - i - 1) * sizeof(SPara)); o->np--;
+}
+static void backspace(void)
+{
+	Obj *o = &CS()->o[edit_obj]; SPara *p = &o->p[ep]; int n = strlen(p->s);
+	if (eidx > 0) { memmove(p->s + eidx - 1, p->s + eidx, n - eidx + 1); eidx--; deck_modified = 1; }
+	else if (ep > 0) {
+		SPara *pr = &o->p[ep - 1]; int pl = strlen(pr->s);
+		char *ns = realloc(pr->s, pl + n + 1); if (!ns) return;
+		memcpy(ns + pl, p->s, n + 1); pr->s = ns;
+		para_del_at(o, ep); ep--; eidx = pl; deck_modified = 1;
+	}
+}
+static void del_fwd(void)
+{
+	Obj *o = &CS()->o[edit_obj]; SPara *p = &o->p[ep]; int n = strlen(p->s);
+	if (eidx < n) { memmove(p->s + eidx, p->s + eidx + 1, n - eidx); deck_modified = 1; }
+	else if (ep + 1 < o->np) {
+		SPara *nx = &o->p[ep + 1]; int nl = strlen(nx->s);
+		char *ns = realloc(p->s, n + nl + 1); if (!ns) return;
+		memcpy(ns + n, nx->s, nl + 1); p->s = ns; para_del_at(o, ep + 1); deck_modified = 1;
+	}
+}
+static void caret_move_vert(int dir)
+{
+	Obj *o = &CS()->o[edit_obj]; float x, y, h;
+	if (!obj_caret_pos(o, ep, eidx, &x, &y, &h)) return;
+	float ny = dir < 0 ? y - h * 0.5f : y + h * 1.5f;
+	int np_, ni;
+	if (ny < 0 || !obj_hit_text(o, x, ny, &np_, &ni)) return;
+	ep = np_; eidx = ni;
+}
+
+static void edit_key(const input_key_event *ev)
+{
+	Obj *o = &CS()->o[edit_obj];
+	switch (ev->code) {
+	case 0x29: stop_edit(); return;
+	case 0x28: case 0x58: split_para(); return;
+	case 0x2A: backspace(); return;
+	case 0x4C: del_fwd(); return;
+	case 0x50: if (eidx > 0) eidx--; else if (ep > 0) { ep--; eidx = strlen(o->p[ep].s); } return;
+	case 0x4F: if (eidx < (int)strlen(o->p[ep].s)) eidx++; else if (ep + 1 < o->np) { ep++; eidx = 0; } return;
+	case 0x52: caret_move_vert(-1); return;
+	case 0x51: caret_move_vert(1); return;
+	case 0x4A: eidx = 0; return;
+	case 0x4D: eidx = strlen(o->p[ep].s); return;
+	}
+	if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) { char s[2] = { ev->ch, 0 }; ins_str(s); }
+}
+
+static void on_osk_text(const char *t)
+{
+	if (osk_slide < 0 || osk_slide >= DK.n || osk_obj < 0 || osk_obj >= DK.s[osk_slide]->n) return;
+	ckpt();
+	Obj *o = &DK.s[osk_slide]->o[osk_obj];
+	if (!o->np && o->type != OB_TEXT && !o->ph) { SPara *p = obj_add_para(o, ""); p->color = 0xFFFFFF; p->align = AL_C; }
+	obj_set_text(o, t);
+}
+static void osk_edit(int i)
+{
+	Obj *o = &CS()->o[i];
+	if (!text_capable(o)) return;
+	osk_slide = cur; osk_obj = i; edit_obj = -1;
+	char *t = obj_get_text(o);
+	ui_osk("Slide text", t, OSK_FLAG_MULTILINE, 2000, on_osk_text);
+	free(t);
+}
+
+/* ------------------------------------------------------------ formatting */
+typedef void (*ParaFn)(SPara *, int);
+static void apply_paras(ParaFn fn, int arg)
+{
+	Obj *o = SO(); if (!o || !text_capable(o)) return;
+	if (!o->np) { SPara base; fmt_default_para(&base, o->ph); SPara *p = obj_add_para(o, ""); char *s = p->s; *p = base; p->s = s; }
+	ckpt();
+	if (edit_obj >= 0) fn(&o->p[ep], arg);
+	else for (int i = 0; i < o->np; i++) fn(&o->p[i], arg);
+	deck_modified = 1;
+}
+static SPara *cur_para(void)
+{
+	Obj *o = SO(); if (!o || !o->np) return NULL;
+	return edit_obj >= 0 ? &o->p[ep] : &o->p[0];
+}
+static void f_flag(SPara *p, int a) { if (a > 0) p->flags |= a; else p->flags &= ~(-a); }
+static void f_size(SPara *p, int a) { p->size2 = a; }
+static void f_font(SPara *p, int a) { p->font = a; }
+static void f_color(SPara *p, int a) { p->color = a; }
+static void f_bullet(SPara *p, int a) { p->bullet = a; }
+static void f_align(SPara *p, int a) { p->align = a; }
+
+static const int sizes[] = { 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96 };
+#define NSIZES ((int)(sizeof sizes / sizeof *sizes))
+static void toggle_flag(int f)
+{
+	SPara *p = cur_para(); if (!p) return;
+	apply_paras(f_flag, (p->flags & f) ? -f : f);
+}
+static void bump_size(int dir)
+{
+	SPara *p = cur_para(); if (!p) return;
+	int pt = p->size2 / 2, i = 0;
+	if (dir > 0) { for (i = 0; i < NSIZES && sizes[i] <= pt; i++); if (i >= NSIZES) i = NSIZES - 1; }
+	else { for (i = NSIZES - 1; i >= 0 && sizes[i] >= pt; i--); if (i < 0) i = 0; }
+	apply_paras(f_size, sizes[i] * 2);
+}
+
+static const u32 palette[10] = { 0xFFC000, 0xED7D31, 0xFF0000, 0x70AD47, 0x4472C4, 0x7030A0, 0x7F7F7F, 0xD9D9D9, 0x000000, 0xFFFFFF };
+static const char *palette_names[10] = { "Gold", "Orange", "Red", "Green", "Blue", "Purple", "Gray", "Light Gray", "Black", "White" };
+static const char *font_names[4] = { "Calibri", "Times New Roman", "Arial", "Cambria" };
+static const char *layout_names[4] = { "Title Slide", "Title and Content", "Title Only", "Blank" };
+static const char *shape_names[] = { "Text Box", "Rectangle", "Rounded Rectangle", "Oval", "Triangle", "Line", "Arrow" };
+static const int shape_types[] = { OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW };
+static float px_, py_;
+
+static Obj clipobj; static int clip_valid;
+static void obj_copy_to(Obj *dst, const Obj *so)
+{
+	Obj keep = *so; keep.p = NULL; keep.np = keep.pcap = 0; keep.img = NULL;
+	*dst = keep;
+	for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(dst, so->p[k].s); char *s = p->s; *p = so->p[k]; p->s = s; }
+	if (so->img) { dst->img = malloc(so->imgn); memcpy(dst->img, so->img, so->imgn); }
+}
+static void add_clone(const Obj *so, float dx, float dy)
+{
+	Slide *s = CS(); Obj *o = slide_add(s, so->type, so->x + dx, so->y + dy, so->w, so->h);
+	if (!o) return;
+	obj_copy_to(o, so); o->x = so->x + dx; o->y = so->y + dy;
+	if (o->ph) o->ph = PH_NONE;
+	sel = s->n - 1;
+}
+
+static void new_slide(int layout)
+{
+	ckpt(); edit_obj = -1;
+	slide_new_layout(cur + 1, layout); cur++; sel = -1; want_thumb = 1;
+	if (DK.s[cur]->n && layout != 3) { sel = -1; }
+}
+static void add_shape(int idx)
+{
+	int t = shape_types[idx];
+	ckpt(); edit_obj = -1;
+	Slide *s = CS(); float w = t == OB_TEXT ? 360 : t == OB_LINE || t == OB_ARROW ? 240 : 220, h = t == OB_TEXT ? 70 : t == OB_LINE || t == OB_ARROW ? 0 : 140;
+	Obj *o = slide_add(s, t, (DK.w - w) / 2, (DK.h - h) / 2, w, h);
+	if (!o) return;
+	sel = s->n - 1;
+	if (t == OB_TEXT) { SPara *p = obj_add_para(o, ""); (void)p; }
+	else if (t != OB_LINE && t != OB_ARROW) { SPara *p = obj_add_para(o, ""); p->color = 0xFFFFFF; p->align = AL_C; }
+	if (t == OB_TEXT && INPUT_KeyboardConnected()) start_edit(sel);
+}
+
+static void start_show(int from_start) { showing = 1; show_idx = from_start ? 0 : cur; edit_obj = -1; }
+
+static void do_cmd(int cmd, int arg)
+{
+	Obj *o = SO();
+	switch (cmd) {
+	case CMD_BOLD: toggle_flag(F_B); break;
+	case CMD_ITALIC: toggle_flag(F_I); break;
+	case CMD_UL: toggle_flag(F_U); break;
+	case CMD_SIZE: bump_size(arg); break;
+	case CMD_FONTMENU: ui_popup_open(px_, py_); for (int i = 0; i < 4; i++) ui_popup_add(font_names[i], CMD_FONT, i, 0xFFFFFFFF, 0); break;
+	case CMD_FONT: apply_paras(f_font, arg); break;
+	case CMD_COLORMENU: ui_popup_open(px_, py_); ui_popup_add("Automatic", CMD_COLOR, COLOR_AUTO, THEMES[DK.theme].text, 0); for (int i = 0; i < 10; i++) ui_popup_add(palette_names[i], CMD_COLOR, palette[i], palette[i], 0); break;
+	case CMD_COLOR: apply_paras(f_color, arg); break;
+	case CMD_BULLET: { SPara *p = cur_para(); if (p) apply_paras(f_bullet, !p->bullet); break; }
+	case CMD_ALIGN: apply_paras(f_align, arg); break;
+	case CMD_FILLMENU: ui_popup_open(px_, py_); ui_popup_add("No Fill", CMD_FILL, COLOR_NONE, 0xFFFFFFFF, 0); ui_popup_add("Theme Accent", CMD_FILL, COLOR_ACCENT, THEMES[DK.theme].accent[0], 0); for (int i = 0; i < 10; i++) ui_popup_add(palette_names[i], CMD_FILL, palette[i], palette[i], 0); break;
+	case CMD_FILL: if (o && o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC) { ckpt(); o->fill = arg; deck_modified = 1; } break;
+	case CMD_LINEMENU: ui_popup_open(px_, py_); ui_popup_add("No Outline", CMD_LINE, COLOR_NONE, 0xFFFFFFFF, 0); ui_popup_add("Theme Accent", CMD_LINE, COLOR_ACCENT, THEMES[DK.theme].accent[0], 0); for (int i = 0; i < 10; i++) ui_popup_add(palette_names[i], CMD_LINE, palette[i], palette[i], 0); break;
+	case CMD_LINE: if (o && o->type != OB_PIC) { ckpt(); o->line = arg; if (arg != COLOR_NONE && o->linew < 1) o->linew = 1.5f; deck_modified = 1; } break;
+	case CMD_LINEW: if (o && o->type != OB_PIC) { ckpt(); o->linew += arg; if (o->linew < 0.5f) o->linew = 0.5f; if (o->linew > 24) o->linew = 24; if (o->line == COLOR_NONE) o->line = COLOR_ACCENT; deck_modified = 1; } break;
+	case CMD_FRONT: if (o) { ckpt(); slide_to_front(CS(), sel); sel = CS()->n - 1; edit_obj = -1; } break;
+	case CMD_BACK: if (o) { ckpt(); slide_to_back(CS(), sel); sel = 0; edit_obj = -1; } break;
+	case CMD_NEWMENU: ui_popup_open(px_, py_); for (int i = 0; i < 4; i++) ui_popup_add(layout_names[i], CMD_NEWSLIDE, i, 0xFFFFFFFF, 0); break;
+	case CMD_NEWSLIDE: new_slide(arg); break;
+	case CMD_DUPSLIDE: ckpt(); edit_obj = -1; slide_dup(cur); cur++; sel = -1; want_thumb = 1; break;
+	case CMD_DELSLIDE: if (DK.n > 1) { ckpt(); edit_obj = -1; slide_delete(cur); if (cur >= DK.n) cur = DK.n - 1; sel = -1; want_thumb = 1; } break;
+	case CMD_SLIDEUP: if (cur > 0) { ckpt(); slide_move(cur, cur - 1); cur--; want_thumb = 1; } break;
+	case CMD_SLIDEDOWN: if (cur < DK.n - 1) { ckpt(); slide_move(cur, cur + 1); cur++; want_thumb = 1; } break;
+	case CMD_SHAPEMENU: ui_popup_open(px_, py_); for (int i = 0; i < 7; i++) ui_popup_add(shape_names[i], CMD_SHAPE, i, 0xFFFFFFFF, 0); break;
+	case CMD_SHAPE: add_shape(arg); break;
+	case CMD_THEME: ckpt(); DK.theme = arg; deck_modified = 1; break;
+	case CMD_BGMENU: ui_popup_open(px_, py_); ui_popup_add("Theme Default", CMD_BG, COLOR_NONE, THEMES[DK.theme].bg, 0); for (int i = 0; i < 10; i++) ui_popup_add(palette_names[i], CMD_BG, palette[i], palette[i], 0); break;
+	case CMD_BG: ckpt(); CS()->bg = arg; deck_modified = 1; break;
+	case CMD_SHOW: start_show(arg); break;
+	case CMD_UNDO: do_undo(); break;
+	case CMD_REDO: do_redo(); break;
+	case CMD_DELOBJ: if (o) { ckpt(); edit_obj = -1; slide_del_obj(CS(), sel); sel = -1; } break;
+	case CMD_DUPOBJ: if (o) { ckpt(); edit_obj = -1; add_clone(o, 20, 20); } break;
+	case CMD_COPY: if (o) { if (clip_valid) obj_free(&clipobj); obj_copy_to(&clipobj, o); clip_valid = 1; ui_toast("Copied."); } break;
+	case CMD_PASTE: if (clip_valid) { ckpt(); edit_obj = -1; add_clone(&clipobj, 20, 20); } break;
+	case CMD_EDITTEXT: if (o) osk_edit(sel); break;
+	case CMD_SAVE: if (path[0]) save_to(path); else ui_osk("File name", "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name); break;
+	case CMD_SAVEAS: ui_osk("File name", path[0] ? ui_base(path) : "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name); break;
+	case CMD_NEW: request(A_NEW, 0); break;
+	case CMD_OPEN: scan_files(); backstage = 1; bs_page = 1; break;
+	case CMD_EXIT: request(A_EXIT, 0); break;
+	case CMD_UPDATE: ui_update_check(UPD_OWNER, UPD_REPO, APP_VERSION); backstage = 0; break;
+	case CMD_ABOUT: bs_page = 0; backstage = 1; break;
+	}
+}
+
+/* ------------------------------------------------------------ ribbon */
+static void ribbon_draw(void)
+{
+	ui_ribbon_bg();
+	float y = TITLE_H + TAB_H + 4, x = 5, x0;
+	SPara *cp = cur_para(); Obj *so = SO();
+	int fl = cp ? cp->flags : 0;
+	if (cur_tab == TAB_HOME) {
+		x0 = x;
+		if (ui_btn(x, y, 60, 54, NULL, 0, 11, 0, 1)) { px_ = x; py_ = y + 54; do_cmd(CMD_NEWMENU, 0); }
+		gfx_rect(x + 14, y + 6, 32, 22, C_WHITE); gfx_frame(x + 14, y + 6, 32, 22, C_ORANGE); gfx_rect(x + 27, y + 11, 6, 12, C_ORANGE); gfx_rect(x + 24, y + 14, 12, 6, C_ORANGE);
+		gfx_text(0, 11, "New Slide", ui_cx(0, 11, "New Slide", x, 60), y + 40, C_TEXT); gfx_text(0, 9, "v", x + 28, y + 51, C_TEXT);
+		if (ui_btn(x + 62, y, 44, 17, "Copy", 0, 10, 0, 1)) { /* duplicate slide */ do_cmd(CMD_DUPSLIDE, 0); }
+		if (ui_btn(x + 62, y + 18, 44, 17, "Delete", 0, 10, 0, DK.n > 1)) do_cmd(CMD_DELSLIDE, 0);
+		if (ui_btn(x + 62, y + 36, 21, 17, "^", 0, 10, 0, cur > 0)) do_cmd(CMD_SLIDEUP, 0);
+		if (ui_btn(x + 85, y + 36, 21, 17, "v", 0, 10, 0, cur < DK.n - 1)) do_cmd(CMD_SLIDEDOWN, 0);
+		x += 110; ui_group_label(x0, x - x0, "Slides"); ui_vsep(x, y, 62); x += 4;
+
+		x0 = x;
+		if (ui_btn(x, y, 24, 24, "B", FACE(0, 1, 0), 14, fl & F_B, cp != NULL)) do_cmd(CMD_BOLD, 0);
+		if (ui_btn(x + 26, y, 24, 24, "I", FACE(0, 0, 1), 14, fl & F_I, cp != NULL)) do_cmd(CMD_ITALIC, 0);
+		if (ui_btn(x + 52, y, 24, 24, "U", 0, 14, fl & F_U, cp != NULL)) do_cmd(CMD_UL, 0);
+		gfx_line(x + 58, y + 20, x + 69, y + 20, C_TEXT);
+		if (ui_btn(x + 78, y, 22, 24, "A-", 0, 11, 0, cp != NULL)) do_cmd(CMD_SIZE, -1);
+		if (ui_btn(x + 102, y, 22, 24, "A+", 0, 11, 0, cp != NULL)) do_cmd(CMD_SIZE, 1);
+		float y2 = y + 28; char sz[16]; snprintf(sz, sizeof sz, "%d pt", cp ? cp->size2 / 2 : 0);
+		if (ui_btn(x, y2, 78, 24, cp ? font_names[cp->font] : "Font", 0, 10, 0, cp != NULL)) { px_ = x; py_ = y2 + 24; do_cmd(CMD_FONTMENU, 0); }
+		if (ui_btn(x + 80, y2, 44, 24, cp ? sz : "-", 0, 10, 0, 0)) {}
+		if (ui_btn(x + 126, y, 40, 52, NULL, 0, 11, 0, cp != NULL)) { px_ = x + 126; py_ = y + 52; do_cmd(CMD_COLORMENU, 0); }
+		gfx_text(0, 18, "A", x + 138 - gfx_text_w(0, 18, "A") / 2 + 2, y + 30, C_TEXT); gfx_rect(x + 133, y + 35, 18, 4, cp && cp->color != COLOR_AUTO ? ((theme_color(cp->color, 0) << 8) | 255) : RGB(255, 0, 0));
+		gfx_text(0, 10, "Color", ui_cx(0, 10, "Color", x + 126, 40), y + 49, C_TEXT);
+		x += 170; ui_group_label(x0, x - x0, "Font"); ui_vsep(x, y, 62); x += 4;
+
+		x0 = x;
+		if (ui_btn(x, y, 26, 24, NULL, 0, 11, cp && cp->bullet, cp != NULL)) do_cmd(CMD_BULLET, 0);
+		for (int k = 0; k < 3; k++) { gfx_rect(x + 5, y + 6 + k * 6, 3, 3, C_TEXT); gfx_rect(x + 11, y + 7 + k * 6, 10, 2, C_TEXT); }
+		for (int i = 0; i < 3; i++) {
+			float bx = x + 28 + i * 26;
+			if (ui_btn(bx, y, 24, 24, NULL, 0, 12, cp && cp->align == i, cp != NULL)) do_cmd(CMD_ALIGN, i);
+			for (int k = 0; k < 4; k++) { float lw = (k % 2) ? 9 : 15, lx = i == 0 ? bx + 5 : i == 1 ? bx + 12 - lw / 2 : bx + 19 - lw; gfx_rect(lx, y + 5 + k * 4, lw, 2, C_TEXT); }
+		}
+		if (ui_btn(x, y + 28, 106, 24, "Edit Text (1)", 0, 10, 0, so && text_capable(so))) do_cmd(CMD_EDITTEXT, 0);
+		x += 108; ui_group_label(x0, x - x0, "Paragraph"); ui_vsep(x, y, 62); x += 4;
+
+		x0 = x;
+		if (ui_btn(x, y, 54, 24, "Fill v", 0, 11, 0, so != NULL)) { px_ = x; py_ = y + 24; do_cmd(CMD_FILLMENU, 0); }
+		if (ui_btn(x + 56, y, 62, 24, "Outline v", 0, 10, 0, so != NULL)) { px_ = x + 56; py_ = y + 24; do_cmd(CMD_LINEMENU, 0); }
+		if (ui_btn(x, y + 28, 24, 24, "-", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, -1);
+		gfx_text(0, 10, "Weight", x + 28, y + 44, C_TEXT);
+		if (ui_btn(x + 80, y + 28, 24, 24, "+", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, 1);
+		x += 122; ui_group_label(x0, x - x0, "Drawing"); ui_vsep(x, y, 62); x += 4;
+
+		x0 = x;
+		if (ui_btn(x, y, 66, 24, "Bring Front", 0, 10, 0, so != NULL)) do_cmd(CMD_FRONT, 0);
+		if (ui_btn(x, y + 28, 66, 24, "Send Back", 0, 10, 0, so != NULL)) do_cmd(CMD_BACK, 0);
+		if (ui_btn(x + 68, y, 46, 24, "Dup", 0, 10, 0, so != NULL)) do_cmd(CMD_DUPOBJ, 0);
+		if (ui_btn(x + 68, y + 28, 46, 24, "Del", 0, 10, 0, so != NULL)) do_cmd(CMD_DELOBJ, 0);
+		x += 118; ui_group_label(x0, x - x0, "Arrange");
+	} else if (cur_tab == TAB_INSERT) {
+		x0 = x;
+		for (int i = 0; i < 7; i++) {
+			float bx = x + i * 52;
+			if (ui_btn(bx, y, 50, 52, NULL, 0, 10, 0, 1)) do_cmd(CMD_SHAPE, i);
+			float cx = bx + 25, cy = y + 20;
+			u32 c = RGB(68, 114, 196);
+			switch (i) {
+			case 0: gfx_frame(cx - 14, cy - 10, 28, 20, C_TEXT); gfx_text(0, 14, "A", cx - 4, cy + 6, C_TEXT); break;
+			case 1: gfx_rect(cx - 14, cy - 10, 28, 20, c); break;
+			case 2: gfx_rect(cx - 14, cy - 8, 28, 16, c); gfx_rect(cx - 11, cy - 10, 22, 20, c); break;
+			case 3: { float pts[16]; for (int k = 0; k < 8; k++) { float a = k * M_PI / 4; pts[k * 2] = cx + cosf(a) * 14; pts[k * 2 + 1] = cy + sinf(a) * 10; } gfx_poly(pts, 8, c); break; }
+			case 4: { float pts[6] = { cx, cy - 11, cx + 14, cy + 10, cx - 14, cy + 10 }; gfx_poly(pts, 3, c); break; }
+			case 5: gfx_line(cx - 14, cy + 9, cx + 14, cy - 9, c); gfx_line(cx - 14, cy + 10, cx + 14, cy - 8, c); break;
+			case 6: gfx_line(cx - 14, cy, cx + 8, cy, c); gfx_line(cx - 14, cy + 1, cx + 8, cy + 1, c); { float pts[6] = { cx + 14, cy, cx + 6, cy - 6, cx + 6, cy + 6 }; gfx_poly(pts, 3, c); } break;
+			}
+			const char *lb = i == 0 ? "Text Box" : i == 1 ? "Rectangle" : i == 2 ? "Rounded" : i == 3 ? "Oval" : i == 4 ? "Triangle" : i == 5 ? "Line" : "Arrow";
+			gfx_text(0, 10, lb, ui_cx(0, 10, lb, bx, 50), y + 47, C_TEXT);
+		}
+		x += 7 * 52 + 2; ui_group_label(x0, x - x0, "Shapes"); ui_vsep(x, y, 62); x += 4; x0 = x;
+		if (ui_btn(x, y, 70, 52, "New Slide", 0, 11, 0, 1)) { px_ = x; py_ = y + 52; do_cmd(CMD_NEWMENU, 0); }
+		x += 74; ui_group_label(x0, x - x0, "Slides");
+	} else if (cur_tab == TAB_DESIGN) {
+		x0 = x;
+		for (int i = 0; i < NTHEMES; i++) {
+			float bx = x + i * 66;
+			if (ui_btn(bx, y, 64, 52, NULL, 0, 10, DK.theme == i, 1)) do_cmd(CMD_THEME, i);
+			gfx_rect(bx + 8, y + 5, 48, 28, (THEMES[i].bg << 8) | 255); gfx_frame(bx + 8, y + 5, 48, 28, RGB(150, 150, 150));
+			gfx_rect(bx + 12, y + 10, 24, 5, (THEMES[i].title << 8) | 255);
+			for (int k = 0; k < 4; k++) gfx_rect(bx + 12 + k * 9, y + 24, 7, 5, (THEMES[i].accent[k] << 8) | 255);
+			gfx_text(0, 10, THEMES[i].name, ui_cx(0, 10, THEMES[i].name, bx, 64), y + 47, C_TEXT);
+		}
+		x += NTHEMES * 66 + 2; ui_group_label(x0, x - x0, "Themes"); ui_vsep(x, y, 62); x += 4; x0 = x;
+		if (ui_btn(x, y, 96, 52, "Background v", 0, 11, 0, 1)) { px_ = x; py_ = y + 52; do_cmd(CMD_BGMENU, 0); }
+		x += 100; ui_group_label(x0, x - x0, "Slide");
+	} else if (cur_tab == TAB_SHOW) {
+		x0 = x;
+		if (ui_btn(x, y, 90, 52, "From Beginning", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 1);
+		if (ui_btn(x + 92, y, 90, 52, "From Current", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 0);
+		x += 186; ui_group_label(x0, x - x0, "Start Slide Show"); ui_vsep(x, y, 62); x += 4; x0 = x;
+		if (ui_btn(x, y, 110, 52, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
+		x += 114; ui_group_label(x0, x - x0, "Window");
+	}
+}
+
+/* ------------------------------------------------------------ panes */
+static int thumb_h(void) { return (int)(104.0f * DK.h / DK.w + 0.5f); }
+static void clamp_thumbs(void)
+{
+	int ph = gfx_h() - STATUS_H - view_top(), th = thumb_h() + 14, vis = ph / th; if (vis < 1) vis = 1;
+	if (want_thumb) { if (cur < thumb_top) thumb_top = cur; if (cur >= thumb_top + vis) thumb_top = cur - vis + 1; want_thumb = 0; }
+	if (thumb_top > DK.n - vis) thumb_top = DK.n - vis;
+	if (thumb_top < 0) thumb_top = 0;
+}
+static void thumbs_draw(void)
+{
+	float y0 = view_top(), ph = gfx_h() - STATUS_H - y0;
+	gfx_rect(0, y0, PANE_W, ph, RGB(232, 232, 232)); gfx_line(PANE_W - 1, y0, PANE_W - 1, y0 + ph, C_LINE);
+	clamp_thumbs();
+	int th = thumb_h();
+	gfx_clip(0, (int)y0, PANE_W - 1, (int)ph);
+	for (int i = thumb_top; i < DK.n; i++) {
+		float y = y0 + 8 + (i - thumb_top) * (th + 14);
+		if (y > y0 + ph) break;
+		float x = 16;
+		if (i == cur) { gfx_rect(x - 3, y - 3, 110, th + 6, C_ORANGE); }
+		slide_render(DK.s[i], x, y, 104.0f / DK.w, R_THUMB, NULL, 0, 0);
+		gfx_clip(0, (int)y0, PANE_W - 1, (int)ph);
+		gfx_frame(x, y, 104, th, i == cur ? C_ORANGE : RGB(170, 170, 170));
+		char t[8]; snprintf(t, sizeof t, "%d", i + 1);
+		gfx_text(i == cur ? FACE(0, 1, 0) : 0, 10, t, 3, y + 11, i == cur ? C_ORANGE : RGB(90, 90, 90));
+		if (ui_hover(x, y, 104, th) && ui.click) { ui_consume(); if (i != cur) { cur = i; sel = edit_obj = -1; } }
+	}
+	gfx_unclip();
+	if (ui_hover(0, y0, PANE_W, ph) && ui.wheel) { thumb_top -= ui.wheel; clamp_thumbs(); }
+}
+
+/* canvas interaction */
+enum { D_NONE, D_MOVE, D_SIZE };
+static int drag, drag_h; static float d_mx, d_my, d_ox, d_oy, d_ow, d_oh;
+static int last_click_frame = -100, last_click_obj = -2;
+
+static int hit_obj(float px, float py, float k)
+{
+	Slide *s = CS();
+	float pad = 5.0f / k;
+	for (int i = s->n - 1; i >= 0; i--) {
+		float x, y, w, h; ob_bounds(&s->o[i], &x, &y, &w, &h);
+		Obj *o = &s->o[i];
+		if (o->type == OB_LINE || o->type == OB_ARROW) {
+			float x1 = o->x, y1 = o->y, x2 = o->x + o->w, y2 = o->y + o->h, dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+			float t = l2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / l2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
+			float cx = x1 + t * dx - px, cy = y1 + t * dy - py;
+			if (sqrtf(cx * cx + cy * cy) < pad + 3) return i;
+			continue;
+		}
+		if (px >= x - pad && px <= x + w + pad && py >= y - pad && py <= y + h + pad) {
+			/* unfilled empty text boxes are only grabbable near their edge/inside text area: keep simple, whole box */
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void handles(const Obj *o, float hx[8], float hy[8], int *n)
+{
+	if (o->type == OB_LINE || o->type == OB_ARROW) { hx[0] = o->x; hy[0] = o->y; hx[1] = o->x + o->w; hy[1] = o->y + o->h; *n = 2; return; }
+	float x, y, w, h; ob_bounds(o, &x, &y, &w, &h);
+	hx[0] = x; hy[0] = y; hx[1] = x + w; hy[1] = y; hx[2] = x + w; hy[2] = y + h; hx[3] = x; hy[3] = y + h; *n = 4;
+}
+
+static void canvas_draw_and_point(void)
+{
+	float sx, sy, k; canvas(&sx, &sy, &k);
+	float ax = PANE_W, ay = view_top(), aw = gfx_w() - PANE_W, ah = gfx_h() - STATUS_H - ay;
+	gfx_rect(ax, ay, aw, ah, RGB(210, 210, 210));
+	gfx_rect(sx + 3, sy + 3, DK.w * k, DK.h * k, RGB(180, 180, 180));
+	Slide *s = CS();
+	int blink = (ui.frame / 30) % 2 == 0;
+	slide_render(s, sx, sy, k, 0, edit_obj >= 0 && blink ? &s->o[edit_obj] : NULL, ep, eidx);
+	gfx_clip((int)ax, (int)ay, (int)aw, (int)ah);
+	/* placeholder prompts and guides */
+	for (int i = 0; i < s->n; i++) {
+		Obj *o = &s->o[i]; if (!o->ph && o->type != OB_TEXT) continue;
+		int empty = 1; for (int p = 0; p < o->np; p++) if (o->p[p].s[0]) empty = 0;
+		float x = sx + o->x * k, y = sy + o->y * k, w = o->w * k, h = o->h * k;
+		if (o->ph || empty) {
+			for (float d = 0; d < w; d += 8) { gfx_rect(x + d, y, fminf(4, w - d), 1, RGB(150, 150, 150)); gfx_rect(x + d, y + h, fminf(4, w - d), 1, RGB(150, 150, 150)); }
+			for (float d = 0; d < h; d += 8) { gfx_rect(x, y + d, 1, fminf(4, h - d), RGB(150, 150, 150)); gfx_rect(x + w, y + d, 1, fminf(4, h - d), RGB(150, 150, 150)); }
+		}
+		if (empty && i != edit_obj && o->ph) {
+			const char *t = o->ph == PH_TITLE ? "Click to add title" : o->ph == PH_SUBTITLE ? "Click to add subtitle" : "Click to add text";
+			int px = (int)(o->ph == PH_TITLE ? 40 * k : 26 * k); if (px < 8) px = 8;
+			float tw = gfx_text_w(0, px, t);
+			float tx = o->ph == PH_BODY ? x + 7.2f * k : x + (w - tw) / 2, ty = o->ph == PH_BODY ? y + 3.6f * k + px : y + h / 2 + px * 0.35f;
+			if (o->ph == PH_TITLE || o->ph == PH_SUBTITLE) { tx = x + (w - tw) / 2; }
+			gfx_text(0, px, t, tx, ty, RGB(140, 140, 140));
+		}
+	}
+	if (edit_obj >= 0 && edit_obj < s->n) {   /* caret on empty text still needs to show */
+		Obj *o = &s->o[edit_obj];
+		int empty = 1; for (int p = 0; p < o->np; p++) if (o->p[p].s[0]) empty = 0;
+		if (empty && blink) { float cx, cy, ch; if (obj_caret_pos(o, ep, eidx, &cx, &cy, &ch)) gfx_rect(sx + cx * k, sy + cy * k, 1.5f, ch * k, RGB(0, 0, 0)); }
+	}
+	Obj *so = SO();
+	float hx[8], hy[8]; int nh = 0;
+	if (so) {
+		float x, y, w, h; ob_bounds(so, &x, &y, &w, &h);
+		u32 c = edit_obj >= 0 ? RGB(80, 150, 240) : C_ORANGE;
+		if (so->type != OB_LINE && so->type != OB_ARROW) { gfx_frame(sx + x * k - 1, sy + y * k - 1, w * k + 2, h * k + 2, c); }
+		handles(so, hx, hy, &nh);
+		for (int i = 0; i < nh; i++) { gfx_rect(sx + hx[i] * k - 4, sy + hy[i] * k - 4, 8, 8, C_WHITE); gfx_frame(sx + hx[i] * k - 4, sy + hy[i] * k - 4, 8, 8, c); }
+	}
+	gfx_unclip();
+	/* pointer */
+	float mx = ui.mx, my = ui.my;
+	int in_canvas = ui.cursor_on && mx >= ax && mx < ax + aw && my >= ay && my < ay + ah;
+	float px = (mx - sx) / k, py = (my - sy) / k;
+	if (ui.click && in_canvas) {
+		ui_consume();
+		int hh = -1;
+		if (so && edit_obj < 0) for (int i = 0; i < nh; i++) if (fabsf(mx - (sx + hx[i] * k)) < 7 && fabsf(my - (sy + hy[i] * k)) < 7) hh = i;
+		if (hh >= 0) { ckpt(); drag = D_SIZE; drag_h = hh; d_ox = so->x; d_oy = so->y; d_ow = so->w; d_oh = so->h; }
+		else {
+			int i = hit_obj(px, py, k);
+			int dbl = i >= 0 && i == last_click_obj && ui.frame - last_click_frame < 25;
+			last_click_frame = ui.frame; last_click_obj = i;
+			if (i >= 0) {
+				Obj *o = &s->o[i];
+				if (i == edit_obj) {   /* caret placement */
+					int pa, ix; if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix)) { ep = pa; eidx = ix; }
+				} else {
+					edit_obj = -1; sel = i;
+					if (dbl && text_capable(o)) { if (INPUT_KeyboardConnected()) { start_edit(i); int pa, ix; if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix)) { ep = pa; eidx = ix; } } else osk_edit(i); }
+					else { ckpt(); drag = D_MOVE; d_mx = px; d_my = py; d_ox = o->x; d_oy = o->y; }
+				}
+			} else { sel = -1; edit_obj = -1; }
+		}
+	}
+	if (drag) {
+		Obj *o = SO();
+		if (!ui.held || !o) drag = D_NONE;
+		else if (drag == D_MOVE) { o->x = floorf(d_ox + px - d_mx + 0.5f); o->y = floorf(d_oy + py - d_my + 0.5f); deck_modified = 1; }
+		else if (drag == D_SIZE) {
+			if (o->type == OB_LINE || o->type == OB_ARROW) {
+				if (drag_h == 1) { o->w = floorf(px - o->x + 0.5f); o->h = floorf(py - o->y + 0.5f); }
+				else { float ex = d_ox + d_ow, ey = d_oy + d_oh; o->x = floorf(px + 0.5f); o->y = floorf(py + 0.5f); o->w = ex - o->x; o->h = ey - o->y; }
+			} else {
+				float x = d_ox, y = d_oy, w = d_ow, h = d_oh; if (w < 0) { x += w; w = -w; } if (h < 0) { y += h; h = -h; }
+				float x2 = x + w, y2 = y + h, nx = floorf(px + 0.5f), ny = floorf(py + 0.5f);
+				switch (drag_h) { case 0: x = fminf(nx, x2 - 12); y = fminf(ny, y2 - 12); break; case 1: x2 = fmaxf(nx, x + 12); y = fminf(ny, y2 - 12); break; case 2: x2 = fmaxf(nx, x + 12); y2 = fmaxf(ny, y + 12); break; case 3: x = fminf(nx, x2 - 12); y2 = fmaxf(ny, y + 12); break; }
+				o->x = x; o->y = y; o->w = x2 - x; o->h = y2 - y;
+			}
+			deck_modified = 1;
+		}
+	}
+}
+
+/* ------------------------------------------------------------ keyboard */
+static void nudge(float dx, float dy) { Obj *o = SO(); if (!o) return; ckpt(); o->x += dx; o->y += dy; deck_modified = 1; }
+static void goto_slide(int i) { if (i < 0) i = 0; if (i >= DK.n) i = DK.n - 1; if (i != cur) { cur = i; sel = edit_obj = -1; want_thumb = 1; } }
+
+static void handle_key(const input_key_event *ev)
+{
+	if (ui_modal_active() || ui_osk_active()) return;
+	if (backstage) { if (ev->code == 0x29) backstage = 0; return; }
+	if (ui_popup_active()) { if (ev->code == 0x29) ui_popup_close(); return; }
+	if (edit_obj >= 0 && !(ev->mods & INPUT_MOD_CTRL)) { edit_key(ev); return; }
+	int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
+	if (ctrl) {
+		char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+		switch (c) {
+		case 's': do_cmd(CMD_SAVE, 0); return; case 'o': do_cmd(CMD_OPEN, 0); return; case 'n': do_cmd(CMD_NEW, 0); return;
+		case 'b': do_cmd(CMD_BOLD, 0); return; case 'i': do_cmd(CMD_ITALIC, 0); return; case 'u': do_cmd(CMD_UL, 0); return;
+		case 'z': do_cmd(CMD_UNDO, 0); return; case 'y': do_cmd(CMD_REDO, 0); return; case 'm': do_cmd(CMD_NEWSLIDE, 1); return;
+		case 'd': do_cmd(CMD_DUPOBJ, 0); return; case 'c': do_cmd(CMD_COPY, 0); return; case 'v': do_cmd(CMD_PASTE, 0); return; case 'q': do_cmd(CMD_EXIT, 0); return;
+		}
+		return;
+	}
+	switch (ev->code) {
+	case 0x3E: start_show(!shift); return;   /* F5 */
+	case 0x4B: goto_slide(cur - 1); return; case 0x4E: goto_slide(cur + 1); return;
+	case 0x4A: goto_slide(0); return; case 0x4D: goto_slide(DK.n - 1); return;
+	case 0x4C: case 0x2A: if (SO()) do_cmd(CMD_DELOBJ, 0); return;
+	case 0x28: case 0x58: case 0x3F: if (SO() && text_capable(SO())) start_edit(sel); return;
+	case 0x29: sel = -1; ui_popup_close(); return;
+	case 0x52: if (SO()) nudge(0, shift ? -1 : -5); else goto_slide(cur - 1); return;
+	case 0x51: if (SO()) nudge(0, shift ? 1 : 5); else goto_slide(cur + 1); return;
+	case 0x50: if (SO()) nudge(shift ? -1 : -5, 0); else goto_slide(cur - 1); return;
+	case 0x4F: if (SO()) nudge(shift ? 1 : 5, 0); else goto_slide(cur + 1); return;
+	case 0x2B: if (DK.n) { Slide *s = CS(); sel = s->n ? (sel + 1) % s->n : -1; } return;   /* Tab cycles objects */
+	}
+	if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_ALT | INPUT_MOD_GUI)) && SO() && text_capable(SO())) {
+		start_edit(sel); char s[2] = { ev->ch, 0 }; ins_str(s);
+	}
+}
+
+/* ------------------------------------------------------------ slide show */
+static void show_run(void)
+{
+	float W = gfx_w(), H = gfx_h();
+	gfx_rect(0, 0, W, H, RGB(0, 0, 0));
+	float k = fminf(W / DK.w, H / DK.h);
+	slide_render(DK.s[show_idx], (W - DK.w * k) / 2, (H - DK.h * k) / 2, k, 0, NULL, 0, 0);
+	if (ui.cursor_on) { gfx_rect(ui.mx - 4, ui.my - 4, 9, 9, RGB(255, 0, 0)); }
+	if (ui.frame % 600 < 150) gfx_text(0, 11, "A / Right: next    B / Left: back    HOME / Esc: end", 10, H - 8, RGB(150, 150, 150));
+	char t[24]; snprintf(t, sizeof t, "%d/%d", show_idx + 1, DK.n);
+	gfx_text(0, 11, t, W - gfx_text_w(0, 11, t) - 10, H - 8, RGB(110, 110, 110));
+}
+static void show_input(void)
+{
+	input_key_event ev;
+	while (ui_key(&ev)) {
+		if (ev.code == 0x29) showing = 0;
+		else if (ev.code == 0x4F || ev.code == 0x51 || ev.code == 0x4E || ev.code == 0x2C || ev.code == 0x28) { if (show_idx + 1 < DK.n) show_idx++; else showing = 0; }
+		else if (ev.code == 0x50 || ev.code == 0x52 || ev.code == 0x4B) { if (show_idx > 0) show_idx--; }
+		else if (ev.code == 0x4A) show_idx = 0; else if (ev.code == 0x4D) show_idx = DK.n - 1;
+	}
+	if (ui.down & (WPAD_BUTTON_A | WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN | WPAD_BUTTON_PLUS)) { if (show_idx + 1 < DK.n) show_idx++; else showing = 0; }
+	if (ui.down & (WPAD_BUTTON_B | WPAD_BUTTON_LEFT | WPAD_BUTTON_UP | WPAD_BUTTON_MINUS)) { if (show_idx > 0) show_idx--; }
+	if (ui.down & (WPAD_BUTTON_HOME | WPAD_BUTTON_1)) showing = 0;
+	if (ui.click) ui_consume();
+	if (!showing) { cur = show_idx; sel = -1; want_thumb = 1; }
+}
+
+/* ------------------------------------------------------------ chrome */
+static void status_draw(void)
+{
+	ui_statusbar_bg();
+	float W = gfx_w(), y = gfx_h() - STATUS_H; char t[96];
+	snprintf(t, sizeof t, "Slide %d of %d", cur + 1, DK.n);
+	gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+	const char *ts = ui_toast_get();
+	if (ts) gfx_text(0, 11, ts, 110, y + 14, RGB(255, 235, 150));
+	else if (edit_obj >= 0) gfx_text(0, 11, "Editing text - Esc to finish", 110, y + 14, C_WHITE);
+	else if (INPUT_KeyboardConnected()) gfx_text(0, 11, "Keyboard", 110, y + 14, RGB(255, 225, 210));
+	gfx_text(0, 11, THEMES[DK.theme].name, W - 14 - gfx_text_w(0, 11, THEMES[DK.theme].name), y + 14, C_WHITE);
+}
+
+static void backstage_draw(void)
+{
+	static const char *items[] = { "Info", "New", "Open", "Save", "Save As", "Update", "Exit" };
+	static const int cmds[] = { CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_UPDATE, CMD_EXIT };
+	int r = ui_backstage(items, 7, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
+	if (r == -2) backstage = 0;
+	else if (r >= 0) { int c = cmds[r]; if (c == CMD_SAVE || c == CMD_SAVEAS) backstage = 0; do_cmd(c, 0); }
+	float W = gfx_w();
+	if (bs_page == 0) {
+		char t[160];
+		gfx_text(0, 24, "Info", 175, 50, C_ORANGE);
+		gfx_text(0, 13, path[0] ? path : "Not saved yet", 175, 86, C_TEXT);
+		snprintf(t, sizeof t, "%d slide%s", DK.n, DK.n == 1 ? "" : "s"); gfx_text(0, 13, t, 175, 108, RGB(110, 110, 110));
+		gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
+		gfx_text(0, 12, "Presentations for the Wii. Opens and saves .pptx.", 175, 172, RGB(110, 110, 110));
+		gfx_text(0, 12, "Pictures are kept; tables, charts and animations are not supported.", 175, 190, RGB(110, 110, 110));
+		gfx_text(0, 12, "Made with libwiiinput, libwiiosk and libwiiupdate.", 175, 208, RGB(110, 110, 110));
+	} else if (bs_page == 1) {
+		gfx_text(0, 24, "Open", 175, 50, C_ORANGE);
+		gfx_text(0, 12, DOC_DIR, 175, 72, RGB(110, 110, 110));
+		if (!fcount) gfx_text(0, 13, "No .pptx files found.", 175, 100, RGB(110, 110, 110));
+		for (int i = 0; i < fcount && i < 14; i++) {
+			float y = 84 + i * 24;
+			if (ui_btn(170, y, W - 190, 22, NULL, 0, 12, 0, 1)) request(A_OPEN, i);
+			gfx_text(0, 13, flist[i], 178, y + 16, C_TEXT);
+		}
+	}
+}
+
+static int rep(int id, int held)
+{
+	static int cnt[8];
+	if (!held) { cnt[id] = 0; return 0; }
+	int c = cnt[id]++;
+	return c == 0 || (c > 18 && c % 3 == 0);
+}
+
+int main(int argc, char **argv)
+{
+	char fontdir[300] = "/apps/WiiPoint/fonts";
+	if (argc > 0 && argv && argv[0]) { const char *sl = strrchr(argv[0], '/'); if (sl && sl > argv[0]) snprintf(fontdir, sizeof fontdir, "%.*s/fonts", (int)(sl - argv[0]), argv[0]); }
+	fatInitDefault();
+	if (gfx_init(fontdir) != 0 && gfx_init("/apps/WiiPoint/fonts") != 0) { printf("Fonts not found in %s\n", fontdir); for (;;) VIDEO_WaitVSync(); }
+	INPUT_Init(); INPUT_SetScreenSize(gfx_w(), gfx_h()); INPUT_KeyboardMapClear(); OSK_InitUSBKeyboard();
+	ui_init();
+	ui_theme = (UITheme){ RGB(210, 71, 38), RGB(172, 52, 26), RGB(252, 228, 220), RGB(244, 190, 170), RGB(224, 110, 80) };
+	ui_set_handler(do_cmd);
+	WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : NULL);
+	WIIUPDATE_Start(UPD_OWNER, UPD_REPO, APP_VERSION);
+	deck_reset();
+	if (argc > 1 && argv[1] && argv[1][0]) load_from(argv[1]);
+
+	while (!quit_req) {
+		ui_begin();
+		if (showing) {
+			show_input();
+			show_run();
+			ui_end();
+			continue;
+		}
+		input_key_event ev;
+		while (ui_key(&ev)) handle_key(&ev);
+		int modal = ui_modal_active() || ui_osk_active();
+		if (!modal && !backstage && edit_obj < 0) {
+			if (SO()) {
+				if (rep(0, ui.bheld & WPAD_BUTTON_UP)) nudge(0, -4);
+				if (rep(1, ui.bheld & WPAD_BUTTON_DOWN)) nudge(0, 4);
+				if (rep(2, ui.bheld & WPAD_BUTTON_LEFT)) nudge(-4, 0);
+				if (rep(3, ui.bheld & WPAD_BUTTON_RIGHT)) nudge(4, 0);
+				if (ui.down & WPAD_BUTTON_B) sel = -1;
+				if (ui.down & WPAD_BUTTON_1) osk_edit(sel);
+			} else {
+				if (ui.down & (WPAD_BUTTON_LEFT | WPAD_BUTTON_UP)) goto_slide(cur - 1);
+				if (ui.down & (WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN)) goto_slide(cur + 1);
+			}
+			if (ui.down & WPAD_BUTTON_2) do_undo();
+			if (ui.down & WPAD_BUTTON_PLUS) do_cmd(CMD_NEWSLIDE, 1);
+			if (ui.down & WPAD_BUTTON_MINUS) start_show(0);
+		}
+		if (edit_obj >= 0 && !modal && (ui.down & WPAD_BUTTON_1)) osk_edit(edit_obj);
+		if (ui.down & WPAD_BUTTON_HOME) { if (ui_osk_active()) ui_osk_cancel(); else if (ui_popup_active()) ui_popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
+		if (edit_obj >= DK.s[cur]->n) edit_obj = -1;
+
+		if (backstage) {
+			ui_layers_content(modal);
+			backstage_draw();
+		} else {
+			ui_layers_content(ui_overlay_active());
+			canvas_draw_and_point();
+			thumbs_draw();
+			int q = 0, clicked = ui_titlebar(path[0] ? ui_base(path) : "Presentation1", tab_names, NTABS, cur_tab, backstage, nu > 0, nr > 0, &q);
+			if (q == 1) do_cmd(CMD_SAVE, 0); else if (q == 2) do_cmd(CMD_UNDO, 0); else if (q == 3) do_cmd(CMD_REDO, 0);
+			if (clicked == TAB_FILE) { backstage = 1; bs_page = 0; scan_files(); }
+			else if (clicked > 0) { if (clicked == cur_tab && ui.frame - last_tab_frame < 20) ribbon_open = !ribbon_open; else ribbon_open = 1; cur_tab = clicked; last_tab_frame = ui.frame; }
+			if (ribbon_open) ribbon_draw();
+			status_draw();
+		}
+		ui_end();
+	}
+	INPUT_Shutdown();
+	return 0;
+}

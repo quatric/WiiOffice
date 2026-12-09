@@ -1,0 +1,198 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <grrlib.h>
+#include "gfx.h"
+
+#define NFACES 8
+static FT_Library ft;
+static FT_Face faces[NFACES];
+static u8 *fontbuf[NFACES];
+static int sw = 640, sh = 480;
+
+/* ---- advance cache (em units) ---- */
+static float *advtab[NFACES][256];  /* blocks of 256 cps, lazily allocated */
+
+static float adv_raw(int face, u32 cp)
+{
+	FT_Face f = faces[face];
+	if (!f) return 0.5f;
+	if (FT_Load_Char(f, cp, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING)) return 0.5f;
+	return (float)f->glyph->metrics.horiAdvance / (float)f->units_per_EM;
+}
+
+float gfx_adv_em(int face, u32 cp)
+{
+	if (face < 0 || face >= NFACES) face = 0;
+	if (cp >= 65536) return adv_raw(face, cp);
+	float **blk = &advtab[face][cp >> 8];
+	if (!*blk) {
+		*blk = malloc(256 * sizeof(float));
+		if (!*blk) return adv_raw(face, cp);
+		for (int i = 0; i < 256; i++) (*blk)[i] = -1.f;
+	}
+	float *v = &(*blk)[cp & 255];
+	if (*v < 0) *v = adv_raw(face, cp);
+	return *v;
+}
+
+float gfx_ascent_em(int face)  { FT_Face f = faces[face]; return f ? (float)f->ascender / f->units_per_EM : 0.9f; }
+float gfx_descent_em(int face) { FT_Face f = faces[face]; return f ? -(float)f->descender / f->units_per_EM : 0.2f; }
+
+/* ---- glyph texture cache ---- */
+typedef struct { u32 key; u32 cp; GRRLIB_texImg *tex; int left, top; float adv; u8 used; } GCell;
+#define GC_SIZE 4096
+static GCell gcache[GC_SIZE];
+static int gcount;
+
+static void gc_flush(void)
+{
+	for (int i = 0; i < GC_SIZE; i++) {
+		if (gcache[i].used && gcache[i].tex) GRRLIB_FreeTexture(gcache[i].tex);
+		gcache[i].used = 0; gcache[i].tex = NULL;
+	}
+	gcount = 0;
+}
+
+static GCell *gc_get(int face, int px, u32 cp)
+{
+	u32 key = ((u32)face << 16) | (u32)px;
+	u32 h = (cp * 2654435761u ^ key * 40503u) % GC_SIZE;
+	for (int n = 0; n < GC_SIZE; n++) {
+		GCell *c = &gcache[(h + n) % GC_SIZE];
+		if (!c->used) {
+			if (gcount > GC_SIZE * 3 / 4) { gc_flush(); return gc_get(face, px, cp); }
+			FT_Face f = faces[face];
+			c->used = 1; c->key = key; c->cp = cp; c->tex = NULL; gcount++;
+			c->adv = 0; c->left = c->top = 0;
+			if (!f) return c;
+			FT_Set_Pixel_Sizes(f, 0, px);
+			if (FT_Load_Char(f, cp, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT)) return c;
+			FT_GlyphSlot g = f->glyph;
+			c->adv = (float)g->advance.x / 64.0f;
+			c->left = g->bitmap_left; c->top = g->bitmap_top;
+			int bw = g->bitmap.width, bh = g->bitmap.rows;
+			if (bw > 0 && bh > 0) {
+				int tw = (bw + 3) & ~3, th = (bh + 3) & ~3;
+				GRRLIB_texImg *t = GRRLIB_CreateEmptyTexture(tw, th);
+				if (t) {
+					for (int y = 0; y < th; y++)
+						for (int x = 0; x < tw; x++) {
+							u8 a = (x < bw && y < bh) ? g->bitmap.buffer[y * g->bitmap.pitch + x] : 0;
+							GRRLIB_SetPixelTotexImg(x, y, t, COL(255, 255, 255, a));
+						}
+					GRRLIB_FlushTex(t);
+					c->tex = t;
+				}
+			}
+			return c;
+		}
+		if (c->key == key && c->cp == cp) return c;
+	}
+	gc_flush();
+	return gc_get(face, px, cp);
+}
+
+float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color)
+{
+	if (px < 2) px = 2;
+	if (px > 250) px = 250;
+	GCell *c = gc_get(face, px, cp);
+	if (c->tex)
+		GRRLIB_DrawImg(x + c->left, baseline - c->top, c->tex, 0, 1, 1, color);
+	return c->adv;
+}
+
+u32 gfx_utf8_next(const char **p)
+{
+	const unsigned char *s = (const unsigned char *)*p;
+	u32 c = *s;
+	if (!c) return 0;
+	if (c < 0x80) { *p += 1; return c; }
+	if ((c & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) { *p += 2; return ((c & 0x1F) << 6) | (s[1] & 0x3F); }
+	if ((c & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) { *p += 3; return ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F); }
+	if ((c & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+		*p += 4; return ((c & 7) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F); }
+	*p += 1; return '?';
+}
+
+float gfx_text(int face, int px, const char *s, float x, float baseline, u32 color)
+{
+	float x0 = x;
+	u32 cp;
+	while ((cp = gfx_utf8_next(&s))) x += gfx_glyph(face, px, cp, x, baseline, color);
+	return x - x0;
+}
+
+float gfx_text_w(int face, int px, const char *s)
+{
+	float w = 0; u32 cp;
+	while ((cp = gfx_utf8_next(&s))) w += gfx_adv_em(face, cp) * px;
+	return w;
+}
+
+/* ---- primitives ---- */
+void gfx_rect(float x, float y, float w, float h, u32 c) { GRRLIB_Rectangle(x, y, w, h, c, true); }
+void gfx_frame(float x, float y, float w, float h, u32 c) { GRRLIB_Rectangle(x, y, w, h, c, false); }
+void gfx_line(float x1, float y1, float x2, float y2, u32 c) { GRRLIB_Line(x1, y1, x2, y2, c); }
+void gfx_clip(int x, int y, int w, int h)
+{
+	if (x < 0) { w += x; x = 0; }
+	if (y < 0) { h += y; y = 0; }
+	if (w < 0) w = 0;
+	if (h < 0) h = 0;
+	GRRLIB_ClipDrawing(x, y, w, h);
+}
+void gfx_unclip(void) { GRRLIB_ClipReset(); }
+int gfx_w(void) { return sw; }
+int gfx_h(void) { return sh; }
+
+static const char *face_files[NFACES] = {
+	"sans.ttf", "sans-b.ttf", "sans-i.ttf", "sans-bi.ttf",
+	"serif.ttf", "serif-b.ttf", "serif-i.ttf", "serif-bi.ttf"
+};
+
+int gfx_init(const char *fontdir)
+{
+	static int done;
+	if (done) return 0;   /* the suite launcher initialises graphics once */
+	if (GRRLIB_Init() != 0) return -1;
+	GRRLIB_SetBlend(GRRLIB_BLEND_ALPHA);
+	GRRLIB_FillScreen(RGB(0, 0, 0));
+	GRRLIB_Render();
+	if (FT_Init_FreeType(&ft)) return -2;
+	int ok = 0;
+	for (int i = 0; i < NFACES; i++) {
+		char p[320];
+		snprintf(p, sizeof p, "%s/%s", fontdir, face_files[i]);
+		FILE *f = fopen(p, "rb");
+		if (!f) continue;
+		fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+		fontbuf[i] = malloc(n);
+		if (fontbuf[i] && fread(fontbuf[i], 1, n, f) == (size_t)n &&
+		    !FT_New_Memory_Face(ft, fontbuf[i], n, 0, &faces[i])) ok++;
+		fclose(f);
+	}
+	/* fall back to any loaded face for missing styles */
+	for (int i = 0; i < NFACES; i++)
+		if (!faces[i]) for (int j = 0; j < NFACES; j++) if (faces[j]) { faces[i] = faces[j]; break; }
+	if (ok) done = 1;
+	return ok ? 0 : -3;
+}
+
+void gfx_begin(void)
+{
+	GRRLIB_SetBlend(GRRLIB_BLEND_ALPHA);
+	GRRLIB_ClipReset();
+}
+void gfx_end(void) { GRRLIB_Render(); }
+
+void gfx_poly(const float *xy, int n, u32 c)
+{
+	guVector v[64]; u32 cols[64];
+	if (n > 64) n = 64;
+	for (int i = 0; i < n; i++) { v[i].x = xy[i * 2]; v[i].y = xy[i * 2 + 1]; v[i].z = 0; cols[i] = c; }
+	GRRLIB_NGoneFilled(v, cols, n);
+}

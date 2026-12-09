@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>WiiOffice</name>
+  <coder>quatric</coder>
+  <version>0.2.0</version>
+  <release_date>20261209000000</release_date>
+  <short_description>Word, Excel and PowerPoint-style office suite</short_description>
+  <long_description>Word, Excel and PowerPoint-style apps in one: documents (.docx), spreadsheets (.xlsx/.csv) and presentations (.pptx). Pointer, USB keyboard and on-screen keyboard input.</long_description>
+</app>

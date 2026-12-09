@@ -1,0 +1,84 @@
+#ifndef DOC_H
+#define DOC_H
+#include <gccore.h>
+
+typedef struct { u8 flags; u8 font; u16 size2; u32 color; } Fmt;   /* size2 = half-points */
+enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8 };
+enum { ST_NORMAL, ST_TITLE, ST_H1, ST_H2, ST_H3, ST_COUNT };
+enum { AL_LEFT, AL_CENTER, AL_RIGHT, AL_JUSTIFY };
+
+typedef struct { int start, end; float w, h, asc, x, absy; } Ln;
+
+typedef struct {
+	u32 *t; u16 *f; int len, cap;
+	u8 align, style, list, pagebreak;
+	float before, after;
+	Ln *ln; int nln, lncap;
+	int dirty;
+} Para;
+
+typedef struct { Para *p; int n, cap; } Doc;
+typedef struct { int p, i; } Pos;
+
+typedef struct { float w, h, mt, mb, ml, mr; } Page;
+
+#define PAGE_GAP 14.0f
+#define LINE_MULT 1.08f
+
+extern Doc D;
+extern Page PG;
+extern Pos caret, anchor;
+extern Fmt curfmt;
+extern int doc_modified;
+extern int doc_pages;
+extern float doc_height;      /* total scrollable height in points */
+
+Fmt  fmt_default(void);
+u16  fmt_intern(Fmt f);
+Fmt  fmt_of(u16 id);
+int  fmt_face(Fmt f);
+
+void doc_reset(void);
+void doc_layout(void);
+
+void ed_insert_cp(u32 cp);
+void ed_insert_utf8(const char *s);
+void ed_newline(void);
+void ed_backspace(void);
+void ed_delete(void);
+int  ed_has_sel(void);
+void ed_sel_range(Pos *a, Pos *b);
+void ed_delete_sel(void);
+enum { MV_LEFT, MV_RIGHT, MV_UP, MV_DOWN, MV_HOME, MV_END, MV_PGUP, MV_PGDN, MV_DOCSTART, MV_DOCEND, MV_WORDL, MV_WORDR };
+void ed_move(int dir, int extend);
+void ed_select_all(void);
+void ed_toggle(int flag);
+void ed_size_delta(int half_pts);
+void ed_size_set(int half_pts);
+void ed_font(int fam);
+void ed_color(u32 rgb);
+void ed_align(int a);
+void ed_style(int st);
+void ed_list(int l);
+void ed_pagebreak(void);
+void ed_copy(void);
+void ed_cut(void);
+void ed_paste(void);
+void ed_set_margins(float t, float b, float l, float r);
+void ed_set_page(float w, float h);
+
+void undo_checkpoint(void);
+void undo(void);
+void redo(void);
+int  can_undo(void);
+int  can_redo(void);
+
+/* view helpers, in document points (x from page left, y continuous over pages) */
+int  pos_to_view(Pos p, float *x, float *absy, float *h);
+Pos  view_to_pos(float x, float absy);
+int  doc_word_count(void);
+Pos  word_bounds(Pos p, Pos *end);
+float line_x_at(const Para *p, const Ln *l, int idx);   /* from page left */
+float para_indent(const Para *p);
+int  para_number(int pi);
+#endif

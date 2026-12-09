@@ -1,0 +1,1087 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <math.h>
+#include <ctype.h>
+#include <time.h>
+#include "sheet.h"
+
+Book B;
+u32 sheet_gen = 1;
+int book_modified;
+
+/* ---------------------------------------------------------- styles */
+#define MAXSTY 1024
+static CStyle stab[MAXSTY]; static int nsty;
+u16 style_intern(CStyle s)
+{
+	if (!nsty) { memset(&stab[0], 0, sizeof stab[0]); nsty = 1; }
+	for (int i = 0; i < nsty; i++) if (!memcmp(&stab[i], &s, sizeof s)) return i;
+	if (nsty >= MAXSTY) return 0;
+	stab[nsty] = s; return nsty++;
+}
+CStyle style_get(u16 id) { return id < nsty ? stab[id] : stab[0]; }
+int style_count(void) { return nsty ? nsty : 1; }
+
+/* ------------------------------------------------------------ refs */
+void col_name(int c, char *o)
+{
+	if (c < 26) { o[0] = 'A' + c; o[1] = 0; }
+	else { o[0] = 'A' + c / 26 - 1; o[1] = 'A' + c % 26; o[2] = 0; }
+}
+void ref_str(int r, int c, char *o) { col_name(c, o); sprintf(o + strlen(o), "%d", r + 1); }
+
+int ref_parse(const char *s, int *r, int *c)
+{
+	int col = 0, n = 0;
+	if (*s == '$') s++;
+	while (isalpha((unsigned char)*s) && n < 3) { col = col * 26 + (toupper(*s) - 'A' + 1); s++; n++; }
+	if (!n) return -1;
+	if (*s == '$') s++;
+	if (!isdigit((unsigned char)*s)) return -1;
+	int row = atoi(s);
+	while (isdigit((unsigned char)*s)) s++;
+	if (*s) return -1;
+	if (row < 1 || col < 1) return -1;
+	*r = row - 1; *c = col - 1;
+	return 0;
+}
+
+/* ------------------------------------------------------------ book */
+Sheet *book_add_sheet(const char *name)
+{
+	if (B.n >= MAXSHEETS) return NULL;
+	Sheet *s = calloc(1, sizeof *s);
+	if (!s) return NULL;
+	snprintf(s->name, sizeof s->name, "%s", name);
+	for (int i = 0; i < MAXC; i++) s->colw[i] = DEF_COLW;
+	for (int i = 0; i < MAXR; i++) s->rowh[i] = DEF_ROWH;
+	s->maxr = s->maxc = -1;
+	B.s[B.n++] = s;
+	return s;
+}
+
+static void cell_free(Cell *c) { if (!c) return; free(c->text); free(c->vs); free(c); }
+
+static void sheet_free(Sheet *s)
+{
+	for (int r = 0; r < MAXR; r++) for (int c = 0; c < MAXC; c++) cell_free(s->cells[r][c]);
+	free(s);
+}
+
+void book_reset(void)
+{
+	for (int i = 0; i < B.n; i++) sheet_free(B.s[i]);
+	memset(&B, 0, sizeof B);
+	book_add_sheet("Sheet1");
+	book_modified = 0;
+	sheet_gen++;
+}
+
+void book_touch(void) { sheet_gen++; book_modified = 1; }
+
+Cell *sheet_cell(Sheet *sh, int r, int c, int create)
+{
+	if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return NULL;
+	if (!sh->cells[r][c] && create) {
+		sh->cells[r][c] = calloc(1, sizeof(Cell));
+		if (r > sh->maxr) sh->maxr = r;
+		if (c > sh->maxc) sh->maxc = c;
+	}
+	return sh->cells[r][c];
+}
+
+void sheet_extent(Sheet *sh)
+{
+	sh->maxr = sh->maxc = -1;
+	for (int r = 0; r < MAXR; r++) for (int c = 0; c < MAXC; c++) if (sh->cells[r][c]) {
+		if (r > sh->maxr) sh->maxr = r;
+		if (c > sh->maxc) sh->maxc = c;
+	}
+}
+
+void sheet_clear_cell(Sheet *sh, int r, int c)
+{
+	Cell *x = sheet_cell(sh, r, c, 0);
+	if (!x) return;
+	if (x->style) { free(x->text); free(x->vs); x->text = x->vs = NULL; x->type = 0; x->isf = 0; x->num = 0; x->gen = 0; }
+	else { cell_free(x); sh->cells[r][c] = NULL; }
+}
+
+void sheet_set_style(Sheet *sh, int r, int c, u16 st)
+{
+	Cell *x = sheet_cell(sh, r, c, st != 0);
+	if (x) x->style = st;
+}
+
+static int parse_number(const char *s, double *out, int *pct)
+{
+	char *e;
+	while (isspace((unsigned char)*s)) s++;
+	if (!*s) return 0;
+	double v = strtod(s, &e);
+	if (e == s) return 0;
+	*pct = 0;
+	while (isspace((unsigned char)*e)) e++;
+	if (*e == '%') { v /= 100; *pct = 1; e++; while (isspace((unsigned char)*e)) e++; }
+	if (*e) return 0;
+	if (isnan(v) || isinf(v)) return 0;
+	if (s[0] == '0' && s[1] == 'x') return 0;
+	*out = v;
+	return 1;
+}
+
+void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
+{
+	if (!txt || !*txt) {
+		Cell *x = sheet_cell(sh, r, c, 0);
+		if (x) sheet_clear_cell(sh, r, c);
+		book_touch();
+		return;
+	}
+	Cell *x = sheet_cell(sh, r, c, 1);
+	if (!x) return;
+	free(x->text); x->text = NULL; free(x->vs); x->vs = NULL;
+	x->isf = 0; x->gen = 0;
+	double v; int pct;
+	if (txt[0] == '=' && txt[1]) { x->isf = 1; x->type = V_EMPTY; x->text = strdup(txt + 1); }
+	else if (txt[0] != '\'' && parse_number(txt, &v, &pct)) {
+		x->type = V_NUM; x->num = v;
+		if (pct && !style_get(x->style).numfmt) { CStyle s = style_get(x->style); s.numfmt = NF_PERCENT0; x->style = style_intern(s); }
+	} else { x->type = V_STR; x->text = strdup(txt[0] == '\'' ? txt + 1 : txt); }
+	book_touch();
+}
+
+/* --------------------------------------------------------- numbers */
+double date_serial_today(void) { return floor((double)time(NULL) / 86400.0) + 25569.0; }
+
+static void serial_to_ymd(double serial, int *y, int *m, int *d)
+{
+	long z = (long)floor(serial) - 25569 + 719468;
+	long era = (z >= 0 ? z : z - 146096) / 146097;
+	long doe = z - era * 146097;
+	long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	long yy = yoe + era * 400;
+	long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	long mp = (5 * doy + 2) / 153;
+	*d = doy - (153 * mp + 2) / 5 + 1;
+	*m = mp < 10 ? mp + 3 : mp - 9;
+	*y = yy + (*m <= 2);
+}
+
+static void group_thousands(char *buf)
+{
+	char *dot = strchr(buf, '.');
+	int ilen = dot ? (int)(dot - buf) : (int)strlen(buf);
+	int start = buf[0] == '-' ? 1 : 0;
+	char out[64]; int o = 0;
+	for (int i = 0; i < ilen; i++) {
+		out[o++] = buf[i];
+		int rem = ilen - 1 - i;
+		if (i >= start && rem > 0 && rem % 3 == 0 && !(i == start - 1)) out[o++] = ',';
+	}
+	strcpy(out + o, dot ? dot : "");
+	strcpy(buf, out);
+}
+
+static void fmt_num(double v, int nf, char *out, int n)
+{
+	char t[64];
+	switch (nf) {
+	case NF_2DEC: snprintf(t, sizeof t, "%.2f", v); break;
+	case NF_INT: snprintf(t, sizeof t, "%.0f", v); break;
+	case NF_THOUSANDS: snprintf(t, sizeof t, "%.0f", v); group_thousands(t); break;
+	case NF_THOUSANDS2: snprintf(t, sizeof t, "%.2f", v); group_thousands(t); break;
+	case NF_CURRENCY: snprintf(t, sizeof t, "%.2f", fabs(v)); group_thousands(t); { char u[72]; snprintf(u, sizeof u, "%s$%s", v < 0 ? "-" : "", t); snprintf(t, sizeof t, "%s", u); } break;
+	case NF_PERCENT0: snprintf(t, sizeof t, "%.0f%%", v * 100); break;
+	case NF_PERCENT2: snprintf(t, sizeof t, "%.2f%%", v * 100); break;
+	case NF_DATE: { int y, m, d; serial_to_ymd(v, &y, &m, &d); snprintf(t, sizeof t, "%d/%d/%d", m, d, y); break; }
+	default:
+		if (v == floor(v) && fabs(v) < 1e11) snprintf(t, sizeof t, "%.0f", v);
+		else {
+			snprintf(t, sizeof t, "%.10g", v);
+			if (strchr(t, 'e')) snprintf(t, sizeof t, "%.5E", v);
+		}
+	}
+	if (!strcmp(t, "-0")) strcpy(t, "0");
+	snprintf(out, n, "%s", t);
+}
+
+void val_text(const Val *v, u8 nf, char *out, int n)
+{
+	switch (v->t) {
+	case V_NUM: fmt_num(v->n, nf, out, n); break;
+	case V_STR: case V_ERR: snprintf(out, n, "%s", v->s); break;
+	case V_BOOL: snprintf(out, n, "%s", v->n != 0 ? "TRUE" : "FALSE"); break;
+	default: out[0] = 0;
+	}
+}
+
+/* --------------------------------------------------------- formulas */
+typedef struct {
+	const char *p;
+	Sheet *sh;
+	int err;
+	int depth;
+} Parser;
+
+static Val vnum(double n) { Val v; memset(&v, 0, sizeof v); v.t = V_NUM; v.n = n; return v; }
+static Val vstr(const char *s) { Val v; memset(&v, 0, sizeof v); v.t = V_STR; snprintf(v.s, sizeof v.s, "%s", s); return v; }
+static Val vbool(int b) { Val v; memset(&v, 0, sizeof v); v.t = V_BOOL; v.n = b != 0; return v; }
+static Val verr(const char *e) { Val v; memset(&v, 0, sizeof v); v.t = V_ERR; snprintf(v.s, sizeof v.s, "%s", e); return v; }
+
+/* ranges carry their coordinates in n (sheet), and s as "r1,c1,r2,c2" -- packed in a side struct */
+typedef struct { int sheet, r1, c1, r2, c2; } Rng;
+static Rng cur_rng;   /* set by parse_primary when V_RANGE is returned */
+static Rng rng_stack[64]; static int rng_sp;
+
+static Val eval_expr(Parser *p);
+static Val to_scalar(Val v);
+static double as_num(Val v, int *err)
+{
+	v = to_scalar(v);
+	switch (v.t) {
+	case V_NUM: case V_BOOL: return v.n;
+	case V_EMPTY: return 0;
+	case V_STR: { char *e; double d = strtod(v.s, &e); if (e != v.s && !*e) return d; if (!v.s[0]) return 0; *err = 1; return 0; }
+	default: *err = 1; return 0;
+	}
+}
+
+static void skip_ws(Parser *p) { while (*p->p == ' ') p->p++; }
+
+static Sheet *find_sheet(const char *name, int len)
+{
+	for (int i = 0; i < B.n; i++) if ((int)strlen(B.s[i]->name) == len && !strncasecmp(B.s[i]->name, name, len)) return B.s[i];
+	return NULL;
+}
+
+static Val cell_val_in(Sheet *sh, int r, int c) { return cell_value(sh, r, c); }
+
+static Val to_scalar(Val v)
+{
+	if (v.t != V_RANGE) return v;
+	/* implicit single cell */
+	Rng *g = &rng_stack[(int)v.n];
+	if (g->r1 == g->r2 && g->c1 == g->c2) return cell_val_in(B.s[g->sheet], g->r1, g->c1);
+	return verr("#VALUE!");
+}
+
+typedef struct { int sheet, r1, c1, r2, c2; } RangeArg;
+
+/* iterate numeric values of args */
+typedef struct { double sum, min, max, prod; int count, counta, blank; int err; char errs[32]; double *vals; int nvals, cap; } Agg;
+
+static void agg_add_num(Agg *a, double v)
+{
+	a->sum += v; a->prod = a->count ? a->prod * v : v; a->count++;
+	if (a->count == 1 || v < a->min) a->min = v;
+	if (a->count == 1 || v > a->max) a->max = v;
+	if (a->nvals >= a->cap) { a->cap = a->cap ? a->cap * 2 : 32; a->vals = realloc(a->vals, a->cap * sizeof(double)); }
+	a->vals[a->nvals++] = v;
+}
+
+static void agg_val(Agg *a, Val v, int from_range)
+{
+	switch (v.t) {
+	case V_NUM: agg_add_num(a, v.n); a->counta++; break;
+	case V_BOOL: if (!from_range) { agg_add_num(a, v.n); } a->counta++; break;
+	case V_STR:
+		a->counta++;
+		if (!from_range) { char *e; double d = strtod(v.s, &e); if (e != v.s && !*e) agg_add_num(a, d); else if (!a->err) { a->err = 1; strcpy(a->errs, "#VALUE!"); } }
+		break;
+	case V_ERR: if (!a->err) { a->err = 1; snprintf(a->errs, sizeof a->errs, "%s", v.s); } break;
+	default: a->blank++;
+	}
+}
+
+static void agg_range(Agg *a, const Rng *g)
+{
+	Sheet *sh = B.s[g->sheet];
+	int r2 = g->r2 < sh->maxr ? g->r2 : sh->maxr, c2 = g->c2 < sh->maxc ? g->c2 : sh->maxc;
+	for (int r = g->r1; r <= r2; r++) for (int c = g->c1; c <= c2; c++) {
+		if (!sh->cells[r][c]) continue;
+		Val v = cell_val_in(sh, r, c);
+		agg_val(a, v, 1);
+	}
+	/* blanks inside the range that are beyond the used area */
+	int total = (g->r2 - g->r1 + 1) * (g->c2 - g->c1 + 1);
+	int seen = 0;
+	for (int r = g->r1; r <= r2; r++) for (int c = g->c1; c <= c2; c++) if (sh->cells[r][c]) seen++;
+	a->blank += total - seen;
+}
+
+static int match_crit(Val v, const char *crit)
+{
+	const char *op = "="; int oplen = 0;
+	if (!strncmp(crit, ">=", 2) || !strncmp(crit, "<=", 2) || !strncmp(crit, "<>", 2)) oplen = 2;
+	else if (crit[0] == '>' || crit[0] == '<' || crit[0] == '=') oplen = 1;
+	char o[3] = "="; if (oplen) { memcpy(o, crit, oplen); o[oplen] = 0; }
+	(void)op;
+	const char *rhs = crit + oplen;
+	char *e; double d = strtod(rhs, &e);
+	int rnum = e != rhs && !*e;
+	if (rnum && v.t != V_NUM) return !strcmp(o, "<>");
+	if (rnum && v.t == V_NUM) {
+		if (!strcmp(o, "=")) return v.n == d;
+		if (!strcmp(o, "<>")) return v.n != d;
+		if (!strcmp(o, ">")) return v.n > d;
+		if (!strcmp(o, "<")) return v.n < d;
+		if (!strcmp(o, ">=")) return v.n >= d;
+		return v.n <= d;
+	}
+	char t[256]; val_text(&v, 0, t, sizeof t);
+	int cmp = 0;
+	/* wildcard * ? only for = and <> */
+	int match;
+	if (strchr(rhs, '*') || strchr(rhs, '?')) {
+		const char *s = t, *p = rhs, *star = NULL, *ss = s;
+		while (*s) {
+			if (*p == '?' || tolower(*p) == tolower(*s)) { p++; s++; }
+			else if (*p == '*') { star = p++; ss = s; }
+			else if (star) { p = star + 1; s = ++ss; }
+			else break;
+		}
+		while (*p == '*') p++;
+		match = !*s && !*p;
+		return !strcmp(o, "<>") ? !match : match;
+	}
+	cmp = strcasecmp(t, rhs);
+	if (!strcmp(o, "=")) return cmp == 0 && (v.t != V_EMPTY || !*rhs);
+	if (!strcmp(o, "<>")) return cmp != 0;
+	if (!strcmp(o, ">")) return cmp > 0;
+	if (!strcmp(o, "<")) return cmp < 0;
+	if (!strcmp(o, ">=")) return cmp >= 0;
+	return cmp <= 0;
+}
+
+/* ---- parser ---- */
+static Val parse_cmp(Parser *p);
+
+static int is_ident_start(char c) { return isalpha((unsigned char)c) || c == '_' || c == '$' || c == '\''; }
+
+static Val parse_args_call(Parser *p, const char *name);
+
+static Val range_val(int sheet, int r1, int c1, int r2, int c2)
+{
+	if (r1 > r2) { int t = r1; r1 = r2; r2 = t; }
+	if (c1 > c2) { int t = c1; c1 = c2; c2 = t; }
+	if (rng_sp >= 64) rng_sp = 0;
+	rng_stack[rng_sp] = (Rng){ sheet, r1, c1, r2, c2 };
+	Val v; memset(&v, 0, sizeof v); v.t = V_RANGE; v.n = rng_sp++;
+	return v;
+}
+
+static Val parse_primary(Parser *p)
+{
+	skip_ws(p);
+	const char *s = p->p;
+	if (*s == '(') {
+		p->p++;
+		Val v = parse_cmp(p);
+		skip_ws(p);
+		if (*p->p == ')') p->p++; else p->err = 1;
+		return v;
+	}
+	if (*s == '"') {
+		char buf[256]; int n = 0; s++;
+		while (*s) {
+			if (*s == '"') { if (s[1] == '"') { if (n < 255) buf[n++] = '"'; s += 2; continue; } break; }
+			if (n < 255) buf[n++] = *s;
+			s++;
+		}
+		buf[n] = 0;
+		if (*s == '"') s++; else p->err = 1;
+		p->p = s;
+		return vstr(buf);
+	}
+	if (isdigit((unsigned char)*s) || (*s == '.' && isdigit((unsigned char)s[1]))) {
+		char *e; double d = strtod(s, &e);
+		p->p = e;
+		return vnum(d);
+	}
+	if (*s == '#') {   /* error literal */
+		const char *e = s + 1; while (isalpha((unsigned char)*e) || *e == '!' || *e == '/' || *e == '?' || *e == '0') e++;
+		char b[16]; int n = e - s; if (n > 15) n = 15; memcpy(b, s, n); b[n] = 0; p->p = e;
+		return verr(b);
+	}
+	if (is_ident_start(*s)) {
+		Sheet *target = p->sh;
+		const char *q = s;
+		/* optional sheet prefix */
+		if (*q == '\'') {
+			const char *e = strchr(q + 1, '\'');
+			if (e && e[1] == '!') { target = find_sheet(q + 1, e - q - 1); if (!target) { p->p = e + 2; /* skip */ target = NULL; } q = e + 2; }
+		} else {
+			const char *e = q; while (isalnum((unsigned char)*e) || *e == '_' || *e == '.') e++;
+			if (*e == '!' && e > q) { target = find_sheet(q, e - q); q = e + 1; if (!target) target = NULL; }
+		}
+		/* identifier */
+		const char *e = q;
+		while (isalnum((unsigned char)*e) || *e == '_' || *e == '.' || *e == '$') e++;
+		char id[64]; int n = e - q; if (n > 63) n = 63; memcpy(id, q, n); id[n] = 0;
+		if (*e == '(') {   /* function */
+			p->p = e + 1;
+			return parse_args_call(p, id);
+		}
+		int r1, c1;
+		if (ref_parse(id, &r1, &c1) == 0) {
+			if (*e == ':') {
+				const char *f = e + 1, *g = f;
+				while (isalnum((unsigned char)*g) || *g == '$') g++;
+				char id2[32]; int m = g - f; if (m > 31) m = 31; memcpy(id2, f, m); id2[m] = 0;
+				int r2, c2;
+				if (ref_parse(id2, &r2, &c2) == 0) {
+					p->p = g;
+					if (!target) return verr("#REF!");
+					int si = 0; for (int i = 0; i < B.n; i++) if (B.s[i] == target) si = i;
+					return range_val(si, r1, c1, r2, c2);
+				}
+			}
+			p->p = e;
+			if (!target) return verr("#REF!");
+			int si = 0; for (int i = 0; i < B.n; i++) if (B.s[i] == target) si = i;
+			return range_val(si, r1, c1, r1, c1);
+		}
+		if (!strcasecmp(id, "TRUE")) { p->p = e; return vbool(1); }
+		if (!strcasecmp(id, "FALSE")) { p->p = e; return vbool(0); }
+		p->p = e;
+		return verr("#NAME?");
+	}
+	p->err = 1;
+	return verr("#ERROR!");
+}
+
+static Val parse_postfix(Parser *p)
+{
+	Val v = parse_primary(p);
+	for (;;) {
+		skip_ws(p);
+		if (*p->p == '%') { p->p++; int e = 0; double d = as_num(v, &e); v = e ? verr("#VALUE!") : vnum(d / 100); }
+		else break;
+	}
+	return v;
+}
+
+static Val parse_unary(Parser *p)
+{
+	skip_ws(p);
+	if (*p->p == '-') { p->p++; Val v = parse_unary(p); int e = 0; double d = as_num(v, &e); return e ? verr("#VALUE!") : vnum(-d); }
+	if (*p->p == '+') { p->p++; return parse_unary(p); }
+	return parse_postfix(p);
+}
+
+#define PROPAGATE(v) do { if ((v).t == V_ERR) return v; } while (0)
+
+static Val parse_pow(Parser *p)
+{
+	Val a = parse_unary(p);
+	for (;;) {
+		skip_ws(p);
+		if (*p->p != '^') return a;
+		p->p++;
+		Val b = parse_unary(p);
+		Val sa = to_scalar(a), sb = to_scalar(b);
+		PROPAGATE(sa); PROPAGATE(sb);
+		int e = 0; double x = as_num(sa, &e), y = as_num(sb, &e);
+		if (e) a = verr("#VALUE!"); else { double r = pow(x, y); a = isnan(r) || isinf(r) ? verr("#NUM!") : vnum(r); }
+	}
+}
+
+static Val parse_mul(Parser *p)
+{
+	Val a = parse_pow(p);
+	for (;;) {
+		skip_ws(p);
+		char op = *p->p;
+		if (op != '*' && op != '/') return a;
+		p->p++;
+		Val b = parse_pow(p);
+		Val sa = to_scalar(a), sb = to_scalar(b);
+		PROPAGATE(sa); PROPAGATE(sb);
+		int e = 0; double x = as_num(sa, &e), y = as_num(sb, &e);
+		if (e) a = verr("#VALUE!");
+		else if (op == '/' && y == 0) a = verr("#DIV/0!");
+		else a = vnum(op == '*' ? x * y : x / y);
+	}
+}
+
+static Val parse_add(Parser *p)
+{
+	Val a = parse_mul(p);
+	for (;;) {
+		skip_ws(p);
+		char op = *p->p;
+		if (op != '+' && op != '-') return a;
+		p->p++;
+		Val b = parse_mul(p);
+		Val sa = to_scalar(a), sb = to_scalar(b);
+		PROPAGATE(sa); PROPAGATE(sb);
+		int e = 0; double x = as_num(sa, &e), y = as_num(sb, &e);
+		a = e ? verr("#VALUE!") : vnum(op == '+' ? x + y : x - y);
+	}
+}
+
+static Val parse_concat(Parser *p)
+{
+	Val a = parse_add(p);
+	for (;;) {
+		skip_ws(p);
+		if (*p->p != '&') return a;
+		p->p++;
+		Val b = parse_add(p);
+		Val sa = to_scalar(a), sb = to_scalar(b);
+		PROPAGATE(sa); PROPAGATE(sb);
+		char t1[256], t2[256], o[256];
+		val_text(&sa, 0, t1, sizeof t1); val_text(&sb, 0, t2, sizeof t2);
+		snprintf(o, sizeof o, "%s%s", t1, t2);
+		a = vstr(o);
+	}
+}
+
+static int cmp_vals(Val a, Val b)
+{
+	if (a.t == V_STR && b.t == V_STR) return strcasecmp(a.s, b.s);
+	if (a.t == V_STR) return 1;     /* text > numbers */
+	if (b.t == V_STR) return -1;
+	return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
+}
+
+static Val parse_cmp(Parser *p)
+{
+	Val a = parse_concat(p);
+	for (;;) {
+		skip_ws(p);
+		const char *s = p->p; int op = 0;
+		if (!strncmp(s, "<>", 2)) { op = 1; p->p += 2; }
+		else if (!strncmp(s, "<=", 2)) { op = 2; p->p += 2; }
+		else if (!strncmp(s, ">=", 2)) { op = 3; p->p += 2; }
+		else if (*s == '<') { op = 4; p->p++; }
+		else if (*s == '>') { op = 5; p->p++; }
+		else if (*s == '=') { op = 6; p->p++; }
+		else return a;
+		Val b = parse_concat(p);
+		Val sa = to_scalar(a), sb = to_scalar(b);
+		PROPAGATE(sa); PROPAGATE(sb);
+		int c = cmp_vals(sa, sb), r = 0;
+		switch (op) { case 1: r = c != 0; break; case 2: r = c <= 0; break; case 3: r = c >= 0; break; case 4: r = c < 0; break; case 5: r = c > 0; break; default: r = c == 0; }
+		a = vbool(r);
+	}
+}
+
+/* skip over an argument without evaluating (for IF short-circuit we just evaluate everything) */
+
+static Val fn_agg(const char *name, Val *args, int n)
+{
+	Agg a; memset(&a, 0, sizeof a);
+	for (int i = 0; i < n; i++) {
+		if (args[i].t == V_RANGE) agg_range(&a, &rng_stack[(int)args[i].n]);
+		else agg_val(&a, args[i], 0);
+	}
+	Val r;
+	if (a.err && strcasecmp(name, "COUNT") && strcasecmp(name, "COUNTA") && strcasecmp(name, "COUNTBLANK")) r = verr(a.errs);
+	else if (!strcasecmp(name, "SUM")) r = vnum(a.sum);
+	else if (!strcasecmp(name, "PRODUCT")) r = vnum(a.count ? a.prod : 0);
+	else if (!strcasecmp(name, "AVERAGE")) r = a.count ? vnum(a.sum / a.count) : verr("#DIV/0!");
+	else if (!strcasecmp(name, "MIN")) r = vnum(a.count ? a.min : 0);
+	else if (!strcasecmp(name, "MAX")) r = vnum(a.count ? a.max : 0);
+	else if (!strcasecmp(name, "COUNT")) r = vnum(a.count);
+	else if (!strcasecmp(name, "COUNTA")) r = vnum(a.counta);
+	else if (!strcasecmp(name, "COUNTBLANK")) r = vnum(a.blank);
+	else if (!strcasecmp(name, "MEDIAN")) {
+		if (!a.nvals) r = verr("#NUM!");
+		else {
+			for (int i = 1; i < a.nvals; i++) { double k = a.vals[i]; int j = i - 1; while (j >= 0 && a.vals[j] > k) { a.vals[j + 1] = a.vals[j]; j--; } a.vals[j + 1] = k; }
+			r = vnum(a.nvals % 2 ? a.vals[a.nvals / 2] : (a.vals[a.nvals / 2 - 1] + a.vals[a.nvals / 2]) / 2);
+		}
+	} else if (!strcasecmp(name, "STDEV")) {
+		if (a.nvals < 2) r = verr("#DIV/0!");
+		else { double m = a.sum / a.nvals, s = 0; for (int i = 0; i < a.nvals; i++) s += (a.vals[i] - m) * (a.vals[i] - m); r = vnum(sqrt(s / (a.nvals - 1))); }
+	} else r = verr("#NAME?");
+	free(a.vals);
+	return r;
+}
+
+static void trim_copy(const char *s, char *o, int n)
+{
+	while (*s == ' ') s++;
+	int k = 0; int sp = 0;
+	for (; *s && k < n - 1; s++) { if (*s == ' ') { if (sp) continue; sp = 1; } else sp = 0; o[k++] = *s; }
+	while (k > 0 && o[k - 1] == ' ') k--;
+	o[k] = 0;
+}
+
+static Val fn_text(Val v, const char *f)
+{
+	char o[128]; v = to_scalar(v);
+	if (v.t != V_NUM) { char t[256]; val_text(&v, 0, t, sizeof t); return vstr(t); }
+	int nf = NF_GENERAL;
+	if (strchr(f, 'y') || strchr(f, 'd')) nf = NF_DATE;
+	else {
+		int pct = strchr(f, '%') != NULL, comma = strchr(f, ',') != NULL, dec = 0;
+		const char *dot = strchr(f, '.');
+		if (dot) for (dot++; *dot == '0' || *dot == '#'; dot++) dec++;
+		double x = pct ? v.n * 100 : v.n;
+		char t[64];
+		snprintf(t, sizeof t, "%.*f", dec, x);
+		if (comma) group_thousands(t);
+		if (f[0] == '$') { char u[72]; snprintf(u, sizeof u, "$%s", t); snprintf(t, sizeof t, "%s", u); }
+		if (pct) strcat(t, "%");
+		return vstr(t);
+	}
+	fmt_num(v.n, nf, o, sizeof o);
+	return vstr(o);
+}
+
+static Val call_fn(const char *name, Val *a, int n)
+{
+	int e = 0;
+#define NUM(i) as_num(a[i], &e)
+#define NEED(k) do { if (n < (k)) return verr("#N/A"); } while (0)
+	for (int i = 0; i < n; i++) if (a[i].t == V_ERR && strcasecmp(name, "IFERROR") && strcasecmp(name, "ISERROR")) return a[i];
+	if (!strcasecmp(name, "SUM") || !strcasecmp(name, "AVERAGE") || !strcasecmp(name, "MIN") || !strcasecmp(name, "MAX") ||
+	    !strcasecmp(name, "COUNT") || !strcasecmp(name, "COUNTA") || !strcasecmp(name, "COUNTBLANK") || !strcasecmp(name, "PRODUCT") ||
+	    !strcasecmp(name, "MEDIAN") || !strcasecmp(name, "STDEV")) return fn_agg(name, a, n);
+	if (!strcasecmp(name, "IF")) {
+		NEED(2); Val c = to_scalar(a[0]);
+		int t = c.t == V_BOOL || c.t == V_NUM ? c.n != 0 : c.t == V_STR ? 1 : 0;
+		if (t) return to_scalar(a[1]);
+		return n > 2 ? to_scalar(a[2]) : vbool(0);
+	}
+	if (!strcasecmp(name, "IFERROR")) { NEED(2); Val v = to_scalar(a[0]); return v.t == V_ERR ? to_scalar(a[1]) : v; }
+	if (!strcasecmp(name, "ISERROR")) { NEED(1); return vbool(to_scalar(a[0]).t == V_ERR); }
+	if (!strcasecmp(name, "ISNUMBER")) { NEED(1); return vbool(to_scalar(a[0]).t == V_NUM); }
+	if (!strcasecmp(name, "ISBLANK")) { NEED(1); return vbool(to_scalar(a[0]).t == V_EMPTY); }
+	if (!strcasecmp(name, "ISTEXT")) { NEED(1); return vbool(to_scalar(a[0]).t == V_STR); }
+	if (!strcasecmp(name, "AND") || !strcasecmp(name, "OR")) {
+		int isand = !strcasecmp(name, "AND"), r = isand;
+		for (int i = 0; i < n; i++) { Val v = to_scalar(a[i]); int t = v.n != 0; if (isand) r = r && t; else r = r || t; }
+		return vbool(r);
+	}
+	if (!strcasecmp(name, "NOT")) { NEED(1); return vbool(!(to_scalar(a[0]).n != 0)); }
+	if (!strcasecmp(name, "ABS")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(fabs(x)); }
+	if (!strcasecmp(name, "SQRT")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : x < 0 ? verr("#NUM!") : vnum(sqrt(x)); }
+	if (!strcasecmp(name, "INT")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(floor(x)); }
+	if (!strcasecmp(name, "SIGN")) { NEED(1); double x = NUM(0); return vnum(x > 0 ? 1 : x < 0 ? -1 : 0); }
+	if (!strcasecmp(name, "EXP")) { NEED(1); return vnum(exp(NUM(0))); }
+	if (!strcasecmp(name, "LN")) { NEED(1); double x = NUM(0); return x <= 0 ? verr("#NUM!") : vnum(log(x)); }
+	if (!strcasecmp(name, "LOG10")) { NEED(1); double x = NUM(0); return x <= 0 ? verr("#NUM!") : vnum(log10(x)); }
+	if (!strcasecmp(name, "LOG")) { NEED(1); double x = NUM(0), b = n > 1 ? NUM(1) : 10; return x <= 0 || b <= 0 || b == 1 ? verr("#NUM!") : vnum(log(x) / log(b)); }
+	if (!strcasecmp(name, "SIN")) { NEED(1); return vnum(sin(NUM(0))); }
+	if (!strcasecmp(name, "COS")) { NEED(1); return vnum(cos(NUM(0))); }
+	if (!strcasecmp(name, "TAN")) { NEED(1); return vnum(tan(NUM(0))); }
+	if (!strcasecmp(name, "PI")) return vnum(M_PI);
+	if (!strcasecmp(name, "POWER")) { NEED(2); double x = NUM(0), y = NUM(1); double r = pow(x, y); return isnan(r) ? verr("#NUM!") : vnum(r); }
+	if (!strcasecmp(name, "MOD")) { NEED(2); double x = NUM(0), y = NUM(1); return y == 0 ? verr("#DIV/0!") : vnum(x - y * floor(x / y)); }
+	if (!strcasecmp(name, "ROUND") || !strcasecmp(name, "ROUNDUP") || !strcasecmp(name, "ROUNDDOWN")) {
+		NEED(1); double x = NUM(0); int d = n > 1 ? (int)NUM(1) : 0;
+		double m = pow(10, d), y = x * m;
+		if (!strcasecmp(name, "ROUND")) y = y < 0 ? -floor(-y + 0.5 + 1e-9) : floor(y + 0.5 + 1e-9);
+		else if (!strcasecmp(name, "ROUNDUP")) y = y < 0 ? -ceil(-y - 1e-9) : ceil(y - 1e-9);
+		else y = y < 0 ? -floor(-y + 1e-9) : floor(y + 1e-9);
+		return e ? verr("#VALUE!") : vnum(y / m);
+	}
+	if (!strcasecmp(name, "FLOOR")) { NEED(2); double x = NUM(0), s = NUM(1); return s == 0 ? verr("#DIV/0!") : vnum(floor(x / s) * s); }
+	if (!strcasecmp(name, "CEILING")) { NEED(2); double x = NUM(0), s = NUM(1); return s == 0 ? verr("#DIV/0!") : vnum(ceil(x / s) * s); }
+	if (!strcasecmp(name, "LEN")) { NEED(1); char t[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t); return vnum(strlen(t)); }
+	if (!strcasecmp(name, "UPPER") || !strcasecmp(name, "LOWER")) {
+		NEED(1); char t[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t);
+		for (char *p = t; *p; p++) *p = !strcasecmp(name, "UPPER") ? toupper(*p) : tolower(*p);
+		return vstr(t);
+	}
+	if (!strcasecmp(name, "TRIM")) { NEED(1); char t[256], o[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t); trim_copy(t, o, sizeof o); return vstr(o); }
+	if (!strcasecmp(name, "LEFT") || !strcasecmp(name, "RIGHT")) {
+		NEED(1); char t[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t);
+		int k = n > 1 ? (int)NUM(1) : 1, L = strlen(t); if (k < 0) return verr("#VALUE!"); if (k > L) k = L;
+		return !strcasecmp(name, "LEFT") ? (t[k] = 0, vstr(t)) : vstr(t + L - k);
+	}
+	if (!strcasecmp(name, "MID")) {
+		NEED(3); char t[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t);
+		int st = (int)NUM(1), k = (int)NUM(2), L = strlen(t);
+		if (st < 1 || k < 0) return verr("#VALUE!");
+		if (st > L) return vstr("");
+		char o[256]; snprintf(o, sizeof o, "%.*s", k, t + st - 1); return vstr(o);
+	}
+	if (!strcasecmp(name, "CONCAT") || !strcasecmp(name, "CONCATENATE")) {
+		char o[256] = ""; int len = 0;
+		for (int i = 0; i < n; i++) {
+			if (a[i].t == V_RANGE) {
+				Rng g = rng_stack[(int)a[i].n]; Sheet *sh = B.s[g.sheet];
+				for (int r = g.r1; r <= g.r2 && r <= sh->maxr; r++) for (int c = g.c1; c <= g.c2 && c <= sh->maxc; c++) {
+					if (!sh->cells[r][c]) continue;
+					Val v = cell_val_in(sh, r, c); char t[256]; val_text(&v, 0, t, sizeof t);
+					len += snprintf(o + len, sizeof o - len, "%s", t); if (len > 255) len = 255;
+				}
+			} else { char t[256]; val_text(&a[i], 0, t, sizeof t); len += snprintf(o + len, sizeof o - len, "%s", t); if (len > 255) len = 255; }
+		}
+		return vstr(o);
+	}
+	if (!strcasecmp(name, "TEXT")) { NEED(2); char f[64]; Val fv = to_scalar(a[1]); val_text(&fv, 0, f, sizeof f); return fn_text(a[0], f); }
+	if (!strcasecmp(name, "VALUE")) { NEED(1); Val v = to_scalar(a[0]); if (v.t == V_NUM) return v; char *en; double d = strtod(v.s, &en); return en != v.s && !*en ? vnum(d) : verr("#VALUE!"); }
+	if (!strcasecmp(name, "TODAY")) return vnum(date_serial_today());
+	if (!strcasecmp(name, "NOW")) return vnum((double)time(NULL) / 86400.0 + 25569.0);
+	if (!strcasecmp(name, "ROW") || !strcasecmp(name, "COLUMN")) {
+		if (n && a[0].t == V_RANGE) { Rng g = rng_stack[(int)a[0].n]; return vnum(!strcasecmp(name, "ROW") ? g.r1 + 1 : g.c1 + 1); }
+		return verr("#N/A");
+	}
+	if (!strcasecmp(name, "SUMIF") || !strcasecmp(name, "COUNTIF") || !strcasecmp(name, "AVERAGEIF")) {
+		int is_count = !strcasecmp(name, "COUNTIF");
+		NEED(is_count ? 2 : 2);
+		if (a[0].t != V_RANGE) return verr("#VALUE!");
+		Rng g = rng_stack[(int)a[0].n]; Sheet *sh = B.s[g.sheet];
+		char crit[128]; Val cv = to_scalar(a[1]); val_text(&cv, 0, crit, sizeof crit);
+		if (cv.t == V_NUM) { char tmp[128]; snprintf(tmp, sizeof tmp, "%s", crit); snprintf(crit, sizeof crit, "=%.120s", tmp); }
+		Rng sg = g; Sheet *ssh = sh;
+		if (n > 2 && a[2].t == V_RANGE) { sg = rng_stack[(int)a[2].n]; ssh = B.s[sg.sheet]; }
+		double sum = 0; int cnt = 0;
+		for (int r = g.r1; r <= g.r2 && r < MAXR; r++) for (int c = g.c1; c <= g.c2 && c < MAXC; c++) {
+			Val v = sh->cells[r][c] ? cell_val_in(sh, r, c) : (Val){ V_EMPTY };
+			if (!match_crit(v, crit)) continue;
+			cnt++;
+			if (!is_count) {
+				int rr = sg.r1 + (r - g.r1), cc = sg.c1 + (c - g.c1);
+				if (rr < MAXR && cc < MAXC && ssh->cells[rr][cc]) { Val sv = cell_val_in(ssh, rr, cc); if (sv.t == V_NUM) sum += sv.n; else cnt--; }
+				else cnt--;
+			}
+		}
+		if (is_count) return vnum(cnt);
+		if (!strcasecmp(name, "AVERAGEIF")) return cnt ? vnum(sum / cnt) : verr("#DIV/0!");
+		return vnum(sum);
+	}
+	if (!strcasecmp(name, "VLOOKUP")) {
+		NEED(3); if (a[1].t != V_RANGE) return verr("#VALUE!");
+		Rng g = rng_stack[(int)a[1].n]; Sheet *sh = B.s[g.sheet];
+		Val key = to_scalar(a[0]); int col = (int)NUM(2) - 1; int exact = n > 3 && to_scalar(a[3]).n == 0;
+		if (col < 0 || g.c1 + col > g.c2) return verr("#REF!");
+		int best = -1;
+		for (int r = g.r1; r <= g.r2 && r < MAXR; r++) {
+			Val v = sh->cells[r][g.c1] ? cell_val_in(sh, r, g.c1) : (Val){ V_EMPTY };
+			if (v.t == V_EMPTY) continue;
+			int c = cmp_vals(v, key);
+			if (c == 0) { best = r; break; }
+			if (!exact && c < 0) best = r;
+			else if (!exact && c > 0) break;
+		}
+		if (best < 0) return verr("#N/A");
+		return sh->cells[best][g.c1 + col] ? cell_val_in(sh, best, g.c1 + col) : (Val){ V_EMPTY };
+	}
+	if (!strcasecmp(name, "SUMPRODUCT")) {
+		NEED(2); if (a[0].t != V_RANGE || a[1].t != V_RANGE) return verr("#VALUE!");
+		Rng g = rng_stack[(int)a[0].n], h = rng_stack[(int)a[1].n]; double s = 0;
+		for (int r = 0; r <= g.r2 - g.r1; r++) for (int c = 0; c <= g.c2 - g.c1; c++) {
+			Val x = cell_val_in(B.s[g.sheet], g.r1 + r, g.c1 + c), y = cell_val_in(B.s[h.sheet], h.r1 + r, h.c1 + c);
+			if (x.t == V_NUM && y.t == V_NUM) s += x.n * y.n;
+		}
+		return vnum(s);
+	}
+	return verr("#NAME?");
+}
+
+static Val parse_args_call(Parser *p, const char *name)
+{
+	Val args[16]; int n = 0;
+	skip_ws(p);
+	if (*p->p == ')') { p->p++; return call_fn(name, args, 0); }
+	for (;;) {
+		Val v = parse_cmp(p);
+		if (n < 16) args[n++] = v;
+		skip_ws(p);
+		if (*p->p == ',' || *p->p == ';') { p->p++; continue; }
+		if (*p->p == ')') { p->p++; break; }
+		p->err = 1; return verr("#ERROR!");
+	}
+	return call_fn(name, args, n);
+}
+
+static Val eval_formula(Sheet *sh, const char *f)
+{
+	Parser p = { f, sh, 0, 0 };
+	int sp = rng_sp;
+	Val v = parse_cmp(&p);
+	skip_ws(&p);
+	if (p.err || *p.p) { rng_sp = sp; return verr("#ERROR!"); }
+	v = to_scalar(v);
+	rng_sp = sp;
+	if (v.t == V_EMPTY) v = vnum(0);
+	return v;
+}
+
+Val cell_value(Sheet *sh, int r, int c)
+{
+	Val v; memset(&v, 0, sizeof v);
+	Cell *x = sheet_cell(sh, r, c, 0);
+	if (!x) return v;
+	if (!x->isf) {
+		if (x->type == V_NUM) return vnum(x->num);
+		if (x->type == V_STR) return vstr(x->text ? x->text : "");
+		return v;
+	}
+	if (x->gen == sheet_gen) {
+		v.t = x->vt; v.n = x->vn; if (x->vs) snprintf(v.s, sizeof v.s, "%s", x->vs);
+		return v;
+	}
+	if (x->busy) return verr("#CIRC!");
+	x->busy = 1;
+	Val res = eval_formula(sh, x->text);
+	x->busy = 0;
+	free(x->vs); x->vs = NULL;
+	x->vt = res.t; x->vn = res.n; x->gen = sheet_gen;
+	if (res.t == V_STR || res.t == V_ERR) x->vs = strdup(res.s);
+	return res;
+}
+
+void cell_display(Sheet *sh, int r, int c, char *out, int n)
+{
+	Cell *x = sheet_cell(sh, r, c, 0);
+	if (!x) { out[0] = 0; return; }
+	Val v = cell_value(sh, r, c);
+	val_text(&v, style_get(x->style).numfmt, out, n);
+}
+
+void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
+{
+	Cell *x = sheet_cell(sh, r, c, 0);
+	out[0] = 0;
+	if (!x) return;
+	if (x->isf) snprintf(out, n, "=%s", x->text);
+	else if (x->type == V_NUM) {
+		if (style_get(x->style).numfmt == NF_PERCENT0 || style_get(x->style).numfmt == NF_PERCENT2) snprintf(out, n, "%.10g%%", x->num * 100);
+		else snprintf(out, n, "%.15g", x->num);
+	} else if (x->type == V_STR) {
+		const char *t = x->text ? x->text : "";
+		double d; int pct;
+		if (parse_number(t, &d, &pct) || t[0] == '=') snprintf(out, n, "'%s", t); else snprintf(out, n, "%s", t);
+	}
+}
+
+/* ------------------------------------------- formula text rewriting */
+typedef int (*RefFn)(void *ctx, int *r, int *c, int rabs, int cabs, int has_sheet, const char *sheetname, int sheetlen);
+
+/* walk refs in a formula and rewrite them */
+static void rewrite_refs(const char *src, char *out, int n, int (*fn)(void *, int *, int *, int, int, const char *, int), void *ctx)
+{
+	int o = 0; const char *p = src; int in_str = 0;
+	char cur_sheet[32]; int cur_len = 0;
+	while (*p && o < n - 12) {
+		if (*p == '"') { in_str = !in_str; out[o++] = *p++; continue; }
+		if (in_str) { out[o++] = *p++; continue; }
+		int boundary = p == src || !(isalnum((unsigned char)p[-1]) || p[-1] == '_' || p[-1] == '.' || p[-1] == '$');
+		if (boundary && (isalpha((unsigned char)*p) || *p == '$' || *p == '\'')) {
+			const char *q = p; int quoted = 0;
+			if (*q == '\'') {   /* 'Sheet name'! */
+				const char *e = strchr(q + 1, '\'');
+				if (e && e[1] == '!') { cur_len = e - q - 1 < 31 ? e - q - 1 : 31; memcpy(cur_sheet, q + 1, cur_len); cur_sheet[cur_len] = 0; memcpy(out + o, q, e - q + 2); o += e - q + 2; p = e + 2; quoted = 1; }
+				else { out[o++] = *p++; continue; }
+			}
+			(void)quoted;
+			q = p;
+			/* sheet prefix Name! */
+			const char *e = q; while (isalnum((unsigned char)*e) || *e == '_' || *e == '.') e++;
+			const char *sheet_prefix = NULL; int sl = 0;
+			if (*e == '!' && e > q) { sheet_prefix = q; sl = e - q; memcpy(out + o, q, e - q + 1); o += e - q + 1; q = e + 1; p = q; }
+			else if (quoted) { sheet_prefix = cur_sheet; sl = cur_len; }
+			const char *t = q;
+			int ca = 0, ra = 0, col = 0, nl = 0, row = 0;
+			if (*t == '$') { ca = 1; t++; }
+			const char *cs = t;
+			while (isalpha((unsigned char)*t) && nl < 3) { col = col * 26 + (toupper(*t) - 'A' + 1); t++; nl++; }
+			if (nl && !isalpha((unsigned char)*t)) {
+				if (*t == '$') { ra = 1; t++; }
+				if (isdigit((unsigned char)*t)) {
+					row = atoi(t); while (isdigit((unsigned char)*t)) t++;
+					if (!isalnum((unsigned char)*t) && *t != '(' && *t != '_') {
+						int r = row - 1, c = col - 1;
+						if (fn(ctx, &r, &c, ra, ca, sheet_prefix, sl) == 0) {
+							char tmp[32]; col_name(c, tmp);
+							o += snprintf(out + o, n - o, "%s%s%s%d", ca ? "$" : "", tmp, ra ? "$" : "", r + 1);
+						} else o += snprintf(out + o, n - o, "#REF!");
+						p = t; continue;
+					}
+				}
+			}
+			(void)cs;
+			if (!sheet_prefix) { out[o++] = *p++; }
+			else p = q;
+			if (sheet_prefix && quoted) { /* already copied */ }
+			continue;
+		}
+		out[o++] = *p++;
+	}
+	out[o] = 0;
+}
+
+typedef struct { int dr, dc; } ShiftCtx;
+static int shift_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, int sl)
+{
+	(void)sn; (void)sl;
+	ShiftCtx *s = ctx;
+	if (!ra) *r += s->dr;
+	if (!ca) *c += s->dc;
+	return (*r < 0 || *c < 0 || *r >= MAXR || *c >= MAXC) ? -1 : 0;
+}
+
+void shift_formula(const char *src, int dr, int dc, char *out, int n)
+{
+	ShiftCtx s = { dr, dc };
+	rewrite_refs(src, out, n, shift_fn, &s);
+}
+
+typedef struct { int sheet; Sheet *home; int is_row, at, delta; } InsCtx;
+static int ins_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, int sl)
+{
+	(void)ra; (void)ca;
+	InsCtx *x = ctx;
+	Sheet *target = x->home;
+	if (sn) { target = NULL; for (int i = 0; i < B.n; i++) if ((int)strlen(B.s[i]->name) == sl && !strncasecmp(B.s[i]->name, sn, sl)) target = B.s[i]; }
+	if (target != B.s[x->sheet]) return 0;
+	int *v = x->is_row ? r : c;
+	if (x->delta > 0) { if (*v >= x->at) *v += 1; }
+	else { if (*v == x->at) return -1; if (*v > x->at) *v -= 1; }
+	return 0;
+}
+
+void adjust_for_insert(int sheet, int is_row, int at, int delta)
+{
+	for (int si = 0; si < B.n; si++) {
+		Sheet *sh = B.s[si];
+		for (int r = 0; r < MAXR; r++) for (int c = 0; c < MAXC; c++) {
+			Cell *x = sh->cells[r][c];
+			if (!x || !x->isf) continue;
+			char out[512];
+			InsCtx ctx = { sheet, sh, is_row, at, delta };
+			rewrite_refs(x->text, out, sizeof out, ins_fn, &ctx);
+			if (strcmp(out, x->text)) { free(x->text); x->text = strdup(out); }
+		}
+	}
+}
+
+void sheet_insert(Sheet *sh, int is_row, int at)
+{
+	int si = 0; for (int i = 0; i < B.n; i++) if (B.s[i] == sh) si = i;
+	if (is_row) {
+		for (int c = 0; c < MAXC; c++) { free(NULL); cell_free(sh->cells[MAXR - 1][c]); }
+		for (int r = MAXR - 1; r > at; r--) { memcpy(sh->cells[r], sh->cells[r - 1], sizeof sh->cells[r]); sh->rowh[r] = sh->rowh[r - 1]; }
+		memset(sh->cells[at], 0, sizeof sh->cells[at]); sh->rowh[at] = DEF_ROWH;
+	} else {
+		for (int r = 0; r < MAXR; r++) {
+			cell_free(sh->cells[r][MAXC - 1]);
+			for (int c = MAXC - 1; c > at; c--) sh->cells[r][c] = sh->cells[r][c - 1];
+			sh->cells[r][at] = NULL;
+		}
+		for (int c = MAXC - 1; c > at; c--) sh->colw[c] = sh->colw[c - 1];
+		sh->colw[at] = DEF_COLW;
+	}
+	adjust_for_insert(si, is_row, at, 1);
+	sheet_extent(sh); book_touch();
+}
+
+void sheet_delete(Sheet *sh, int is_row, int at)
+{
+	int si = 0; for (int i = 0; i < B.n; i++) if (B.s[i] == sh) si = i;
+	if (is_row) {
+		for (int c = 0; c < MAXC; c++) cell_free(sh->cells[at][c]);
+		for (int r = at; r < MAXR - 1; r++) { memcpy(sh->cells[r], sh->cells[r + 1], sizeof sh->cells[r]); sh->rowh[r] = sh->rowh[r + 1]; }
+		memset(sh->cells[MAXR - 1], 0, sizeof sh->cells[0]); sh->rowh[MAXR - 1] = DEF_ROWH;
+	} else {
+		for (int r = 0; r < MAXR; r++) {
+			cell_free(sh->cells[r][at]);
+			for (int c = at; c < MAXC - 1; c++) sh->cells[r][c] = sh->cells[r][c + 1];
+			sh->cells[r][MAXC - 1] = NULL;
+		}
+		for (int c = at; c < MAXC - 1; c++) sh->colw[c] = sh->colw[c + 1];
+		sh->colw[MAXC - 1] = DEF_COLW;
+	}
+	adjust_for_insert(si, is_row, at, -1);
+	sheet_extent(sh); book_touch();
+}
+
+/* sort rows r1..r2 by key_col (stable insertion sort; formulas keep their text) */
+void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
+{
+	int n = r2 - r1 + 1;
+	if (n < 2 || key < c1 || key > c2) return;
+	Cell **rows = malloc(n * (c2 - c1 + 1) * sizeof(Cell *));
+	int w = c2 - c1 + 1;
+	for (int i = 0; i < n; i++) for (int c = 0; c < w; c++) rows[i * w + c] = sh->cells[r1 + i][c1 + c];
+	int *idx = malloc(n * sizeof(int));
+	for (int i = 0; i < n; i++) idx[i] = i;
+	for (int i = 1; i < n; i++) {
+		int k = idx[i]; int j = i - 1;
+		Val kv = rows[k * w + key - c1] ? cell_value(sh, r1 + k, key) : (Val){ V_EMPTY };
+		while (j >= 0) {
+			Val jv = rows[idx[j] * w + key - c1] ? cell_value(sh, r1 + idx[j], key) : (Val){ V_EMPTY };
+			int cmp;
+			if (jv.t == V_EMPTY && kv.t == V_EMPTY) cmp = 0; else if (jv.t == V_EMPTY) cmp = 1; else if (kv.t == V_EMPTY) cmp = -1; else cmp = cmp_vals(jv, kv);
+			if (desc && jv.t != V_EMPTY && kv.t != V_EMPTY) cmp = -cmp;
+			if (cmp > 0) { idx[j + 1] = idx[j]; j--; } else break;
+		}
+		idx[j + 1] = k;
+	}
+	for (int i = 0; i < n; i++) for (int c = 0; c < w; c++) sh->cells[r1 + i][c1 + c] = rows[idx[i] * w + c];
+	free(rows); free(idx);
+	sheet_extent(sh); book_touch();
+}
+
+/* ------------------------------------------------------------ snapshots */
+typedef struct { int r, c; Cell cell; } SnapCell;
+typedef struct {
+	char name[32]; float colw[MAXC], rowh[MAXR]; Chart charts[6]; int nchart;
+	SnapCell *cells; int ncells;
+} SnapSheet;
+struct BookSnap { SnapSheet *s; int n, active; };
+
+BookSnap *book_snap(void)
+{
+	BookSnap *b = calloc(1, sizeof *b);
+	b->n = B.n; b->active = B.active;
+	b->s = calloc(B.n, sizeof(SnapSheet));
+	for (int i = 0; i < B.n; i++) {
+		Sheet *sh = B.s[i]; SnapSheet *d = &b->s[i];
+		snprintf(d->name, sizeof d->name, "%s", sh->name);
+		memcpy(d->colw, sh->colw, sizeof d->colw); memcpy(d->rowh, sh->rowh, sizeof d->rowh);
+		memcpy(d->charts, sh->charts, sizeof d->charts); d->nchart = sh->nchart;
+		int cnt = 0;
+		for (int r = 0; r <= sh->maxr; r++) for (int c = 0; c <= sh->maxc; c++) if (sh->cells[r][c]) cnt++;
+		d->cells = malloc((cnt ? cnt : 1) * sizeof(SnapCell));
+		for (int r = 0; r <= sh->maxr; r++) for (int c = 0; c <= sh->maxc; c++) {
+			Cell *x = sh->cells[r][c];
+			if (!x) continue;
+			SnapCell *sc = &d->cells[d->ncells++];
+			sc->r = r; sc->c = c; sc->cell = *x;
+			sc->cell.text = x->text ? strdup(x->text) : NULL;
+			sc->cell.vs = NULL; sc->cell.gen = 0; sc->cell.busy = 0;
+		}
+	}
+	return b;
+}
+
+void book_snap_restore(BookSnap *b)
+{
+	for (int i = 0; i < B.n; i++) sheet_free(B.s[i]);
+	memset(&B, 0, sizeof B);
+	for (int i = 0; i < b->n; i++) {
+		Sheet *sh = book_add_sheet(b->s[i].name);
+		SnapSheet *d = &b->s[i];
+		memcpy(sh->colw, d->colw, sizeof sh->colw); memcpy(sh->rowh, d->rowh, sizeof sh->rowh);
+		memcpy(sh->charts, d->charts, sizeof sh->charts); sh->nchart = d->nchart;
+		for (int k = 0; k < d->ncells; k++) {
+			SnapCell *sc = &d->cells[k];
+			Cell *x = sheet_cell(sh, sc->r, sc->c, 1);
+			*x = sc->cell;
+			x->text = sc->cell.text ? strdup(sc->cell.text) : NULL;
+		}
+	}
+	B.active = b->active < B.n ? b->active : 0;
+	sheet_gen++; book_modified = 1;
+}
+
+void book_snap_free(BookSnap *b)
+{
+	if (!b) return;
+	for (int i = 0; i < b->n; i++) {
+		for (int k = 0; k < b->s[i].ncells; k++) free(b->s[i].cells[k].cell.text);
+		free(b->s[i].cells);
+	}
+	free(b->s); free(b);
+}

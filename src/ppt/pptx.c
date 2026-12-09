@@ -1,0 +1,589 @@
+/* .pptx (Office Open XML presentation) reader and writer. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <math.h>
+#include <expat.h>
+#include "zipio.h"
+#include "deck.h"
+
+#define EMU 12700.0f
+#define NOXF (-1e9f)   /* geometry not given: inherit from layout */
+
+static const char *attr(const char **a, const char *name)
+{
+	for (; a && a[0]; a += 2) { const char *c = strrchr(a[0], ':'); if (!strcmp(c ? c + 1 : a[0], name)) return a[1]; }
+	return NULL;
+}
+static const char *local(const char *n) { const char *c = strrchr(n, ':'); return c ? c + 1 : n; }
+static int parse_xml(const u8 *d, long n, XML_StartElementHandler s, XML_EndElementHandler e, XML_CharacterDataHandler c, void *ud)
+{
+	XML_Parser p = XML_ParserCreate(NULL);
+	XML_SetUserData(p, ud); XML_SetElementHandler(p, s, e);
+	if (c) XML_SetCharacterDataHandler(p, c);
+	int ok = XML_Parse(p, (const char *)d, n, 1) != XML_STATUS_ERROR;
+	XML_ParserFree(p);
+	return ok;
+}
+
+/* ============================================================== rels */
+typedef struct { char id[24], type[160], target[200]; } Rel;
+typedef struct { Rel r[64]; int n; } Rels;
+static void rel_start(void *ud, const char *el, const char **a)
+{
+	Rels *r = ud;
+	if (strcmp(local(el), "Relationship") || r->n >= 64) return;
+	const char *i = attr(a, "Id"), *t = attr(a, "Type"), *g = attr(a, "Target");
+	if (!i || !g) return;
+	Rel *x = &r->r[r->n++];
+	snprintf(x->id, sizeof x->id, "%s", i); snprintf(x->type, sizeof x->type, "%s", t ? t : ""); snprintf(x->target, sizeof x->target, "%s", g);
+}
+static void noop_end(void *u, const char *e) { (void)u; (void)e; }
+static const Rel *rel_find(const Rels *r, const char *id) { for (int i = 0; id && i < r->n; i++) if (!strcmp(r->r[i].id, id)) return &r->r[i]; return NULL; }
+static const Rel *rel_type(const Rels *r, const char *suffix)
+{
+	for (int i = 0; i < r->n; i++) { int tl = strlen(r->r[i].type), sl = strlen(suffix); if (tl >= sl && !strcmp(r->r[i].type + tl - sl, suffix)) return &r->r[i]; }
+	return NULL;
+}
+/* resolve target relative to the directory of `base` (a part name) */
+static void resolve(const char *base, const char *target, char *out, int cap)
+{
+	char tmp[400];
+	if (target[0] == '/') { snprintf(out, cap, "%s", target + 1); return; }
+	snprintf(tmp, sizeof tmp, "%s", base);
+	char *sl = strrchr(tmp, '/'); if (sl) sl[1] = 0; else tmp[0] = 0;
+	size_t l = strlen(tmp); snprintf(tmp + l, sizeof tmp - l, "%s", target);
+	/* normalise ../ */
+	char *parts[32]; int np = 0;
+	for (char *t = strtok(tmp, "/"); t && np < 32; t = strtok(NULL, "/")) {
+		if (!strcmp(t, "..")) { if (np) np--; } else if (strcmp(t, ".")) parts[np++] = t;
+	}
+	out[0] = 0;
+	for (int i = 0; i < np; i++) { size_t k = strlen(out); snprintf(out + k, cap - k, "%s%s", i ? "/" : "", parts[i]); }
+}
+static void rels_path(const char *part, char *out, int cap)
+{
+	const char *sl = strrchr(part, '/');
+	if (sl) snprintf(out, cap, "%.*s/_rels/%s.rels", (int)(sl - part), part, sl + 1);
+	else snprintf(out, cap, "_rels/%s.rels", part);
+}
+static void load_rels(const u8 *z, long zn, const char *part, Rels *r)
+{
+	char rp[300]; long n; r->n = 0;
+	rels_path(part, rp, sizeof rp);
+	u8 *x = zip_extract(z, zn, rp, &n);
+	if (x) { parse_xml(x, n, rel_start, noop_end, NULL, r); free(x); }
+}
+
+/* ============================================================== slide parser */
+typedef struct {
+	Slide *sl; const u8 *z; long zn; const Rels *rels; const char *part;
+	int nopics, skip, kind, cur;
+	int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end;
+	int flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para, p_has_text;
+	int cx_set; float ox, oy, ow, oh;
+} P;
+
+static Obj *cur(P *p) { return p->cur >= 0 && p->cur < p->sl->n ? &p->sl->o[p->cur] : NULL; }
+
+static u32 parse_clr(const char *el, const char **a)
+{
+	if (!strcmp(el, "srgbClr")) { const char *v = attr(a, "val"); return v ? (u32)strtoul(v, NULL, 16) & 0xFFFFFF : 0; }
+	const char *v = attr(a, "val");
+	if (v && (!strcmp(v, "tx1") || !strcmp(v, "dk1") || !strcmp(v, "tx2") || !strcmp(v, "dk2"))) return COLOR_AUTO;
+	if (v && !strcmp(v, "accent1")) return COLOR_ACCENT;
+	if (v && (!strcmp(v, "bg1") || !strcmp(v, "lt1"))) return 0xFFFFFF;
+	if (v && !strncmp(v, "accent", 6) && v[6] >= '2' && v[6] <= '6') return THEMES[DK.theme].accent[v[6] - '1'];
+	return COLOR_AUTO;
+}
+
+static SPara *cur_para(P *p) { Obj *o = cur(p); return o && o->np ? &o->p[o->np - 1] : NULL; }
+
+static int has_ci(const char *h, const char *n)
+{
+	size_t nl = strlen(n);
+	for (; *h; h++) if (!strncasecmp(h, n, nl)) return 1;
+	return 0;
+}
+static int font_map(const char *f)
+{
+	if (!f) return 0;
+	if (has_ci(f, "times") || has_ci(f, "georgia") || has_ci(f, "garamond") || has_ci(f, "palatino") || strstr(f, "Serif") ) return 1;
+	if (has_ci(f, "cambria")) return 3;
+	if (has_ci(f, "arial") || has_ci(f, "helvetica")) return 2;
+	return 0;
+}
+
+static void sl_start(void *ud, const char *el0, const char **a)
+{
+	P *p = ud; const char *el = local(el0); Obj *o = cur(p);
+	if (p->skip) { p->skip++; return; }
+	if (!strcmp(el, "graphicFrame")) { p->skip = 1; deck_dropped++; return; }
+	if (!strcmp(el, "bg")) { p->in_bg = 1; return; }
+	if (!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) {
+		int t = el[0] == 's' ? OB_TEXT : el[0] == 'c' ? OB_LINE : OB_PIC;
+		o = slide_add(p->sl, t, 0, 0, NOXF, NOXF);
+		if (!o) { p->skip = 1; return; }
+		p->cur = p->sl->n - 1;
+		p->kind = t == OB_TEXT ? 1 : t == OB_LINE ? 2 : 3;
+		p->flipH = p->flipV = p->istx = p->arrow = p->geom_line = p->ctr = p->anchor_set = p->drop_obj = 0;
+		o->fill = COLOR_NONE; o->line = COLOR_NONE; o->linew = 1;
+		o->valign = VA_TOP;
+		return;
+	}
+	if (!o) {
+		return;
+	}
+	if (!strcmp(el, "cNvSpPr")) { const char *v = attr(a, "txBox"); if (v && v[0] == '1') p->istx = 1; }
+	else if (!strcmp(el, "ph")) {
+		const char *t = attr(a, "type");
+		if (!t || !strcmp(t, "body") || !strcmp(t, "obj")) o->ph = PH_BODY;
+		else if (!strcmp(t, "title")) o->ph = PH_TITLE;
+		else if (!strcmp(t, "ctrTitle")) { o->ph = PH_TITLE; p->ctr = 1; }
+		else if (!strcmp(t, "subTitle")) o->ph = PH_SUBTITLE;
+		else p->drop_obj = 1;   /* date, footer, slide number */
+		o->fill = COLOR_NONE;
+	}
+	else if (!strcmp(el, "spPr") || !strcmp(el, "grpSpPr")) p->in_spPr = 1;
+	else if (!strcmp(el, "xfrm") && p->in_spPr) { const char *v = attr(a, "flipH"); p->flipH = v && v[0] == '1'; v = attr(a, "flipV"); p->flipV = v && v[0] == '1'; }
+	else if (!strcmp(el, "off") && p->in_spPr) { const char *x = attr(a, "x"), *y = attr(a, "y"); if (x) o->x = atof(x) / EMU; if (y) o->y = atof(y) / EMU; }
+	else if (!strcmp(el, "ext") && p->in_spPr) { const char *x = attr(a, "cx"), *y = attr(a, "cy"); if (x) o->w = atof(x) / EMU; if (y) o->h = atof(y) / EMU; }
+	else if (!strcmp(el, "prstGeom") && p->in_spPr) {
+		const char *g = attr(a, "prst");
+		if (g && o->type != OB_LINE && o->type != OB_PIC && !o->ph) {
+			if (!strcmp(g, "roundRect")) o->type = OB_RRECT;
+			else if (!strcmp(g, "ellipse")) o->type = OB_OVAL;
+			else if (!strcmp(g, "triangle") || !strcmp(g, "rtTriangle")) o->type = OB_TRI;
+			else if (!strcmp(g, "line") || !strcmp(g, "straightConnector1")) o->type = OB_LINE;
+			else if (!strcmp(g, "rect")) o->type = p->istx ? OB_TEXT : OB_RECT;
+			else o->type = OB_RECT;
+			if (o->type != OB_TEXT && o->type != OB_LINE) { o->fill = COLOR_ACCENT; o->line = 0x2F528F; o->linew = 1; o->valign = VA_MID; }
+		}
+	}
+	else if (!strcmp(el, "noFill") && p->in_spPr) { if (p->in_ln) o->line = COLOR_NONE; else o->fill = COLOR_NONE; }
+	else if (!strcmp(el, "ln") && p->in_spPr) { p->in_ln = 1; const char *w = attr(a, "w"); o->linew = w ? atof(w) / EMU : 1; if (o->line == COLOR_NONE && o->type != OB_TEXT) o->line = COLOR_ACCENT; }
+	else if ((!strcmp(el, "tailEnd") || !strcmp(el, "headEnd")) && p->in_ln) { const char *t = attr(a, "type"); if (t && strcmp(t, "none")) p->arrow = 1; }
+	else if (!strcmp(el, "solidFill")) {
+		p->fctx = p->in_rPr ? 3 : p->in_end ? 3 : p->in_ln ? 2 : p->in_bg ? 5 : p->in_spPr ? 1 : 0;
+	}
+	else if ((!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr")) && p->fctx) {
+		u32 c = parse_clr(el, a);
+		if (p->fctx == 1) o->fill = c;
+		else if (p->fctx == 2) o->line = c;
+		else if (p->fctx == 3) { SPara *s = cur_para(p); if (s && !p->p_has_text) s->color = c; }
+	}
+	else if (!strcmp(el, "txBody")) p->in_tx = 1;
+	else if (!strcmp(el, "bodyPr") && p->in_tx) { const char *v = attr(a, "anchor"); if (v) { p->anchor_set = 1; o->valign = !strcmp(v, "ctr") ? VA_MID : !strcmp(v, "b") ? VA_BOT : VA_TOP; } }
+	else if (!strcmp(el, "p") && p->in_tx) {
+		char *keep = strdup("");
+		SPara *s = obj_add_para(o, "");
+		free(s->s);
+		fmt_default_para(s, o->ph);
+		if (p->ctr) s->align = AL_C;
+		s->s = keep;
+		p->has_buNone = p->has_buChar = 0; p->in_p = 1; p->p_has_text = 0;
+	}
+	else if (!strcmp(el, "pPr") && p->in_p) {
+		SPara *s = cur_para(p); const char *v = attr(a, "algn");
+		if (s && v) s->align = !strcmp(v, "ctr") ? AL_C : !strcmp(v, "r") ? AL_R : AL_L;
+		p->in_pPr = 1;
+	}
+	else if (!strcmp(el, "buNone") && p->in_pPr) { SPara *s = cur_para(p); if (s) s->bullet = 0; }
+	else if (!strcmp(el, "buChar") && p->in_pPr) { SPara *s = cur_para(p); if (s) s->bullet = 1; }
+	else if (!strcmp(el, "r") && p->in_p) p->in_r = 1;
+	else if ((!strcmp(el, "rPr") || !strcmp(el, "endParaRPr")) && p->in_p) {
+		p->in_rPr = !strcmp(el, "rPr"); p->in_end = !p->in_rPr;
+		SPara *s = cur_para(p);
+		if (s && !p->p_has_text) {
+			const char *v = attr(a, "sz"); if (v) { int z = atoi(v) / 50; if (z >= 8 && z <= 800) s->size2 = z; }
+			v = attr(a, "b"); if (v) s->flags = (s->flags & ~F_B) | (v[0] == '1' ? F_B : 0);
+			v = attr(a, "i"); if (v) s->flags = (s->flags & ~F_I) | (v[0] == '1' ? F_I : 0);
+			v = attr(a, "u"); if (v) s->flags = (s->flags & ~F_U) | (strcmp(v, "none") ? F_U : 0);
+		}
+	}
+	else if (!strcmp(el, "latin") && (p->in_rPr || p->in_end)) { SPara *s = cur_para(p); if (s && !p->p_has_text) s->font = font_map(attr(a, "typeface")); }
+	else if (!strcmp(el, "t") && p->in_p) p->in_t = 1;
+	else if (!strcmp(el, "br") && p->in_p) { SPara *s = cur_para(p); if (s) { size_t n = strlen(s->s); s->s = realloc(s->s, n + 2); s->s[n] = '\n'; s->s[n + 1] = 0; } }
+	else if (!strcmp(el, "blip") && o->type == OB_PIC && !p->nopics) {
+		const Rel *r = rel_find(p->rels, attr(a, "embed"));
+		if (r) {
+			char name[300], *dot; long n;
+			resolve(p->part, r->target, name, sizeof name);
+			u8 *d = zip_extract(p->z, p->zn, name, &n);
+			if (d && n < 4 * 1024 * 1024) {
+				o->img = d; o->imgn = n; dot = strrchr(name, '.');
+				snprintf(o->imgext, sizeof o->imgext, "%s", dot ? dot + 1 : "png");
+				snprintf(o->label, sizeof o->label, "%.20s", strrchr(name, '/') ? strrchr(name, '/') + 1 : name);
+			} else { free(d); deck_dropped++; }
+		}
+	}
+}
+
+static void sl_end(void *ud, const char *el0)
+{
+	P *p = ud; const char *el = local(el0); Obj *o = cur(p);
+	if (p->skip) { p->skip--; return; }
+	if (!strcmp(el, "bg")) p->in_bg = 0;
+	else if (!strcmp(el, "solidFill")) p->fctx = 0;
+	else if (!strcmp(el, "spPr") || !strcmp(el, "grpSpPr")) { p->in_spPr = 0; p->in_ln = 0; }
+	else if (!strcmp(el, "ln")) p->in_ln = 0;
+	else if (!strcmp(el, "txBody")) p->in_tx = 0;
+	else if (!strcmp(el, "pPr")) p->in_pPr = 0;
+	else if (!strcmp(el, "rPr")) p->in_rPr = 0;
+	else if (!strcmp(el, "endParaRPr")) p->in_end = 0;
+	else if (!strcmp(el, "t")) p->in_t = 0;
+	else if (!strcmp(el, "r")) p->in_r = 0;
+	else if (!strcmp(el, "p") && p->in_p) p->in_p = 0;
+	else if ((!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) && o) {
+		if (p->drop_obj) { slide_del_obj(p->sl, p->cur); }
+		else {
+			if (o->type == OB_LINE && p->arrow) o->type = OB_ARROW;
+			if (o->type == OB_LINE || o->type == OB_ARROW) {
+				if (o->w > NOXF / 2 && o->h > NOXF / 2) {
+					if (p->flipH) { o->x += o->w; o->w = -o->w; }
+					if (p->flipV) { o->y += o->h; o->h = -o->h; }
+				}
+				if (o->line == COLOR_NONE) o->line = COLOR_ACCENT;
+			}
+			if (o->type == OB_TEXT && !o->ph && !p->istx && o->fill == COLOR_NONE && o->line == COLOR_NONE) {}
+			if (o->ph && !p->anchor_set) o->valign = o->ph == PH_TITLE ? VA_MID : VA_TOP;
+			if (o->ph == PH_BODY && o->np) {   /* body placeholders default to bullets unless told otherwise */ }
+			/* a plain shape with no ph: fill default only if spPr gave none */
+		}
+		p->cur = -1; p->kind = 0; p->in_spPr = p->in_ln = p->in_tx = p->in_p = 0;
+	}
+}
+
+static void sl_chars(void *ud, const char *s, int n)
+{
+	P *p = ud;
+	if (p->skip || !p->in_t) return;
+	SPara *sp = cur_para(p); if (!sp) return;
+	size_t l = strlen(sp->s);
+	char *ns = realloc(sp->s, l + n + 1);
+	if (!ns) return;
+	memcpy(ns + l, s, n); ns[l + n] = 0; sp->s = ns;
+	p->p_has_text = 1;
+}
+
+static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int nopics)
+{
+	long n; u8 *x = zip_extract(z, zn, part, &n);
+	if (!x) return 0;
+	Rels rl; load_rels(z, zn, part, &rl);
+	P p; memset(&p, 0, sizeof p);
+	p.sl = out; p.z = z; p.zn = zn; p.rels = &rl; p.part = part; p.nopics = nopics; p.cur = -1;
+	int ok = parse_xml(x, n, sl_start, sl_end, sl_chars, &p);
+	free(x);
+	return ok;
+}
+
+/* background color needs the bg element handled: parse separately */
+typedef struct { u32 bg; int in_bg, found; } BgP;
+static void bg_start(void *ud, const char *el0, const char **a)
+{
+	BgP *b = ud; const char *el = local(el0);
+	if (!strcmp(el, "bg")) b->in_bg = 1;
+	else if (b->in_bg && !b->found && (!strcmp(el, "srgbClr"))) { const char *v = attr(a, "val"); if (v) { b->bg = strtoul(v, NULL, 16); b->found = 1; } }
+}
+static void bg_end(void *ud, const char *el0) { BgP *b = ud; if (!strcmp(local(el0), "bg")) b->in_bg = 0; }
+
+/* ============================================================== load */
+typedef struct { char path[200]; Slide *s; } LayCache;
+
+static Slide *get_cached(const u8 *z, long zn, LayCache *c, int *nc, const char *path)
+{
+	for (int i = 0; i < *nc; i++) if (!strcmp(c[i].path, path)) return c[i].s;
+	if (*nc >= 12) return NULL;
+	Slide *s = calloc(1, sizeof *s); s->bg = COLOR_NONE;
+	int before = deck_dropped;
+	parse_slide(z, zn, path, s, 1);
+	deck_dropped = before;
+	snprintf(c[*nc].path, sizeof c[*nc].path, "%s", path); c[*nc].s = s; (*nc)++;
+	return s;
+}
+
+static Obj *find_ph(Slide *s, int ph, int idx_hint)
+{
+	(void)idx_hint;
+	if (!s) return NULL;
+	for (int i = 0; i < s->n; i++) if (s->o[i].ph == ph && s->o[i].w > NOXF / 2) return &s->o[i];
+	return NULL;
+}
+
+static void free_slide_raw(Slide *s) { if (!s) return; for (int i = 0; i < s->n; i++) obj_free(&s->o[i]); free(s->o); free(s); }
+
+typedef struct { float w, h; char ids[200][24]; int n; } PInfo;
+static void pinfo_start(void *ud, const char *el0, const char **a)
+{
+	PInfo *info = ud; const char *el = local(el0);
+	if (!strcmp(el, "sldSz")) { const char *x = attr(a, "cx"), *y = attr(a, "cy"); if (x) info->w = atof(x) / EMU; if (y) info->h = atof(y) / EMU; }
+	else if (!strcmp(el, "sldId") && info->n < 200) {
+		const char *rid = NULL;
+		for (const char **q = a; q[0]; q += 2) { const char *c = strrchr(q[0], ':'); if (c && !strcmp(c + 1, "id")) rid = q[1]; }
+		if (rid) snprintf(info->ids[info->n++], 24, "%s", rid);
+	}
+}
+
+int pptx_load(const char *path)
+{
+	long zn; u8 *z = zip_file_read(path, &zn);
+	if (!z) return 0;
+	long n; int ok = 0;
+	u8 *pr = zip_extract(z, zn, "ppt/presentation.xml", &n);
+	if (!pr) { free(z); return 0; }
+	Rels prels; load_rels(z, zn, "ppt/presentation.xml", &prels);
+
+	/* slide size and order */
+	PInfo info; memset(&info, 0, sizeof info);
+	{
+		XML_Parser xp = XML_ParserCreate(NULL);
+		XML_SetUserData(xp, &info);
+		XML_SetElementHandler(xp, pinfo_start, noop_end);
+		ok = XML_Parse(xp, (const char *)pr, n, 1) != XML_STATUS_ERROR;
+		XML_ParserFree(xp);
+	}
+	free(pr);
+	if (!ok || !info.n) { free(z); return 0; }
+
+	deck_reset();   /* leaves one starter slide at index 0, removed once real slides are loaded */
+	DK.w = info.w > 0 ? info.w : 960; DK.h = info.h > 0 ? info.h : 540;
+	LayCache lc[12]; int nlc = 0;
+	int loaded = 0;
+	for (int i = 0; i < info.n; i++) {
+		const Rel *r = rel_find(&prels, info.ids[i]);
+		if (!r) continue;
+		char part[300]; resolve("ppt/presentation.xml", r->target, part, sizeof part);
+		Slide *s = slide_new(DK.n);
+		if (!parse_slide(z, zn, part, s, 0)) { slide_delete(DK.n - 1); continue; }
+		/* background */
+		{ long bn; u8 *sx = zip_extract(z, zn, part, &bn); if (sx) { BgP b = { 0, 0, 0 }; XML_Parser xp = XML_ParserCreate(NULL); XML_SetUserData(xp, &b); XML_SetElementHandler(xp, bg_start, bg_end); XML_Parse(xp, (const char *)sx, bn, 1); XML_ParserFree(xp); if (b.found) s->bg = b.bg; free(sx); } }
+		/* inherit geometry */
+		Rels sr; load_rels(z, zn, part, &sr);
+		const Rel *lr = rel_type(&sr, "/slideLayout");
+		Slide *lay = NULL, *mas = NULL;
+		if (lr) {
+			char lp[300]; resolve(part, lr->target, lp, sizeof lp);
+			lay = get_cached(z, zn, lc, &nlc, lp);
+			Rels lrl; load_rels(z, zn, lp, &lrl);
+			const Rel *mr = rel_type(&lrl, "/slideMaster");
+			if (mr) { char mp[300]; resolve(lp, mr->target, mp, sizeof mp); mas = get_cached(z, zn, lc, &nlc, mp); }
+		}
+		for (int k = 0; k < s->n; k++) {
+			Obj *o = &s->o[k];
+			if (o->w < NOXF / 2 || o->h < NOXF / 2) {
+				Obj *src = o->ph ? find_ph(lay, o->ph, 0) : NULL;
+				if (!src) src = o->ph ? find_ph(mas, o->ph, 0) : NULL;
+				if (!src && o->ph == PH_SUBTITLE) src = find_ph(lay, PH_BODY, 0);
+				if (src) { o->x = src->x; o->y = src->y; o->w = src->w; o->h = src->h; }
+				else if (o->ph == PH_TITLE) { o->x = 66; o->y = 28; o->w = DK.w - 132; o->h = 100; }
+				else if (o->ph == PH_SUBTITLE) { o->x = 120; o->y = 284; o->w = DK.w - 240; o->h = 130; }
+				else if (o->ph == PH_BODY) { o->x = 66; o->y = 138; o->w = DK.w - 132; o->h = DK.h - 180; }
+				else { o->x = 100; o->y = 100; o->w = 300; o->h = 100; }
+			}
+		}
+		loaded++;
+	}
+	for (int i = 0; i < nlc; i++) free_slide_raw(lc[i].s);
+	free(z);
+	if (!loaded) { deck_reset(); return 0; }
+	slide_delete(0);
+	deck_modified = 0;
+	return 1;
+}
+
+/* ============================================================== save */
+static void put_color(Buf *b, u32 c)
+{
+	if (c == COLOR_AUTO) buf_s(b, "<a:schemeClr val=\"tx1\"/>");
+	else if (c == COLOR_ACCENT) buf_s(b, "<a:schemeClr val=\"accent1\"/>");
+	else buf_f(b, "<a:srgbClr val=\"%06X\"/>", c & 0xFFFFFF);
+}
+static void put_fill(Buf *b, u32 c)
+{
+	if (c == COLOR_NONE) buf_s(b, "<a:noFill/>");
+	else { buf_s(b, "<a:solidFill>"); put_color(b, c); buf_s(b, "</a:solidFill>"); }
+}
+static const char *font_name(int f) { return f == 1 ? "Times New Roman" : f == 2 ? "Arial" : f == 3 ? "Cambria" : "Calibri"; }
+
+static void put_xfrm(Buf *b, const Obj *o)
+{
+	float x = o->x, y = o->y, w = o->w, h = o->h; int fh = 0, fv = 0;
+	if (w < 0) { x += w; w = -w; fh = 1; }
+	if (h < 0) { y += h; h = -h; fv = 1; }
+	buf_f(b, "<a:xfrm%s%s><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>", fh ? " flipH=\"1\"" : "", fv ? " flipV=\"1\"" : "",
+		(long)(x * EMU), (long)(y * EMU), (long)(w * EMU), (long)(h * EMU));
+}
+
+static void put_text(Buf *b, const Obj *o)
+{
+	buf_f(b, "<p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" anchor=\"%s\"><a:normAutofit/></a:bodyPr><a:lstStyle/>",
+		o->valign == VA_MID ? "ctr" : o->valign == VA_BOT ? "b" : "t");
+	if (!o->np) buf_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
+	for (int i = 0; i < o->np; i++) {
+		const SPara *p = &o->p[i];
+		buf_f(b, "<a:p><a:pPr algn=\"%s\"", p->align == AL_C ? "ctr" : p->align == AL_R ? "r" : "l");
+		if (p->bullet) buf_s(b, " marL=\"342900\" indent=\"-342900\"><a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>");
+		else buf_s(b, " marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>");
+		const char *s = p->s; int len = strlen(s);
+		char attrs[160];
+		snprintf(attrs, sizeof attrs, "lang=\"en-US\" sz=\"%d\"%s%s%s dirty=\"0\"", p->size2 * 50, p->flags & F_B ? " b=\"1\"" : "", p->flags & F_I ? " i=\"1\"" : "", p->flags & F_U ? " u=\"sng\"" : "");
+		if (!len) { buf_f(b, "<a:endParaRPr %s>", attrs); put_fill(b, p->color); buf_f(b, "<a:latin typeface=\"%s\"/></a:endParaRPr></a:p>", font_name(p->font)); continue; }
+		int st = 0;
+		for (int k = 0; k <= len; k++) {
+			if (k == len || s[k] == '\n') {
+				if (k > st || k == len) {
+					buf_f(b, "<a:r><a:rPr %s>", attrs); put_fill(b, p->color);
+					buf_f(b, "<a:latin typeface=\"%s\"/></a:rPr><a:t>", font_name(p->font)); buf_esc(b, s + st, k - st); buf_s(b, "</a:t></a:r>");
+				}
+				if (k < len) { buf_f(b, "<a:br><a:rPr %s/></a:br>", attrs); }
+				st = k + 1;
+			}
+		}
+		buf_s(b, "</a:p>");
+	}
+	buf_s(b, "</p:txBody>");
+}
+
+static const char *NS = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
+#define XMLHDR "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+#define GRPHDR "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
+
+static void put_obj(Buf *b, const Obj *o, int id, int rid)
+{
+	static const char *geoms[] = { "rect", "rect", "roundRect", "ellipse", "triangle", "line", "straightConnector1", "rect" };
+	if (o->type == OB_PIC) {
+		if (!o->img) return;
+		buf_f(b, "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>", id, id);
+		buf_f(b, "<p:blipFill><a:blip r:embed=\"rId%d\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>", rid);
+		put_xfrm(b, o); buf_s(b, "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
+		return;
+	}
+	if (o->type == OB_LINE || o->type == OB_ARROW) {
+		buf_f(b, "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"%d\" name=\"Line %d\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>", id, id);
+		put_xfrm(b, o);
+		buf_f(b, "<a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom><a:ln w=\"%ld\">", (long)(o->linew * EMU));
+		put_fill(b, o->line == COLOR_NONE ? COLOR_ACCENT : o->line);
+		if (o->type == OB_ARROW) buf_s(b, "<a:tailEnd type=\"triangle\"/>");
+		buf_s(b, "</a:ln></p:spPr></p:cxnSp>");
+		return;
+	}
+	buf_f(b, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape %d\"/>", id, id);
+	if (o->ph) {
+		const char *t = o->ph == PH_TITLE ? "type=\"title\"" : o->ph == PH_SUBTITLE ? "type=\"subTitle\" idx=\"1\"" : "idx=\"1\"";
+		buf_f(b, "<p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph %s/></p:nvPr></p:nvSpPr><p:spPr>", t);
+	} else buf_f(b, "<p:cNvSpPr%s/><p:nvPr/></p:nvSpPr><p:spPr>", o->type == OB_TEXT ? " txBox=\"1\"" : "");
+	put_xfrm(b, o);
+	buf_f(b, "<a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>", geoms[o->type]);
+	put_fill(b, o->fill);
+	if (o->line == COLOR_NONE) buf_s(b, "<a:ln><a:noFill/></a:ln>");
+	else { buf_f(b, "<a:ln w=\"%ld\">", (long)(o->linew * EMU)); put_fill(b, o->line); buf_s(b, "</a:ln>"); }
+	buf_s(b, "</p:spPr>");
+	put_text(b, o);
+	buf_s(b, "</p:sp>");
+}
+
+static void put_theme(Buf *b)
+{
+	const Theme *t = &THEMES[DK.theme];
+	buf_s(b, XMLHDR "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"Office Theme\"><a:themeElements><a:clrScheme name=\"Office\">");
+	buf_f(b, "<a:dk1><a:srgbClr val=\"%06X\"/></a:dk1><a:lt1><a:srgbClr val=\"%06X\"/></a:lt1><a:dk2><a:srgbClr val=\"%06X\"/></a:dk2><a:lt2><a:srgbClr val=\"%06X\"/></a:lt2>", t->text, t->bg, t->text, t->bg);
+	for (int i = 0; i < 6; i++) buf_f(b, "<a:accent%d><a:srgbClr val=\"%06X\"/></a:accent%d>", i + 1, t->accent[i], i + 1);
+	buf_s(b, "<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink><a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink></a:clrScheme>");
+	buf_s(b, "<a:fontScheme name=\"Office\"><a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>");
+	buf_s(b, "<a:fmtScheme name=\"Office\"><a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst>"
+		"<a:lnStyleLst><a:ln w=\"6350\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln><a:ln w=\"12700\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln><a:ln w=\"19050\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln></a:lnStyleLst>"
+		"<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>"
+		"<a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>"
+		"</a:themeElements></a:theme>");
+}
+
+static void ph_shape(Buf *b, int id, const char *name, const char *ph, float x, float y, float w, float h, const char *anchor)
+{
+	buf_f(b, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"%s\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph %s/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm></p:spPr>", id, name, ph, (long)(x * EMU), (long)(y * EMU), (long)(w * EMU), (long)(h * EMU));
+	buf_f(b, "<p:txBody><a:bodyPr anchor=\"%s\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Click to edit</a:t></a:r></a:p></p:txBody></p:sp>", anchor);
+}
+
+int pptx_save(const char *path)
+{
+	ZipW *zw = calloc(1, sizeof *zw);
+	Buf b; int ok = 1;
+	#define FLUSH(name) do { ok &= zipw_add(zw, name, b.b, b.n); b.n = 0; } while (0)
+	memset(&b, 0, sizeof b);
+	/* content types */
+	int nimg = 0; int needpng = 0, needjpg = 0, needgif = 0;
+	for (int i = 0; i < DK.n; i++) for (int k = 0; k < DK.s[i]->n; k++) { Obj *o = &DK.s[i]->o[k]; if (o->type == OB_PIC && o->img) { nimg++; if (!strcasecmp(o->imgext, "png")) needpng = 1; else if (!strcasecmp(o->imgext, "gif")) needgif = 1; else needjpg = 1; } }
+	buf_s(&b, XMLHDR "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+	if (needpng) buf_s(&b, "<Default Extension=\"png\" ContentType=\"image/png\"/>");
+	if (needjpg) buf_s(&b, "<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>");
+	if (needgif) buf_s(&b, "<Default Extension=\"gif\" ContentType=\"image/gif\"/>");
+	buf_s(&b, "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>"
+		"<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>"
+		"<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>"
+		"<Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>");
+	for (int i = 0; i < DK.n; i++) buf_f(&b, "<Override PartName=\"/ppt/slides/slide%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>", i + 1);
+	buf_s(&b, "</Types>");
+	FLUSH("[Content_Types].xml");
+	buf_s(&b, XMLHDR "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>");
+	FLUSH("_rels/.rels");
+	/* presentation */
+	buf_f(&b, XMLHDR "<p:presentation %s><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>", NS);
+	for (int i = 0; i < DK.n; i++) buf_f(&b, "<p:sldId id=\"%d\" r:id=\"rId%d\"/>", 256 + i, i + 3);
+	buf_f(&b, "</p:sldIdLst><p:sldSz cx=\"%ld\" cy=\"%ld\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>", (long)(DK.w * EMU), (long)(DK.h * EMU));
+	FLUSH("ppt/presentation.xml");
+	buf_s(&b, XMLHDR "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/>");
+	for (int i = 0; i < DK.n; i++) buf_f(&b, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide%d.xml\"/>", i + 3, i + 1);
+	buf_s(&b, "</Relationships>");
+	FLUSH("ppt/_rels/presentation.xml.rels");
+	/* theme, master, layout */
+	put_theme(&b); FLUSH("ppt/theme/theme1.xml");
+	buf_f(&b, XMLHDR "<p:sldMaster %s><p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>" GRPHDR, NS);
+	ph_shape(&b, 2, "Title", "type=\"title\"", 66, 28, DK.w - 132, 100, "ctr");
+	ph_shape(&b, 3, "Text", "type=\"body\" idx=\"1\"", 66, 138, DK.w - 132, DK.h - 180, "t");
+	buf_s(&b, "</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>"
+		"<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst></p:sldMaster>");
+	FLUSH("ppt/slideMasters/slideMaster1.xml");
+	buf_s(&b, XMLHDR "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"../theme/theme1.xml\"/></Relationships>");
+	FLUSH("ppt/slideMasters/_rels/slideMaster1.xml.rels");
+	buf_f(&b, XMLHDR "<p:sldLayout %s preserve=\"1\" userDrawn=\"1\"><p:cSld name=\"Title and Content\"><p:spTree>" GRPHDR, NS);
+	ph_shape(&b, 2, "Title", "type=\"title\"", 66, 28, DK.w - 132, 100, "ctr");
+	ph_shape(&b, 3, "Content", "idx=\"1\"", 66, 138, DK.w - 132, DK.h - 180, "t");
+	buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>");
+	FLUSH("ppt/slideLayouts/slideLayout1.xml");
+	buf_s(&b, XMLHDR "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>");
+	FLUSH("ppt/slideLayouts/_rels/slideLayout1.xml.rels");
+	/* slides */
+	int img_no = 0;
+	for (int i = 0; i < DK.n && ok; i++) {
+		Slide *s = DK.s[i];
+		Buf rl; memset(&rl, 0, sizeof rl);
+		buf_s(&rl, XMLHDR "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>");
+		buf_f(&b, XMLHDR "<p:sld %s><p:cSld>", NS);
+		if (s->bg != COLOR_NONE) buf_f(&b, "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"%06X\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>", s->bg & 0xFFFFFF);
+		buf_s(&b, "<p:spTree>" GRPHDR);
+		int rid = 2;
+		for (int k = 0; k < s->n; k++) {
+			Obj *o = &s->o[k];
+			if (o->type == OB_PIC && o->img) {
+				char nm[64]; const char *ext = !strcasecmp(o->imgext, "png") ? "png" : !strcasecmp(o->imgext, "gif") ? "gif" : "jpg";
+				snprintf(nm, sizeof nm, "ppt/media/image%d.%s", ++img_no, ext);
+				ok &= zipw_add(zw, nm, o->img, o->imgn);
+				buf_f(&rl, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image%d.%s\"/>", rid, img_no, ext);
+				put_obj(&b, o, k + 2, rid); rid++;
+			} else put_obj(&b, o, k + 2, 0);
+		}
+		buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>");
+		char nm[64]; snprintf(nm, sizeof nm, "ppt/slides/slide%d.xml", i + 1); FLUSH(nm);
+		buf_s(&rl, "</Relationships>");
+		snprintf(nm, sizeof nm, "ppt/slides/_rels/slide%d.xml.rels", i + 1);
+		ok &= zipw_add(zw, nm, rl.b, rl.n); free(rl.b);
+	}
+	free(b.b);
+	if (!ok) { zipw_free(zw); free(zw); return 0; }
+	ok = zipw_save(zw, path);
+	free(zw);
+	if (ok) deck_modified = 0;
+	(void)nimg;
+	return ok;
+}

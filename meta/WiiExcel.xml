@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>WiiExcel</name>
+  <coder>quatric</coder>
+  <version>0.2.0</version>
+  <release_date>20261209000000</release_date>
+  <short_description>Spreadsheet</short_description>
+  <long_description>A spreadsheet with a ribbon interface, formulas and charts that opens and saves .xlsx.</long_description>
+</app>

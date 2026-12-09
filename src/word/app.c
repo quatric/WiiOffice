@@ -1,0 +1,933 @@
+/* WiiWord - an Office-style word processor for the Wii.
+ * libwiiinput: pointer, keyboard, pads.  libwiiosk: on-screen keyboard.
+ * libwiiupdate: GitHub release updates. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <math.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <gccore.h>
+#include <wiiuse/wpad.h>
+#include <fat.h>
+#include <input_wii.h>
+#include <wiiosk.h>
+#include <wiiupdate.h>
+#include "gfx.h"
+#include "doc.h"
+#include "docx.h"
+
+#define APP_NAME    "WiiWord"
+#define APP_VERSION "0.2.0"
+#define UPD_OWNER   "quatric"
+#ifdef SUITE
+#define UPD_REPO    "WiiOffice"
+#define main word_main
+#else
+#define UPD_REPO    "WiiWord"
+#endif
+#define DOC_DIR     "/WiiWord"
+
+/* ------------------------------------------------------------- palette */
+#define C_BLUE     RGB(43, 87, 154)
+#define C_BLUE_D   RGB(30, 64, 120)
+#define C_RIBBON   RGB(243, 243, 243)
+#define C_LINE     RGB(218, 219, 220)
+#define C_HOVER    RGB(213, 225, 242)
+#define C_PRESS    RGB(163, 189, 227)
+#define C_ACTIVE   RGB(201, 218, 241)
+#define C_WORK     RGB(230, 230, 230)
+#define C_TEXT     RGB(68, 68, 68)
+#define C_WHITE    RGB(255, 255, 255)
+#define C_SEL      COL(153, 201, 239, 255)
+
+#define TITLE_H 22
+#define TAB_H   22
+#define RIB_H   78
+#define STATUS_H 20
+#define SB_W 12
+
+enum { TAB_FILE, TAB_HOME, TAB_INSERT, TAB_LAYOUT, TAB_VIEW, NTABS };
+static const char *tab_names[NTABS] = { "File", "Home", "Insert", "Layout", "View" };
+
+enum {
+	CMD_NONE, CMD_BOLD, CMD_ITALIC, CMD_UL, CMD_STRIKE, CMD_SIZEUP, CMD_SIZEDN,
+	CMD_FONT, CMD_COLOR, CMD_ALIGN, CMD_BULLET, CMD_NUMBER, CMD_STYLE,
+	CMD_CUT, CMD_COPY, CMD_PASTE, CMD_UNDO, CMD_REDO, CMD_SELALL,
+	CMD_SAVE, CMD_SAVEAS, CMD_NEW, CMD_OPEN, CMD_UPDATE, CMD_ABOUT, CMD_EXIT,
+	CMD_PAGEBREAK, CMD_DATE, CMD_MARGIN, CMD_PAGESIZE, CMD_ORIENT, CMD_ZOOM, CMD_FIT,
+	CMD_TYPE, CMD_FONTMENU, CMD_COLORMENU, CMD_SIZEMENU, CMD_SIZE
+};
+
+/* ---------------------------------------------------------- app state */
+static int quit_req;
+static int cur_tab = TAB_HOME;
+static int backstage, bs_page;       /* bs_page: 0 info, 1 open */
+static char path[256];
+static float zoom = 1.0f;            /* pixels per point */
+static float scroll_y, scroll_x;
+static int want_scroll;
+static int frame;
+static float mx, my; static int cursor_on;
+static int click_raw, held_raw, rel_raw, ui_click;
+static int dbl_click;
+static const char *toast; static int toast_ttl;
+
+static void set_toast(const char *m) { toast = m; toast_ttl = 180; }
+
+static int view_x(void) { return 0; }
+static int view_y(void) { return TITLE_H + TAB_H + RIB_H; }
+static int view_w(void) { return gfx_w() - SB_W; }
+static int view_h(void) { return gfx_h() - STATUS_H - view_y(); }
+
+/* ----------------------------------------------------------- UI widgets */
+static int hover(float x, float y, float w, float h)
+{
+	return cursor_on && mx >= x && mx < x + w && my >= y && my < y + h;
+}
+
+static float text_cx(int face, int px, const char *s, float x, float w) { return x + (w - gfx_text_w(face, px, s)) / 2; }
+
+/* returns 1 when clicked */
+static int btn(float x, float y, float w, float h, const char *label, int face, int px, int active, int enabled)
+{
+	int hv = enabled && hover(x, y, w, h);
+	if (active) { gfx_rect(x, y, w, h, hv ? C_PRESS : C_ACTIVE); gfx_frame(x, y, w, h, RGB(98, 142, 205)); }
+	else if (hv) { gfx_rect(x, y, w, h, held_raw ? C_PRESS : C_HOVER); gfx_frame(x, y, w, h, RGB(163, 189, 227)); }
+	u32 col = enabled ? C_TEXT : RGB(160, 160, 160);
+	if (label) gfx_text(face, px, label, text_cx(face, px, label, x, w), y + (h + px * 0.7f) / 2, col);
+	if (hv && ui_click) { ui_click = 0; click_raw = 0; return 1; }
+	return 0;
+}
+
+static void vsep(float x, float y, float h) { gfx_line(x, y, x, y + h, C_LINE); }
+
+/* ------------------------------------------------------------- popups */
+typedef struct { char label[40]; int cmd, arg; u32 sw; int face; } PItem;
+static PItem pitems[16]; static int pn, px_, py_, pw_;
+
+static void popup_close(void) { pn = 0; }
+static void popup_add(const char *l, int cmd, int arg, u32 sw, int face)
+{
+	if (pn >= 16) return;
+	snprintf(pitems[pn].label, sizeof pitems[pn].label, "%s", l);
+	pitems[pn].cmd = cmd; pitems[pn].arg = arg; pitems[pn].sw = sw; pitems[pn].face = face; pn++;
+}
+
+static void do_cmd(int cmd, int arg);
+
+static void popup_draw(void)
+{
+	if (!pn) return;
+	int rh = 20, h = pn * rh + 4;
+	float w = 0;
+	for (int i = 0; i < pn; i++) { float t = gfx_text_w(pitems[i].face, 12, pitems[i].label) + 40; if (t > w) w = t; }
+	pw_ = w < 90 ? 90 : w;
+	if (px_ + pw_ > gfx_w()) px_ = gfx_w() - pw_ - 2;
+	if (py_ + h > gfx_h()) py_ = gfx_h() - h - 2;
+	gfx_rect(px_ + 2, py_ + 2, pw_, h, COL(0, 0, 0, 60));
+	gfx_rect(px_, py_, pw_, h, C_WHITE);
+	gfx_frame(px_, py_, pw_, h, RGB(171, 171, 171));
+	int hit = -1;
+	for (int i = 0; i < pn; i++) {
+		float y = py_ + 2 + i * rh;
+		int hv = hover(px_ + 1, y, pw_ - 2, rh);
+		if (hv) { gfx_rect(px_ + 1, y, pw_ - 2, rh, C_HOVER); if (click_raw) hit = i; }
+		if (pitems[i].sw != 0xFFFFFFFF) { gfx_rect(px_ + 6, y + 4, 12, 12, pitems[i].sw); gfx_frame(px_ + 6, y + 4, 12, 12, RGB(120, 120, 120)); }
+		gfx_text(pitems[i].face, 12, pitems[i].label, px_ + (pitems[i].sw != 0xFFFFFFFF ? 24 : 8), y + 14, C_TEXT);
+	}
+	if (click_raw) {
+		click_raw = 0;
+		if (hit >= 0) { int c = pitems[hit].cmd, a = pitems[hit].arg; popup_close(); do_cmd(c, a); }
+		else popup_close();
+	}
+}
+
+/* ------------------------------------------------------------- modal */
+static struct { int active; char title[48], text[96]; const char *b[3]; int act, arg; } modal;
+enum { A_NONE, A_NEW, A_OPEN, A_EXIT };
+static int pending, pending_arg;
+
+static void modal_open(const char *title, const char *text, const char *b1, const char *b2, const char *b3, int act)
+{
+	modal.active = 1; modal.act = act;
+	snprintf(modal.title, sizeof modal.title, "%s", title);
+	snprintf(modal.text, sizeof modal.text, "%s", text);
+	modal.b[0] = b1; modal.b[1] = b2; modal.b[2] = b3;
+}
+
+/* ------------------------------------------------------- file handling */
+static const char *ext_of(const char *p) { const char *d = strrchr(p, '.'); return d ? d : ""; }
+static const char *base_of(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
+
+static int save_to(const char *p)
+{
+	mkdir(DOC_DIR, 0777);
+	int ok = !strcasecmp(ext_of(p), ".txt") ? txt_save(p) : docx_save(p);
+	if (ok) { snprintf(path, sizeof path, "%s", p); set_toast("Saved."); }
+	else set_toast("Could not save (is an SD card inserted?).");
+	return ok;
+}
+
+static int load_from(const char *p)
+{
+	int ok = !strcasecmp(ext_of(p), ".txt") ? txt_load(p) : docx_load(p);
+	if (ok) { snprintf(path, sizeof path, "%s", p); scroll_y = scroll_x = 0; }
+	else { set_toast("Could not open that file."); }
+	return ok;
+}
+
+static char flist[40][64]; static int fcount;
+static void scan_files(void)
+{
+	fcount = 0;
+	DIR *d = opendir(DOC_DIR);
+	if (!d) return;
+	struct dirent *e;
+	while ((e = readdir(d)) && fcount < 40) {
+		const char *x = ext_of(e->d_name);
+		if (strcasecmp(x, ".docx") && strcasecmp(x, ".txt")) continue;
+		if (strlen(e->d_name) >= 64) continue;
+		snprintf(flist[fcount++], 64, "%s", e->d_name);
+	}
+	closedir(d);
+}
+
+/* ------------------------------------------------------------- OSK */
+static osk_keyboard *osk; static int osk_purpose;   /* 1 insert, 2 save-as name */
+static void osk_open(int purpose, const char *title, const char *initial, unsigned flags)
+{
+	osk_config cfg; OSK_DefaultConfig(&cfg);
+	cfg.title = title; cfg.initial = initial;
+	cfg.max_chars = purpose == 2 ? 80 : 1024;
+	cfg.layout = OSK_SystemLayout();
+	cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF;
+	cfg.screen_width = gfx_w(); cfg.screen_height = gfx_h();
+	osk = OSK_Create(&cfg);
+	osk_purpose = purpose;
+}
+
+/* ----------------------------------------------------- edit grouping */
+static int last_kind, last_edit_frame;
+static void ck(int kind)
+{
+	if (kind == 0 || kind != last_kind || frame - last_edit_frame > 90) undo_checkpoint();
+	last_kind = kind; last_edit_frame = frame;
+	want_scroll = 1;
+}
+
+static void perform(int act, int arg);
+static void request(int act, int arg)
+{
+	if (!doc_modified) { perform(act, arg); return; }
+	pending = act; pending_arg = arg;
+	modal_open("WiiWord", "Do you want to save changes to this document?", "Save", "Don't Save", "Cancel", act);
+}
+
+static void perform(int act, int arg)
+{
+	switch (act) {
+	case A_NEW: doc_reset(); path[0] = 0; scroll_y = 0; undo_checkpoint(); doc_modified = 0; backstage = 0; break;
+	case A_OPEN: {
+		char p[256]; snprintf(p, sizeof p, "%s/%s", DOC_DIR, flist[arg]);
+		if (load_from(p)) backstage = 0;
+		break; }
+	case A_EXIT: quit_req = 1; break;
+	}
+}
+
+static const u32 palette[8] = { 0x000000, 0xC00000, 0xED7D31, 0x548235, 0x2F5496, 0x7030A0, 0x7F7F7F, 0xFF0000 };
+static const char *palette_names[8] = { "Automatic", "Dark Red", "Orange", "Green", "Blue", "Purple", "Gray", "Red" };
+
+static void set_zoom(float z)
+{
+	if (z < 0.4f) z = 0.4f;
+	if (z > 4.0f) z = 4.0f;
+	float cy = (scroll_y + view_h() / 2) / zoom;
+	zoom = z;
+	scroll_y = cy * zoom - view_h() / 2;
+	if (scroll_y < 0) scroll_y = 0;
+}
+
+static void do_cmd(int cmd, int arg)
+{
+	switch (cmd) {
+	case CMD_BOLD: ck(0); ed_toggle(F_B); break;
+	case CMD_ITALIC: ck(0); ed_toggle(F_I); break;
+	case CMD_UL: ck(0); ed_toggle(F_U); break;
+	case CMD_STRIKE: ck(0); ed_toggle(F_S); break;
+	case CMD_SIZEUP: ck(0); ed_size_delta(1); break;
+	case CMD_SIZEDN: ck(0); ed_size_delta(-1); break;
+	case CMD_SIZE: ck(0); ed_size_set(arg); break;
+	case CMD_FONT: ck(0); ed_font(arg); break;
+	case CMD_COLOR: ck(0); ed_color(arg); break;
+	case CMD_ALIGN: ck(0); ed_align(arg); break;
+	case CMD_BULLET: ck(0); ed_list(1); break;
+	case CMD_NUMBER: ck(0); ed_list(2); break;
+	case CMD_STYLE: ck(0); ed_style(arg); break;
+	case CMD_CUT: ck(0); ed_cut(); break;
+	case CMD_COPY: ed_copy(); set_toast("Copied."); break;
+	case CMD_PASTE: ck(0); ed_paste(); break;
+	case CMD_UNDO: undo(); want_scroll = 1; break;
+	case CMD_REDO: redo(); want_scroll = 1; break;
+	case CMD_SELALL: ed_select_all(); break;
+	case CMD_SAVE:
+		if (path[0]) save_to(path);
+		else osk_open(2, "File name", "Document1.docx", OSK_FLAG_REQUIRE_TEXT);
+		break;
+	case CMD_SAVEAS: osk_open(2, "File name", path[0] ? base_of(path) : "Document1.docx", OSK_FLAG_REQUIRE_TEXT); break;
+	case CMD_NEW: request(A_NEW, 0); break;
+	case CMD_OPEN: scan_files(); backstage = 1; bs_page = 1; break;
+	case CMD_EXIT: request(A_EXIT, 0); break;
+	case CMD_PAGEBREAK: ck(0); ed_pagebreak(); break;
+	case CMD_DATE: { char b[48]; time_t t = time(NULL); strftime(b, sizeof b, "%B %d, %Y", localtime(&t)); ck(0); ed_insert_utf8(b); break; }
+	case CMD_MARGIN: ck(0);
+		if (arg == 0) ed_set_margins(72, 72, 72, 72);
+		else if (arg == 1) ed_set_margins(36, 36, 36, 36);
+		else if (arg == 2) ed_set_margins(72, 72, 144, 144);
+		else ed_set_margins(72, 72, 54, 54);
+		break;
+	case CMD_PAGESIZE: ck(0); {
+		int land = PG.w > PG.h; float w, h;
+		if (arg == 0) { w = 612; h = 792; } else if (arg == 1) { w = 595; h = 842; } else { w = 612; h = 1008; }
+		if (land) ed_set_page(h, w); else ed_set_page(w, h);
+		break; }
+	case CMD_ORIENT: ck(0); if ((arg == 1) != (PG.w > PG.h)) ed_set_page(PG.h, PG.w); break;
+	case CMD_ZOOM: set_zoom(arg / 100.0f * 1.3333f); break;
+	case CMD_FIT: set_zoom((view_w() - 24) / PG.w); break;
+	case CMD_TYPE: osk_open(1, "Type text", "", OSK_FLAG_MULTILINE); break;
+	case CMD_UPDATE:
+		if (WIIUPDATE_State() == WIIUPDATE_CHECKING) set_toast("Already checking for updates...");
+		else { WIIUPDATE_Start(UPD_OWNER, UPD_REPO, APP_VERSION); set_toast("Checking for updates..."); backstage = 0; }
+		break;
+	case CMD_ABOUT: bs_page = 0; backstage = 1; break;
+	case CMD_FONTMENU: pn = 0; for (int i = 0; i < 4; i++) popup_add(font_names[i], CMD_FONT, i, 0xFFFFFFFF, FACE(i & 1, 0, 0)); break;
+	case CMD_COLORMENU: pn = 0; for (int i = 0; i < 8; i++) popup_add(palette_names[i], CMD_COLOR, palette[i], palette[i], 0); break;
+	case CMD_SIZEMENU: pn = 0; { static const int s[] = { 8, 9, 10, 11, 12, 14, 16, 18, 24, 36, 48 }; for (int i = 0; i < 11; i++) { char b[8]; snprintf(b, sizeof b, "%d", s[i]); popup_add(b, CMD_SIZE, s[i] * 2, 0xFFFFFFFF, 0); } } break;
+	}
+}
+
+/* --------------------------------------------------------- ribbon UI */
+static void group_label(float x, float w, const char *s)
+{
+	float tw = gfx_text_w(0, 10, s);
+	gfx_text(0, 10, s, x + (w - tw) / 2, view_y() - 4, RGB(100, 100, 100));
+}
+
+static int cur_flag(int f) { return (curfmt.flags & f) != 0; }
+
+static void ribbon_draw(void)
+{
+	float ry = TITLE_H + TAB_H, W = gfx_w();
+	gfx_rect(0, ry, W, RIB_H, C_RIBBON);
+	gfx_line(0, ry + RIB_H - 1, W, ry + RIB_H - 1, C_LINE);
+	float y = ry + 4, x = 6;
+	int target_menu = 0;
+	(void)target_menu;
+
+	if (cur_tab == TAB_HOME) {
+		/* Clipboard */
+		float x0 = x;
+		if (btn(x, y, 44, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_PASTE, 0);
+		gfx_rect(x + 12, y + 8, 20, 24, RGB(190, 150, 90)); gfx_rect(x + 15, y + 12, 14, 18, C_WHITE); gfx_rect(x + 16, y + 6, 12, 5, RGB(120, 120, 120));
+		gfx_text(0, 11, "Paste", text_cx(0, 11, "Paste", x, 44), y + 50, C_TEXT);
+		if (btn(x + 48, y, 44, 18, "Cut", 0, 11, 0, ed_has_sel())) do_cmd(CMD_CUT, 0);
+		if (btn(x + 48, y + 19, 44, 18, "Copy", 0, 11, 0, ed_has_sel())) do_cmd(CMD_COPY, 0);
+		if (btn(x + 48, y + 38, 44, 18, "Undo", 0, 11, 0, can_undo())) do_cmd(CMD_UNDO, 0);
+		x += 96; group_label(x0, x - x0, "Clipboard"); vsep(x, y, 62); x += 6;
+
+		/* Font */
+		x0 = x;
+		char fn[40]; snprintf(fn, sizeof fn, "%s", font_names[curfmt.font & 3]);
+		if (btn(x, y, 104, 22, fn, FACE(curfmt.font & 1, 0, 0), 11, 0, 1)) { do_cmd(CMD_FONTMENU, 0); px_ = x; py_ = y + 22; }
+		gfx_rect(x + 94, y + 9, 5, 3, C_TEXT);
+		char sz[12]; snprintf(sz, sizeof sz, curfmt.size2 & 1 ? "%.1f" : "%.0f", curfmt.size2 / 2.0);
+		if (btn(x + 106, y, 34, 22, sz, 0, 11, 0, 1)) { do_cmd(CMD_SIZEMENU, 0); px_ = x + 106; py_ = y + 22; }
+		if (btn(x + 142, y, 22, 22, "A+", 0, 11, 0, 1)) do_cmd(CMD_SIZEUP, 0);
+		if (btn(x + 166, y, 22, 22, "A-", 0, 10, 0, 1)) do_cmd(CMD_SIZEDN, 0);
+		float y2 = y + 28;
+		if (btn(x, y2, 24, 24, "B", FACE(0, 1, 0), 14, cur_flag(F_B), 1)) do_cmd(CMD_BOLD, 0);
+		if (btn(x + 26, y2, 24, 24, "I", FACE(0, 0, 1), 14, cur_flag(F_I), 1)) do_cmd(CMD_ITALIC, 0);
+		if (btn(x + 52, y2, 24, 24, "U", 0, 14, cur_flag(F_U), 1)) do_cmd(CMD_UL, 0);
+		gfx_line(x + 58, y2 + 20, x + 69, y2 + 20, C_TEXT);
+		if (btn(x + 78, y2, 24, 24, "ab", 0, 12, cur_flag(F_S), 1)) do_cmd(CMD_STRIKE, 0);
+		gfx_line(x + 82, y2 + 12, x + 98, y2 + 12, C_TEXT);
+		if (btn(x + 104, y2, 34, 24, NULL, 0, 12, 0, 1)) { do_cmd(CMD_COLORMENU, 0); px_ = x + 104; py_ = y2 + 24; }
+		gfx_text(0, 14, "A", x + 114, y2 + 16, C_TEXT);
+		gfx_rect(x + 108, y2 + 19, 18, 3, curfmt.color ? (curfmt.color << 8 | 255) : RGB(0, 0, 0));
+		gfx_rect(x + 128, y2 + 10, 5, 3, C_TEXT);
+		x += 194; group_label(x0, x - x0, "Font"); vsep(x, y, 62); x += 6;
+
+		/* Paragraph */
+		x0 = x;
+		Para *p = &D.p[caret.p];
+		if (btn(x, y, 26, 24, NULL, 0, 12, p->list == 1, 1)) do_cmd(CMD_BULLET, 0);
+		for (int i = 0; i < 3; i++) { gfx_rect(x + 5, y + 6 + i * 6, 3, 3, C_TEXT); gfx_rect(x + 11, y + 7 + i * 6, 10, 2, C_TEXT); }
+		if (btn(x + 28, y, 26, 24, NULL, 0, 12, p->list == 2, 1)) do_cmd(CMD_NUMBER, 0);
+		for (int i = 0; i < 3; i++) { char d[2] = { '1' + i, 0 }; gfx_text(0, 8, d, x + 32, y + 9 + i * 6, C_TEXT); gfx_rect(x + 40, y + 7 + i * 6, 10, 2, C_TEXT); }
+		static const char *al[4] = { "L", "C", "R", "J" };
+		for (int i = 0; i < 4; i++) {
+			float bx = x + (i % 2) * 28, by = y + 28 + (i / 2) * 0;
+			(void)by;
+		}
+		for (int i = 0; i < 3; i++) {
+			float bx = x + i * 28 - 0, by = y + 28;
+			if (btn(bx, by, 26, 24, NULL, 0, 12, p->align == i, 1)) do_cmd(CMD_ALIGN, i);
+			for (int k = 0; k < 4; k++) {
+				float lw = (k % 2) ? 10 : 16, lx = i == 0 ? bx + 5 : i == 1 ? bx + 13 - lw / 2 : bx + 21 - lw;
+				gfx_rect(lx, by + 5 + k * 4, lw, 2, C_TEXT);
+			}
+		}
+		(void)al;
+		x += 86; group_label(x0, x - x0, "Paragraph"); vsep(x, y, 62); x += 6;
+
+		/* Styles */
+		x0 = x;
+		static const char *sn[ST_COUNT] = { "Normal", "Title", "Heading 1", "Heading 2", "Heading 3" };
+		for (int i = 0; i < ST_COUNT && i < 4; i++) {
+			float bx = x + i * 58;
+			int active = p->style == i;
+			if (btn(bx, y, 56, 52, NULL, 0, 12, active, 1)) do_cmd(CMD_STYLE, i);
+			float px = i == 1 ? 15 : i == 2 ? 13 : i == 3 ? 12 : 11;
+			u32 col = i >= 2 ? RGB(47, 84, 150) : RGB(30, 30, 30);
+			gfx_text(FACE(0, i == 2 || i == 3, 0), px, "AaBb", bx + 6, y + 24, col);
+			float lw = gfx_text_w(0, 9, sn[i]);
+			gfx_text(0, 9, sn[i], bx + (56 - lw) / 2, y + 46, RGB(90, 90, 90));
+		}
+		x += 4 * 58; group_label(x0, x - x0, "Styles");
+	} else if (cur_tab == TAB_INSERT) {
+		float x0 = x;
+		if (btn(x, y, 60, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_PAGEBREAK, 0);
+		gfx_rect(x + 18, y + 6, 24, 18, C_WHITE); gfx_frame(x + 18, y + 6, 24, 18, RGB(120, 120, 120));
+		gfx_rect(x + 18, y + 28, 24, 18, C_WHITE); gfx_frame(x + 18, y + 28, 24, 18, RGB(120, 120, 120));
+		gfx_text(0, 11, "Page Break", text_cx(0, 11, "Page Break", x, 60), y + 54, C_TEXT);
+		x += 64; group_label(x0, x - x0, "Pages"); vsep(x, y, 62); x += 6; x0 = x;
+		if (btn(x, y, 60, 56, "Date", 0, 12, 0, 1)) do_cmd(CMD_DATE, 0);
+		x += 64; group_label(x0, x - x0, "Text"); vsep(x, y, 62); x += 6; x0 = x;
+		if (btn(x, y, 72, 56, "Type text", 0, 12, 0, 1)) do_cmd(CMD_TYPE, 0);
+		x += 76; group_label(x0, x - x0, "Input");
+	} else if (cur_tab == TAB_LAYOUT) {
+		float x0 = x;
+		static const char *mn[4] = { "Normal", "Narrow", "Wide", "Moderate" };
+		for (int i = 0; i < 4; i++) if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, mn[i], 0, 11, 0, 1)) do_cmd(CMD_MARGIN, i);
+		x += 144; group_label(x0, x - x0, "Margins"); vsep(x, y, 62); x += 6; x0 = x;
+		static const char *sn2[3] = { "Letter", "A4", "Legal" };
+		int ps = fabsf(fminf(PG.w, PG.h) - 612) < 2 ? (fmaxf(PG.w, PG.h) > 900 ? 2 : 0) : 1;
+		for (int i = 0; i < 3; i++) if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, sn2[i], 0, 11, ps == i, 1)) do_cmd(CMD_PAGESIZE, i);
+		x += 144; group_label(x0, x - x0, "Page Size"); vsep(x, y, 62); x += 6; x0 = x;
+		if (btn(x, y, 80, 26, "Portrait", 0, 11, PG.w <= PG.h, 1)) do_cmd(CMD_ORIENT, 0);
+		if (btn(x, y + 28, 80, 26, "Landscape", 0, 11, PG.w > PG.h, 1)) do_cmd(CMD_ORIENT, 1);
+		x += 84; group_label(x0, x - x0, "Orientation");
+	} else if (cur_tab == TAB_VIEW) {
+		float x0 = x;
+		static const int zs[] = { 50, 75, 100, 125, 150, 200 };
+		for (int i = 0; i < 6; i++) {
+			char b[8]; snprintf(b, sizeof b, "%d%%", zs[i]);
+			if (btn(x + (i % 3) * 52, y + (i / 3) * 28, 50, 26, b, 0, 11, fabsf(zoom / 1.3333f - zs[i] / 100.f) < 0.01f, 1)) do_cmd(CMD_ZOOM, zs[i]);
+		}
+		x += 160; group_label(x0, x - x0, "Zoom"); vsep(x, y, 62); x += 6; x0 = x;
+		if (btn(x, y, 80, 26, "Page Width", 0, 11, 0, 1)) do_cmd(CMD_FIT, 0);
+		x += 84; group_label(x0, x - x0, "Fit");
+	}
+}
+
+/* ----------------------------------------------------------- chrome */
+static void chrome_draw(void)
+{
+	float W = gfx_w();
+	gfx_rect(0, 0, W, TITLE_H + TAB_H, C_BLUE);
+	/* quick access toolbar */
+	float qx = 4;
+	if (btn(qx, 2, 34, 18, "Save", 0, 10, 0, 1)) do_cmd(CMD_SAVE, 0);
+	if (btn(qx + 36, 2, 34, 18, "Undo", 0, 10, 0, can_undo())) do_cmd(CMD_UNDO, 0);
+	if (btn(qx + 72, 2, 34, 18, "Redo", 0, 10, 0, can_redo())) do_cmd(CMD_REDO, 0);
+	char t[200];
+	snprintf(t, sizeof t, "%s%s - " APP_NAME, path[0] ? base_of(path) : "Document1", doc_modified ? " *" : "");
+	gfx_text(0, 12, t, text_cx(0, 12, t, 0, W), 16, C_WHITE);
+	/* tabs */
+	float tx = 4;
+	for (int i = 0; i < NTABS; i++) {
+		float w = gfx_text_w(0, 12, tab_names[i]) + 22;
+		int sel = i == cur_tab && !backstage;
+		float ty = TITLE_H;
+		if (i == TAB_FILE) {
+			gfx_rect(tx, ty, w, TAB_H, hover(tx, ty, w, TAB_H) ? RGB(60, 105, 175) : C_BLUE_D);
+			gfx_text(0, 12, tab_names[i], tx + 11, ty + 15, C_WHITE);
+		} else {
+			if (sel) { gfx_rect(tx, ty + 2, w, TAB_H - 2, C_RIBBON); gfx_text(0, 12, tab_names[i], tx + 11, ty + 15, C_BLUE); }
+			else { if (hover(tx, ty, w, TAB_H)) gfx_rect(tx, ty + 2, w, TAB_H - 2, RGB(60, 105, 175)); gfx_text(0, 12, tab_names[i], tx + 11, ty + 15, C_WHITE); }
+		}
+		if (hover(tx, ty, w, TAB_H) && ui_click) {
+			ui_click = 0; click_raw = 0;
+			if (i == TAB_FILE) { backstage = 1; bs_page = 0; scan_files(); } else { cur_tab = i; backstage = 0; }
+		}
+		tx += w + 2;
+	}
+	ribbon_draw();
+}
+
+/* ----------------------------------------------------------- document */
+static float page_left(void)
+{
+	float pw = PG.w * zoom, vw = view_w();
+	if (pw + 24 <= vw) return (vw - pw) / 2;
+	return 12 - scroll_x;
+}
+static float sy(float absy) { return view_y() + 10 + absy * zoom - scroll_y; }
+
+static void clamp_scroll(void)
+{
+	float maxy = doc_height * zoom + 20 - view_h();
+	if (maxy < 0) maxy = 0;
+	if (scroll_y > maxy) scroll_y = maxy;
+	if (scroll_y < 0) scroll_y = 0;
+	float maxx = PG.w * zoom + 24 - view_w();
+	if (maxx < 0) maxx = 0;
+	if (scroll_x > maxx) scroll_x = maxx;
+	if (scroll_x < 0) scroll_x = 0;
+}
+
+static void ensure_caret_visible(void)
+{
+	float x, y, h;
+	if (!pos_to_view(caret, &x, &y, &h)) return;
+	float top = y * zoom, bot = (y + h) * zoom + 20;
+	if (top < scroll_y) scroll_y = top - 20;
+	if (bot > scroll_y + view_h()) scroll_y = bot - view_h();
+	float cx = x * zoom;
+	if (PG.w * zoom + 24 > view_w()) {
+		if (cx < scroll_x + 20) scroll_x = cx - 40;
+		if (cx > scroll_x + view_w() - 30) scroll_x = cx - view_w() + 60;
+	}
+	clamp_scroll();
+}
+
+static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, int has_sel)
+{
+	const Ln *l = &p->ln[li];
+	float y = sy(l->absy);
+	if (y > view_y() + view_h() || y + l->h * zoom < view_y()) return;
+	float x0 = plx + line_x_at(p, l, l->start) * zoom;
+	float base = y + l->asc * zoom;
+	float xcur = 0, pen = x0;
+	/* selection background first */
+	if (has_sel) {
+		int s = l->start, e = l->end;
+		int in_sel = (pi > sa.p || (pi == sa.p)) && (pi < sb.p || pi == sb.p);
+		if (in_sel) {
+			int ss = pi == sa.p ? sa.i : 0, se = pi == sb.p ? sb.i : p->len + 1;
+			float px = x0, c = 0;
+			for (int i = s; i < e; i++) {
+				Fmt f = fmt_of(p->f[i]);
+				float adv = p->t[i] == '\t' ? ((floorf(c / 36.f) + 1.f) * 36.f - c) : p->t[i] == '\n' ? 0 : gfx_adv_em(fmt_face(f), p->t[i]) * f.size2 / 2.0f;
+				if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
+				px += adv * zoom; c += adv;
+			}
+			/* the paragraph mark of selected lines */
+			if (li == p->nln - 1 && pi < sb.p && ss <= p->len) gfx_rect(px, y, 5, l->h * zoom, C_SEL);
+		}
+	}
+	for (int i = l->start; i < l->end; i++) {
+		u32 cp = p->t[i];
+		Fmt f = fmt_of(p->f[i]);
+		int face = fmt_face(f);
+		float pt = f.size2 / 2.0f;
+		float adv;
+		if (cp == '\t') adv = (floorf(xcur / 36.f) + 1.f) * 36.f - xcur;
+		else if (cp == '\n') adv = 0;
+		else adv = gfx_adv_em(face, cp) * pt;
+		if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
+			u32 col = f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
+			gfx_glyph(face, (int)(pt * zoom + 0.5f), cp, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
+		}
+		if ((f.flags & F_U) && cp != '\n') gfx_rect(pen, base + 1.5f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
+		if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
+		pen += adv * zoom; xcur += adv;
+	}
+	if (li == 0 && p->list) {
+		Fmt f = p->len ? fmt_of(p->f[0]) : curfmt;
+		int face = fmt_face(f); float pt = f.size2 / 2.0f; int px = (int)(pt * zoom + 0.5f);
+		float bx = plx + (PG.ml + 18) * zoom - 0;
+		if (p->list == 1) gfx_glyph(face, px, 0x2022, bx, base, RGB(0, 0, 0));
+		else { char b[12]; snprintf(b, sizeof b, "%d.", para_number(pi)); gfx_text(face, px, b, bx - 2, base, RGB(0, 0, 0)); }
+	}
+}
+
+static void doc_draw(void)
+{
+	int vy = view_y(), vh = view_h(), vw = view_w();
+	gfx_rect(0, vy, gfx_w(), vh, C_WORK);
+	gfx_clip(0, vy, vw, vh);
+	float pl = page_left();
+	for (int k = 0; k < doc_pages; k++) {
+		float top = sy(k * (PG.h + PAGE_GAP));
+		if (top > vy + vh || top + PG.h * zoom < vy) continue;
+		gfx_rect(pl + 3, top + 3, PG.w * zoom, PG.h * zoom, COL(0, 0, 0, 40));
+		gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, C_WHITE);
+	}
+	Pos sa, sb; int has_sel = ed_has_sel();
+	ed_sel_range(&sa, &sb);
+	/* first visible paragraph */
+	Pos first = view_to_pos(0, (scroll_y - 10) / zoom);
+	int p0 = first.p > 0 ? first.p - 1 : 0;
+	for (int pi = p0; pi < D.n; pi++) {
+		Para *p = &D.p[pi];
+		if (!p->nln) continue;
+		if (sy(p->ln[0].absy) > vy + vh) break;
+		for (int li = 0; li < p->nln; li++) draw_line(pi, p, li, pl, sa, sb, has_sel);
+	}
+	/* caret */
+	float cx, cy, ch;
+	if (!osk && !modal.active && ((frame / 30) & 1 || ed_has_sel() == 0 ? (frame / 30) % 2 == 0 : 0) && pos_to_view(caret, &cx, &cy, &ch)) {
+		float x = pl + cx * zoom, y = sy(cy);
+		gfx_rect((int)x, y, 1.5f, ch * zoom, RGB(0, 0, 0));
+	}
+	gfx_unclip();
+}
+
+/* scrollbar */
+static int sb_drag;
+static void scrollbar(void)
+{
+	float x = gfx_w() - SB_W, y = view_y(), h = view_h();
+	gfx_rect(x, y, SB_W, h, RGB(240, 240, 240));
+	float total = doc_height * zoom + 20, frac = view_h() / total;
+	if (frac > 1) frac = 1;
+	float th = h * frac; if (th < 24) th = 24;
+	float range = h - th, maxy = total - view_h(); if (maxy < 1) maxy = 1;
+	float ty = y + (maxy > 1 ? scroll_y / maxy * range : 0);
+	int hv = hover(x, y, SB_W, h);
+	gfx_rect(x + 2, ty, SB_W - 4, th, sb_drag || (hv && hover(x, ty, SB_W, th)) ? RGB(120, 120, 120) : RGB(193, 193, 193));
+	if (ui_click && hv) { sb_drag = 1; ui_click = 0; click_raw = 0; }
+	if (sb_drag) {
+		if (!held_raw) sb_drag = 0;
+		else if (range > 0) { scroll_y = (my - y - th / 2) / range * maxy; clamp_scroll(); }
+	}
+}
+
+/* ----------------------------------------------------------- status bar */
+static void status_draw(void)
+{
+	float W = gfx_w(), y = gfx_h() - STATUS_H;
+	gfx_rect(0, y, W, STATUS_H, C_BLUE);
+	char t[96];
+	float cy, cx, h;
+	int page = 1;
+	if (pos_to_view(caret, &cx, &cy, &h)) page = (int)(cy / (PG.h + PAGE_GAP)) + 1;
+	snprintf(t, sizeof t, "Page %d of %d     %d words", page, doc_pages, doc_word_count());
+	gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+	if (toast_ttl > 0 && toast) { gfx_text(0, 11, toast, 250, y + 14, RGB(255, 235, 150)); toast_ttl--; }
+	else if (INPUT_KeyboardConnected()) gfx_text(0, 11, "Keyboard", 250, y + 14, RGB(200, 215, 240));
+	/* zoom control */
+	float zx = W - 170;
+	if (btn(zx, y + 2, 16, 16, "-", 0, 12, 0, 1)) set_zoom(zoom - 0.1333f);
+	gfx_rect(zx + 20, y + 9, 90, 2, RGB(200, 215, 240));
+	float zf = (zoom - 0.4f) / 3.6f;
+	gfx_rect(zx + 20 + zf * 90 - 2, y + 4, 4, 12, C_WHITE);
+	if (hover(zx + 20, y + 2, 90, 16) && ui_click) {
+		set_zoom(0.4f + (mx - zx - 20) / 90.0f * 3.6f);
+		ui_click = 0; click_raw = 0;
+	}
+	if (btn(zx + 114, y + 2, 16, 16, "+", 0, 12, 0, 1)) set_zoom(zoom + 0.1333f);
+	snprintf(t, sizeof t, "%d%%", (int)(zoom / 1.3333f * 100 + 0.5f));
+	gfx_text(0, 11, t, zx + 134, y + 14, C_WHITE);
+}
+
+/* ------------------------------------------------------------ backstage */
+static void backstage_draw(void)
+{
+	float W = gfx_w(), H = gfx_h();
+	gfx_rect(0, 0, W, H, C_WHITE);
+	gfx_rect(0, 0, 150, H, C_BLUE);
+	if (btn(8, 8, 28, 24, "<", 0, 16, 0, 1)) backstage = 0;
+	static const struct { const char *l; int cmd; } items[] = {
+		{ "Info", CMD_ABOUT }, { "New", CMD_NEW }, { "Open", CMD_OPEN }, { "Save", CMD_SAVE },
+		{ "Save As", CMD_SAVEAS }, { "Update", CMD_UPDATE }, { "Exit", CMD_EXIT }
+	};
+	for (int i = 0; i < 7; i++) {
+		float y = 50 + i * 32;
+		int hv = hover(0, y, 150, 30);
+		int sel = (i == 0 && bs_page == 0) || (i == 2 && bs_page == 1);
+		if (hv || sel) gfx_rect(0, y, 150, 30, sel ? C_BLUE_D : RGB(60, 105, 175));
+		gfx_text(0, 14, items[i].l, 20, y + 20, C_WHITE);
+		if (hv && ui_click) {
+			ui_click = 0; click_raw = 0;
+			int c = items[i].cmd;
+			if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_NEW || c == CMD_EXIT) { if (c != CMD_NEW && c != CMD_EXIT) backstage = 0; do_cmd(c, 0); }
+			else do_cmd(c, 0);
+		}
+	}
+	if (bs_page == 0) {
+		char t[160];
+		gfx_text(0, 24, "Info", 175, 50, C_BLUE);
+		snprintf(t, sizeof t, "%s", path[0] ? path : "Not saved yet");
+		gfx_text(0, 13, t, 175, 86, C_TEXT);
+		snprintf(t, sizeof t, "%d words, %d pages", doc_word_count(), doc_pages);
+		gfx_text(0, 13, t, 175, 108, RGB(110, 110, 110));
+		gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
+		gfx_text(0, 12, "Word processor for the Wii. Opens and saves .docx and .txt.", 175, 172, RGB(110, 110, 110));
+		gfx_text(0, 12, "Made with libwiiinput, libwiiosk and libwiiupdate.", 175, 190, RGB(110, 110, 110));
+	} else {
+		gfx_text(0, 24, "Open", 175, 50, C_BLUE);
+		gfx_text(0, 12, DOC_DIR, 175, 72, RGB(110, 110, 110));
+		if (!fcount) gfx_text(0, 13, "No .docx or .txt files found.", 175, 100, RGB(110, 110, 110));
+		for (int i = 0; i < fcount && i < 14; i++) {
+			float y = 84 + i * 24;
+			if (btn(170, y, W - 190, 22, NULL, 0, 12, 0, 1)) request(A_OPEN, i);
+			gfx_text(0, 13, flist[i], 178, y + 16, C_TEXT);
+		}
+	}
+}
+
+/* ------------------------------------------------------------ modals */
+static void modal_draw(void)
+{
+	if (!modal.active) return;
+	float W = gfx_w(), H = gfx_h();
+	gfx_rect(0, 0, W, H, COL(0, 0, 0, 110));
+	float w = 360, h = 110, x = (W - w) / 2, y = (H - h) / 2;
+	gfx_rect(x, y, w, h, C_WHITE); gfx_frame(x, y, w, h, C_BLUE);
+	gfx_rect(x, y, w, 22, C_BLUE);
+	gfx_text(0, 12, modal.title, x + 8, y + 16, C_WHITE);
+	gfx_text(0, 12, modal.text, x + 14, y + 52, C_TEXT);
+	int res = -1;
+	for (int i = 0; i < 3; i++) if (btn(x + 40 + i * 100, y + h - 34, 90, 24, modal.b[i], 0, 12, 0, 1)) res = i;
+	if (res >= 0) {
+		modal.active = 0;
+		if (res == 0) {   /* save, then continue */
+			if (path[0]) { if (save_to(path)) perform(pending, pending_arg); }
+			else { osk_open(2, "File name", "Document1.docx", OSK_FLAG_REQUIRE_TEXT); }
+		} else if (res == 1) { doc_modified = 0; perform(pending, pending_arg); }
+	}
+}
+
+static void update_popup_draw(u32 down)
+{
+	wiiupdate_popup pop;
+	if (!WIIUPDATE_Popup(down, &pop)) return;
+	float W = gfx_w(), H = gfx_h();
+	gfx_rect(0, 0, W, H, COL(0, 0, 0, 110));
+	float w = 400, h = 120, x = (W - w) / 2, y = (H - h) / 2;
+	gfx_rect(x, y, w, h, C_WHITE); gfx_frame(x, y, w, h, C_BLUE);
+	gfx_rect(x, y, w, 22, C_BLUE);
+	gfx_text(0, 12, pop.title, x + 8, y + 16, C_WHITE);
+	gfx_text(0, 12, pop.text, x + 14, y + 46, C_TEXT);
+	if (pop.detail && *pop.detail) gfx_text(0, 10, pop.detail, x + 14, y + 62, RGB(110, 110, 110));
+	if (pop.progress >= 0) { gfx_frame(x + 14, y + 72, w - 28, 12, C_BLUE); gfx_rect(x + 16, y + 74, (w - 32) * pop.progress / 100.0f, 8, C_BLUE); }
+	if (pop.hint && *pop.hint) gfx_text(0, 12, pop.hint, x + 14, y + h - 12, C_TEXT);
+}
+
+/* ------------------------------------------------------------ pointer */
+static void draw_cursor(void)
+{
+	if (!cursor_on) return;
+	for (int i = 0; i < 16; i++) gfx_rect(mx, my + i, 1 + i * 0.55f + 2, 1, RGB(0, 0, 0));
+	for (int i = 1; i < 14; i++) gfx_rect(mx + 1, my + i + 1, i * 0.55f, 1, C_WHITE);
+}
+
+/* --------------------------------------------------------------- input */
+static void handle_key(const input_key_event *ev)
+{
+	int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
+	if (modal.active || osk) return;
+	if (backstage) { if (ev->code == 0x29) backstage = 0; return; }
+	if (ctrl) {
+		char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+		switch (c) {
+		case 's': do_cmd(CMD_SAVE, 0); return;
+		case 'o': do_cmd(CMD_OPEN, 0); return;
+		case 'n': do_cmd(CMD_NEW, 0); return;
+		case 'b': do_cmd(CMD_BOLD, 0); return;
+		case 'i': do_cmd(CMD_ITALIC, 0); return;
+		case 'u': do_cmd(CMD_UL, 0); return;
+		case 'c': do_cmd(CMD_COPY, 0); return;
+		case 'x': do_cmd(CMD_CUT, 0); return;
+		case 'v': do_cmd(CMD_PASTE, 0); return;
+		case 'z': do_cmd(CMD_UNDO, 0); return;
+		case 'y': do_cmd(CMD_REDO, 0); return;
+		case 'a': do_cmd(CMD_SELALL, 0); return;
+		case 'l': do_cmd(CMD_ALIGN, AL_LEFT); return;
+		case 'e': do_cmd(CMD_ALIGN, AL_CENTER); return;
+		case 'r': do_cmd(CMD_ALIGN, AL_RIGHT); return;
+		case 'q': do_cmd(CMD_EXIT, 0); return;
+		case ']': do_cmd(CMD_SIZEUP, 0); return;
+		case '[': do_cmd(CMD_SIZEDN, 0); return;
+		}
+	}
+	switch (ev->code) {
+	case 0x28: case 0x58:
+		if (ctrl) { ck(0); ed_pagebreak(); } else if (shift) { ck(1); ed_insert_cp('\n'); } else { ck(0); ed_newline(); }
+		return;
+	case 0x2A: ck(2); ed_backspace(); return;
+	case 0x4C: ck(2); ed_delete(); return;
+	case 0x2B: ck(1); ed_insert_cp('\t'); return;
+	case 0x50: ed_move(ctrl ? MV_WORDL : MV_LEFT, shift); want_scroll = 1; return;
+	case 0x4F: ed_move(ctrl ? MV_WORDR : MV_RIGHT, shift); want_scroll = 1; return;
+	case 0x52: ed_move(MV_UP, shift); want_scroll = 1; return;
+	case 0x51: ed_move(MV_DOWN, shift); want_scroll = 1; return;
+	case 0x4A: ed_move(ctrl ? MV_DOCSTART : MV_HOME, shift); want_scroll = 1; return;
+	case 0x4D: ed_move(ctrl ? MV_DOCEND : MV_END, shift); want_scroll = 1; return;
+	case 0x4B: ed_move(MV_PGUP, shift); want_scroll = 1; return;
+	case 0x4E: ed_move(MV_PGDN, shift); want_scroll = 1; return;
+	case 0x29: popup_close(); return;
+	case 0x3E: do_cmd(CMD_SAVE, 0); return;
+	}
+	if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) { ck(1); ed_insert_cp(ev->ch); want_scroll = 1; }
+}
+
+/* keyboard auto-repeat (libwiiinput reports only the initial press) */
+static input_key_event rep_ev; static int rep_on, rep_cnt;
+
+static int rep(int id, int held)
+{
+	static int cnt[8];
+	if (!held) { cnt[id] = 0; return 0; }
+	int c = cnt[id]++;
+	return c == 0 || (c > 18 && c % 3 == 0);
+}
+
+static void click_in_doc(void)
+{
+	static int last_click_frame = -100; static Pos last_pos;
+	int in = cursor_on && mx >= view_x() && mx < view_w() && my >= view_y() && my < view_y() + view_h();
+	static int dragging;
+	if (ui_click && in) {
+		Pos p = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
+		int dbl = frame - last_click_frame < 25 && p.p == last_pos.p && abs(p.i - last_pos.i) <= 1;
+		last_click_frame = frame; last_pos = p;
+		if (dbl) { Pos e; Pos s = word_bounds(p, &e); anchor = s; caret = e; }
+		else { caret = p; if (!(INPUT_KeyModifiers() & INPUT_MOD_SHIFT)) anchor = p; }
+		dragging = 1; ui_click = 0; click_raw = 0;
+		if (D.p[caret.p].len) { Para *pp = &D.p[caret.p]; curfmt = fmt_of(pp->f[caret.i > 0 ? caret.i - 1 : 0]); }
+	}
+	if (dragging) {
+		if (!held_raw) dragging = 0;
+		else if (cursor_on && !dbl_click) {
+			Pos p = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
+			caret = p;
+			if (my < view_y() + 6) scroll_y -= 8; else if (my > view_y() + view_h() - 6) scroll_y += 8;
+		}
+	}
+}
+
+int main(int argc, char **argv)
+{
+	/* locate fonts next to the executable, else /apps/WiiWord */
+	char fontdir[300] = "/apps/" APP_NAME "/fonts";
+	if (argc > 0 && argv && argv[0]) {
+		const char *a = argv[0], *c = strchr(a, ':');
+		const char *sl = strrchr(a, '/');
+		if (sl && sl > a) { snprintf(fontdir, sizeof fontdir, "%.*s/fonts", (int)(sl - a), a); (void)c; }
+	}
+	fatInitDefault();
+	if (gfx_init(fontdir) != 0) {
+		if (gfx_init("/apps/" APP_NAME "/fonts") != 0) {
+			/* no fonts: cannot draw text */
+			printf("Fonts not found in %s\n", fontdir);
+			for (;;) VIDEO_WaitVSync();
+		}
+	}
+	INPUT_Init();
+	INPUT_SetScreenSize(gfx_w(), gfx_h());
+	INPUT_KeyboardMapClear();
+	OSK_InitUSBKeyboard();
+	WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : NULL);
+	WIIUPDATE_Start(UPD_OWNER, UPD_REPO, APP_VERSION);
+
+	doc_reset();
+	zoom = (view_w() - 24) / PG.w;
+	if (argc > 1 && argv[1] && argv[1][0]) load_from(argv[1]);
+	undo_checkpoint();
+
+	int prev_held = 0;
+	while (!quit_req) {
+		INPUT_Update();
+		frame++;
+		u32 bd = INPUT_ButtonsDown(), bh = INPUT_ButtonsHeld();
+		int mb = INPUT_MouseButtonsHeld();
+		int held = (bh & WPAD_BUTTON_A) || (mb & INPUT_MOUSE_LEFT);
+		click_raw = held && !prev_held; rel_raw = !held && prev_held; held_raw = held; prev_held = held;
+		cursor_on = INPUT_CursorActive();
+		if (cursor_on) { int ix, iy; INPUT_CursorPosition(&ix, &iy); mx = ix; my = iy; }
+		dbl_click = 0;
+
+		if (WIIUPDATE_TakeNotice()) set_toast("An update is available (File > Update).");
+
+		/* keyboard */
+		input_key_event ev;
+		while (INPUT_KeyPop(&ev)) { handle_key(&ev); rep_ev = ev; rep_on = 1; rep_cnt = 0; }
+		if (rep_on) {
+			if (!INPUT_KeyHeld(rep_ev.code)) rep_on = 0;
+			else if (++rep_cnt > 20 && rep_cnt % 3 == 0) handle_key(&rep_ev);
+		}
+
+		/* controller buttons (Wii Remote / GameCube / Classic) */
+		if (!osk && !modal.active && !backstage) {
+			if (rep(0, bh & WPAD_BUTTON_UP)) { ed_move(MV_UP, 0); want_scroll = 1; }
+			if (rep(1, bh & WPAD_BUTTON_DOWN)) { ed_move(MV_DOWN, 0); want_scroll = 1; }
+			if (rep(2, bh & WPAD_BUTTON_LEFT)) { ed_move(MV_LEFT, 0); want_scroll = 1; }
+			if (rep(3, bh & WPAD_BUTTON_RIGHT)) { ed_move(MV_RIGHT, 0); want_scroll = 1; }
+			if (rep(4, bh & WPAD_BUTTON_B)) { ck(2); ed_backspace(); }
+			if (bd & WPAD_BUTTON_1) do_cmd(CMD_TYPE, 0);
+			if (bd & WPAD_BUTTON_2) do_cmd(CMD_UNDO, 0);
+			if (bd & WPAD_BUTTON_PLUS) set_zoom(zoom + 0.1333f);
+			if (bd & WPAD_BUTTON_MINUS) set_zoom(zoom - 0.1333f);
+		}
+		if (bd & WPAD_BUTTON_HOME) { if (osk) { OSK_Destroy(osk); osk = NULL; } else if (pn) popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
+		int wheel = 0, dx, dy;
+		INPUT_MouseDelta(&dx, &dy, &wheel);
+		if (wheel && !osk) { scroll_y -= wheel * 40; clamp_scroll(); }
+
+		/* layout, scroll */
+		doc_layout();
+		if (want_scroll) { ensure_caret_visible(); want_scroll = 0; }
+		clamp_scroll();
+
+		/* ---- draw ---- */
+		gfx_begin();
+		gfx_rect(0, 0, gfx_w(), gfx_h(), C_WORK);
+		if (backstage) {
+			ui_click = (!modal.active && !osk) ? click_raw : 0;
+			backstage_draw();
+		} else {
+			int overlay = pn || modal.active || osk;
+			ui_click = overlay ? 0 : click_raw;
+			click_in_doc();
+			doc_draw();
+			scrollbar();
+			chrome_draw();
+			status_draw();
+		}
+		ui_click = 0;
+		popup_draw();
+		modal_draw();
+		update_popup_draw(bd);
+
+		/* on-screen keyboard */
+		if (osk) {
+			osk_input in; OSK_ReadInput(&in, 0, 0);
+			osk_status st = OSK_Update(osk, &in);
+			OSK_Draw(osk);
+			if (st != OSK_STATUS_EDITING) {
+				if (st == OSK_STATUS_DONE) {
+					char buf[2048];
+					OSK_CopyText(osk, buf, sizeof buf);
+					if (osk_purpose == 1) { ck(1); ed_insert_utf8(buf); want_scroll = 1; }
+					else if (osk_purpose == 2 && buf[0]) {
+						char p[300];
+						if (!*ext_of(buf)) strncat(buf, ".docx", sizeof buf - strlen(buf) - 1);
+						snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
+						if (save_to(p) && pending) { int a = pending; pending = 0; perform(a, pending_arg); }
+					}
+				}
+				OSK_Destroy(osk); osk = NULL;
+			}
+		}
+		draw_cursor();
+		gfx_end();
+	}
+	INPUT_Shutdown();
+	return 0;
+}

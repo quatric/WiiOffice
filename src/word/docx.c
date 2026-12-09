@@ -1,0 +1,489 @@
+/* .docx (Office Open XML) reader and writer: zip container via zlib, XML via expat. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <zlib.h>
+#include <expat.h>
+#include "doc.h"
+#include "docx.h"
+#include "gfx.h"
+
+const char *font_names[4] = { "Calibri", "Times New Roman", "Arial", "Cambria" };
+
+/* ================================================================== zip */
+static u32 rd16(const u8 *p) { return p[0] | (p[1] << 8); }
+static u32 rd32(const u8 *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((u32)p[3] << 24); }
+
+static u8 *file_read(const char *path, long *n)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f) return NULL;
+	fseek(f, 0, SEEK_END); *n = ftell(f); fseek(f, 0, SEEK_SET);
+	if (*n <= 0 || *n > 48 * 1024 * 1024) { fclose(f); return NULL; }
+	u8 *b = malloc(*n);
+	if (b && fread(b, 1, *n, f) != (size_t)*n) { free(b); b = NULL; }
+	fclose(f);
+	return b;
+}
+
+/* Extract one entry; returns malloc'd buffer (NUL-terminated) or NULL. */
+static u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
+{
+	long e = zn - 22;
+	while (e >= 0 && e > zn - 22 - 65536 && rd32(z + e) != 0x06054b50) e--;
+	if (e < 0 || rd32(z + e) != 0x06054b50) return NULL;
+	int count = rd16(z + e + 10);
+	long cd = rd32(z + e + 16);
+	for (int k = 0; k < count && cd + 46 <= zn && rd32(z + cd) == 0x02014b50; k++) {
+		int method = rd16(z + cd + 10);
+		u32 csize = rd32(z + cd + 20), usize = rd32(z + cd + 24);
+		int nl = rd16(z + cd + 28), xl = rd16(z + cd + 30), cl = rd16(z + cd + 32);
+		u32 lho = rd32(z + cd + 42);
+		if (nl == (int)strlen(name) && !memcmp(z + cd + 46, name, nl)) {
+			if (lho + 30 > (u32)zn || rd32(z + lho) != 0x04034b50) return NULL;
+			long ds = lho + 30 + rd16(z + lho + 26) + rd16(z + lho + 28);
+			if (ds + (long)csize > zn || usize > 64u * 1024 * 1024) return NULL;
+			u8 *out = malloc(usize + 1);
+			if (!out) return NULL;
+			if (method == 0 && csize == usize) memcpy(out, z + ds, usize);
+			else if (method == 8) {
+				z_stream s; memset(&s, 0, sizeof s);
+				if (inflateInit2(&s, -15) != Z_OK) { free(out); return NULL; }
+				s.next_in = (Bytef *)(z + ds); s.avail_in = csize;
+				s.next_out = out; s.avail_out = usize;
+				int r = inflate(&s, Z_FINISH);
+				inflateEnd(&s);
+				if (r != Z_STREAM_END) { free(out); return NULL; }
+			} else { free(out); return NULL; }
+			out[usize] = 0; *outn = usize;
+			return out;
+		}
+		cd += 46 + nl + xl + cl;
+	}
+	return NULL;
+}
+
+typedef struct { u8 *b; long n, cap; } Buf;
+static int buf_put(Buf *b, const void *d, long n)
+{
+	if (b->n + n + 1 > b->cap) {
+		long nc = b->cap ? b->cap : 4096;
+		while (nc < b->n + n + 1) nc *= 2;
+		u8 *p = realloc(b->b, nc);
+		if (!p) return 0;
+		b->b = p; b->cap = nc;
+	}
+	memcpy(b->b + b->n, d, n); b->n += n; b->b[b->n] = 0;
+	return 1;
+}
+static void buf_s(Buf *b, const char *s) { buf_put(b, s, strlen(s)); }
+static void buf_esc(Buf *b, const char *s, int n)
+{
+	for (int i = 0; i < n; i++) {
+		switch (s[i]) {
+		case '&': buf_s(b, "&amp;"); break;
+		case '<': buf_s(b, "&lt;"); break;
+		case '>': buf_s(b, "&gt;"); break;
+		case '"': buf_s(b, "&quot;"); break;
+		default: buf_put(b, &s[i], 1);
+		}
+	}
+}
+static void buf_u8(Buf *b, u32 cp)
+{
+	char t[4]; int n;
+	if (cp < 0x80) { t[0] = cp; n = 1; }
+	else if (cp < 0x800) { t[0] = 0xC0 | (cp >> 6); t[1] = 0x80 | (cp & 63); n = 2; }
+	else if (cp < 0x10000) { t[0] = 0xE0 | (cp >> 12); t[1] = 0x80 | ((cp >> 6) & 63); t[2] = 0x80 | (cp & 63); n = 3; }
+	else { t[0] = 0xF0 | (cp >> 18); t[1] = 0x80 | ((cp >> 12) & 63); t[2] = 0x80 | ((cp >> 6) & 63); t[3] = 0x80 | (cp & 63); n = 4; }
+	buf_put(b, t, n);
+}
+
+typedef struct { char name[48]; u32 crc, csize, usize, off; int method; } ZEnt;
+
+static void w16(Buf *b, u32 v) { u8 t[2] = { v, v >> 8 }; buf_put(b, t, 2); }
+static void w32(Buf *b, u32 v) { u8 t[4] = { v, v >> 8, v >> 16, v >> 24 }; buf_put(b, t, 4); }
+
+static int zip_add(Buf *out, ZEnt *ents, int *ne, const char *name, const void *data, long n)
+{
+	ZEnt *e = &ents[*ne];
+	memset(e, 0, sizeof *e);
+	snprintf(e->name, sizeof e->name, "%s", name);
+	e->crc = crc32(0, data, n); e->usize = n; e->off = out->n;
+	uLongf cap = compressBound(n) + 16;
+	u8 *tmp = malloc(cap);
+	if (!tmp) return 0;
+	z_stream s; memset(&s, 0, sizeof s);
+	deflateInit2(&s, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
+	s.next_in = (Bytef *)data; s.avail_in = n; s.next_out = tmp; s.avail_out = cap;
+	int r = deflate(&s, Z_FINISH);
+	e->csize = s.total_out; e->method = 8;
+	deflateEnd(&s);
+	if (r != Z_STREAM_END) { free(tmp); return 0; }
+	w32(out, 0x04034b50); w16(out, 20); w16(out, 0); w16(out, e->method); w16(out, 0); w16(out, 0x21);
+	w32(out, e->crc); w32(out, e->csize); w32(out, e->usize); w16(out, strlen(e->name)); w16(out, 0);
+	buf_s(out, e->name);
+	buf_put(out, tmp, e->csize);
+	free(tmp);
+	(*ne)++;
+	return 1;
+}
+
+static void zip_finish(Buf *out, ZEnt *ents, int ne)
+{
+	u32 cd = out->n;
+	for (int i = 0; i < ne; i++) {
+		ZEnt *e = &ents[i];
+		w32(out, 0x02014b50); w16(out, 20); w16(out, 20); w16(out, 0); w16(out, e->method); w16(out, 0); w16(out, 0x21);
+		w32(out, e->crc); w32(out, e->csize); w32(out, e->usize); w16(out, strlen(e->name));
+		w16(out, 0); w16(out, 0); w16(out, 0); w16(out, 0); w32(out, 0); w32(out, e->off);
+		buf_s(out, e->name);
+	}
+	u32 cdn = out->n - cd;
+	w32(out, 0x06054b50); w16(out, 0); w16(out, 0); w16(out, ne); w16(out, ne); w32(out, cdn); w32(out, cd); w16(out, 0);
+}
+
+/* ================================================================= reader */
+typedef struct {
+	int in_body, in_ppr, in_rpr, in_r, in_t, in_tbl;
+	int first_para, cell_idx;
+	Fmt base, rf;
+	int style, align, list, pbbefore;
+	int depth_skip;       /* inside w:instrText / drawing etc. */
+	Buf text;
+} RS;
+
+static const char *attr(const char **a, const char *name)
+{
+	for (; a && a[0]; a += 2) if (!strcmp(a[0], name)) return a[1];
+	return NULL;
+}
+
+static int font_id(const char *n)
+{
+	if (!n) return 0;
+	char l[64]; int i;
+	for (i = 0; n[i] && i < 63; i++) l[i] = (n[i] >= 'A' && n[i] <= 'Z') ? n[i] + 32 : n[i];
+	l[i] = 0;
+	if (strstr(l, "times")) return 1;
+	if (strstr(l, "cambria") || strstr(l, "georgia") || strstr(l, "garamond") || strstr(l, "palatino") ||
+	    strstr(l, "book") || strstr(l, "tinos") || (strstr(l, "serif") && !strstr(l, "sans"))) return 3;
+	if (strstr(l, "arial") || strstr(l, "helvet") || strstr(l, "arimo") || strstr(l, "liberation sans") || strstr(l, "verdana") || strstr(l, "tahoma")) return 2;
+	return 0;
+}
+
+static int onoff(const char **a)
+{
+	const char *v = attr(a, "w:val");
+	return !(v && (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off") || !strcmp(v, "none")));
+}
+
+static void XMLCALL on_start(void *ud, const char *el, const char **a)
+{
+	RS *s = ud;
+	if (!strcmp(el, "w:body")) { s->in_body = 1; return; }
+	if (!s->in_body) return;
+	if (!strcmp(el, "w:tbl")) { s->in_tbl++; return; }
+	if (!strcmp(el, "w:tr")) { s->cell_idx = 0; return; }
+	if (!strcmp(el, "w:tc")) {
+		if (s->cell_idx > 0) { curfmt = s->base; ed_insert_cp('\t'); }
+		return;
+	}
+	if (!strcmp(el, "w:p")) {
+		/* paragraphs inside a table cell after the first cell continue the row's line */
+		if (!s->first_para && !(s->in_tbl && s->cell_idx > 0)) {
+			ed_newline();
+			Para *np = &D.p[caret.p];
+			np->style = ST_NORMAL; np->align = AL_LEFT; np->list = 0; np->before = 0; np->after = 8; np->pagebreak = 0;
+		}
+		s->first_para = 0;
+		s->style = ST_NORMAL; s->align = AL_LEFT; s->list = 0; s->pbbefore = 0;
+		s->base = fmt_default();
+		curfmt = s->base;
+		return;
+	}
+	if (!strcmp(el, "w:pPr")) { s->in_ppr = 1; return; }
+	if (s->in_ppr && !s->in_rpr) {
+		if (!strcmp(el, "w:pStyle")) {
+			const char *v = attr(a, "w:val");
+			if (v) {
+				if (!strcasecmp(v, "Title")) s->style = ST_TITLE;
+				else if (!strcasecmp(v, "Heading1")) s->style = ST_H1;
+				else if (!strcasecmp(v, "Heading2")) s->style = ST_H2;
+				else if (!strcasecmp(v, "Heading3") || !strncasecmp(v, "Heading", 7)) s->style = ST_H3;
+				else if (!strncasecmp(v, "ListNumber", 10)) s->list = 2;
+				else if (!strncasecmp(v, "ListBullet", 10) || !strncasecmp(v, "ListParagraph", 13)) s->list = 1;
+			}
+		} else if (!strcmp(el, "w:jc")) {
+			const char *v = attr(a, "w:val");
+			if (v) s->align = !strcmp(v, "center") ? AL_CENTER : (!strcmp(v, "right") || !strcmp(v, "end")) ? AL_RIGHT : !strcmp(v, "both") ? AL_JUSTIFY : AL_LEFT;
+		} else if (!strcmp(el, "w:numPr")) { if (!s->list) s->list = 1; }
+		else if (!strcmp(el, "w:pageBreakBefore")) s->pbbefore = 1;
+		else if (!strcmp(el, "w:rPr")) s->in_rpr = 1;
+		return;
+	}
+	if (!strcmp(el, "w:r")) { s->in_r = 1; s->rf = s->base; return; }
+	if (!strcmp(el, "w:rPr") && s->in_r) { s->in_rpr = 1; return; }
+	if (s->in_rpr && s->in_r) {
+		if (!strcmp(el, "w:b")) { if (onoff(a)) s->rf.flags |= F_B; else s->rf.flags &= ~F_B; }
+		else if (!strcmp(el, "w:i")) { if (onoff(a)) s->rf.flags |= F_I; else s->rf.flags &= ~F_I; }
+		else if (!strcmp(el, "w:u")) { if (onoff(a)) s->rf.flags |= F_U; else s->rf.flags &= ~F_U; }
+		else if (!strcmp(el, "w:strike")) { if (onoff(a)) s->rf.flags |= F_S; else s->rf.flags &= ~F_S; }
+		else if (!strcmp(el, "w:sz")) { const char *v = attr(a, "w:val"); if (v) s->rf.size2 = atoi(v) > 0 ? atoi(v) : s->rf.size2; }
+		else if (!strcmp(el, "w:color")) { const char *v = attr(a, "w:val"); if (v && strlen(v) == 6) s->rf.color = strtoul(v, NULL, 16); }
+		else if (!strcmp(el, "w:rFonts")) { const char *v = attr(a, "w:ascii"); if (!v) v = attr(a, "w:hAnsi"); if (v) s->rf.font = font_id(v); }
+		return;
+	}
+	if (s->in_r) {
+		if (!strcmp(el, "w:t")) { s->in_t = 1; s->text.n = 0; }
+		else if (!strcmp(el, "w:tab")) { curfmt = s->rf; ed_insert_cp('\t'); }
+		else if (!strcmp(el, "w:br")) {
+			const char *t = attr(a, "w:type");
+			curfmt = s->rf;
+			if (t && !strcmp(t, "page")) ed_pagebreak(); else ed_insert_cp('\n');
+		}
+	}
+}
+
+static void XMLCALL on_end(void *ud, const char *el)
+{
+	RS *s = ud;
+	if (!strcmp(el, "w:body")) { s->in_body = 0; return; }
+	if (!strcmp(el, "w:tbl")) { if (s->in_tbl) s->in_tbl--; return; }
+	if (!strcmp(el, "w:tc")) { s->cell_idx++; return; }
+	if (!strcmp(el, "w:tr")) { s->cell_idx = 0; return; }
+	if (!strcmp(el, "w:rPr")) { s->in_rpr = 0; return; }
+	if (!strcmp(el, "w:pPr")) {
+		s->in_ppr = 0;
+		Para *p = &D.p[caret.p];
+		/* paragraph properties apply to the paragraph the caret is in */
+		ed_style(s->style);
+		if (s->style == ST_H1 || s->style == ST_H2 || s->style == ST_H3) curfmt.flags |= F_B;
+		s->base = curfmt;
+		p->align = s->align; p->list = s->list; p->pagebreak = s->pbbefore;
+		return;
+	}
+	if (!strcmp(el, "w:t")) {
+		s->in_t = 0;
+		curfmt = s->rf;
+		ed_insert_utf8((char *)s->text.b ? (char *)s->text.b : "");
+		s->text.n = 0;
+		return;
+	}
+	if (!strcmp(el, "w:r")) { s->in_r = 0; return; }
+}
+
+static void XMLCALL on_chars(void *ud, const char *t, int n)
+{
+	RS *s = ud;
+	if (s->in_t) buf_put(&s->text, t, n);
+}
+
+int docx_load(const char *path)
+{
+	long zn;
+	u8 *z = file_read(path, &zn);
+	if (!z) return 0;
+	long xn;
+	u8 *xml = zip_extract(z, zn, "word/document.xml", &xn);
+	if (!xml) { free(z); return 0; }
+	doc_reset();
+	RS s; memset(&s, 0, sizeof s);
+	s.first_para = 1;
+	XML_Parser p = XML_ParserCreate(NULL);
+	XML_SetUserData(p, &s);
+	XML_SetElementHandler(p, on_start, on_end);
+	XML_SetCharacterDataHandler(p, on_chars);
+	int ok = XML_Parse(p, (char *)xml, xn, 1) != XML_STATUS_ERROR;
+	XML_ParserFree(p);
+	free(s.text.b);
+	{
+		char *sect = strstr((char *)xml, "<w:sectPr");
+		while (sect) { char *n = strstr(sect + 1, "<w:sectPr"); if (!n) break; sect = n; }
+		char *e = sect ? strstr(sect, "</w:sectPr>") : NULL;
+		if (e) {
+			*e = 0;
+			const char *pz = strstr(sect, "<w:pgSz");
+			const char *pm = strstr(sect, "<w:pgMar");
+#define TW(str, key, dst) do { const char *q = strstr(str, key); if (q) { q += strlen(key); if (*q == '"') q++; float v = atof(q); if (v > 0) dst = v / 20.f; } } while (0)
+			if (pz) { TW(pz, "w:w=", PG.w); TW(pz, "w:h=", PG.h); }
+			if (pm) { TW(pm, "w:top=", PG.mt); TW(pm, "w:bottom=", PG.mb); TW(pm, "w:left=", PG.ml); TW(pm, "w:right=", PG.mr); }
+		}
+	}
+	free(xml); free(z);
+	for (int i = 0; i < D.n; i++) D.p[i].dirty = 1;
+	caret.p = caret.i = anchor.p = anchor.i = 0;
+	curfmt = fmt_default();
+	if (D.p[0].len) curfmt = fmt_of(D.p[0].f[0]);
+	doc_modified = 0;
+	doc_layout();
+	return ok;
+}
+
+/* ================================================================= writer */
+static void put_rpr(Buf *b, Fmt f)
+{
+	char t[96];
+	buf_s(b, "<w:rPr>");
+	snprintf(t, sizeof t, "<w:rFonts w:ascii=\"%s\" w:hAnsi=\"%s\" w:cs=\"%s\"/>", font_names[f.font & 3], font_names[f.font & 3], font_names[f.font & 3]);
+	buf_s(b, t);
+	if (f.flags & F_B) buf_s(b, "<w:b/>");
+	if (f.flags & F_I) buf_s(b, "<w:i/>");
+	if (f.flags & F_S) buf_s(b, "<w:strike/>");
+	if (f.flags & F_U) buf_s(b, "<w:u w:val=\"single\"/>");
+	if (f.color) { snprintf(t, sizeof t, "<w:color w:val=\"%06X\"/>", (unsigned)(f.color & 0xFFFFFF)); buf_s(b, t); }
+	snprintf(t, sizeof t, "<w:sz w:val=\"%d\"/><w:szCs w:val=\"%d\"/>", f.size2, f.size2);
+	buf_s(b, t);
+	buf_s(b, "</w:rPr>");
+}
+
+static const char *style_ids[ST_COUNT] = { "Normal", "Title", "Heading1", "Heading2", "Heading3" };
+
+static void write_para(Buf *b, const Para *p)
+{
+	char t[160];
+	buf_s(b, "<w:p><w:pPr>");
+	if (p->style) { snprintf(t, sizeof t, "<w:pStyle w:val=\"%s\"/>", style_ids[p->style]); buf_s(b, t); }
+	if (p->pagebreak) buf_s(b, "<w:pageBreakBefore/>");
+	if (p->list) { snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"%d\"/></w:numPr>", p->list); buf_s(b, t); }
+	snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"/>", (int)(p->before * 20), (int)(p->after * 20));
+	buf_s(b, t);
+	if (p->align) { snprintf(t, sizeof t, "<w:jc w:val=\"%s\"/>", p->align == AL_CENTER ? "center" : p->align == AL_RIGHT ? "right" : "both"); buf_s(b, t); }
+	buf_s(b, "</w:pPr>");
+	int i = 0;
+	while (i < p->len) {
+		u16 fid = p->f[i];
+		int j = i;
+		while (j < p->len && p->f[j] == fid) j++;
+		Fmt f = fmt_of(fid);
+		/* split the run at tabs and soft breaks */
+		int k = i;
+		while (k < j) {
+			if (p->t[k] == '\t' || p->t[k] == '\n') {
+				buf_s(b, "<w:r>"); put_rpr(b, f);
+				buf_s(b, p->t[k] == '\t' ? "<w:tab/>" : "<w:br/>");
+				buf_s(b, "</w:r>");
+				k++; continue;
+			}
+			int m = k;
+			Buf tx = { 0 };
+			while (m < j && p->t[m] != '\t' && p->t[m] != '\n') { buf_u8(&tx, p->t[m]); m++; }
+			buf_s(b, "<w:r>"); put_rpr(b, f);
+			buf_s(b, "<w:t xml:space=\"preserve\">");
+			if (tx.b) buf_esc(b, (char *)tx.b, tx.n);
+			buf_s(b, "</w:t></w:r>");
+			free(tx.b);
+			k = m;
+		}
+		i = j;
+	}
+	buf_s(b, "</w:p>");
+}
+
+static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+
+int docx_save(const char *path)
+{
+	Buf doc = { 0 }, out = { 0 };
+	ZEnt ents[8]; int ne = 0;
+	char t[512];
+	buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
+	buf_s(&doc, NS); buf_s(&doc, "><w:body>");
+	for (int i = 0; i < D.n; i++) write_para(&doc, &D.p[i]);
+	snprintf(t, sizeof t, "<w:sectPr><w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+	         (int)(PG.w * 20), (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
+	buf_s(&doc, t);
+	buf_s(&doc, "</w:body></w:document>");
+
+	static const char ct[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+		"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+		"<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+		"<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+		"<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+		"<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
+		"<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>"
+		"</Types>";
+	static const char rels[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+		"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+		"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+		"</Relationships>";
+	static const char drels[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+		"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+		"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+		"<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
+		"</Relationships>";
+	static const char styles[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+		"<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+		"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault></w:docDefaults>"
+		"<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
+		"<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:sz w:val=\"56\"/></w:rPr></w:style>"
+		"<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style>"
+		"<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"26\"/></w:rPr></w:style>"
+		"<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"1F3763\"/><w:sz w:val=\"24\"/></w:rPr></w:style>"
+		"</w:styles>";
+	static const char numbering[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+		"<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+		"<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"&#8226;\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"
+		"<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"
+		"<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>"
+		"</w:numbering>";
+
+	int ok = zip_add(&out, ents, &ne, "[Content_Types].xml", ct, sizeof ct - 1) &&
+	         zip_add(&out, ents, &ne, "_rels/.rels", rels, sizeof rels - 1) &&
+	         zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
+	         zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", drels, sizeof drels - 1) &&
+	         zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
+	         zip_add(&out, ents, &ne, "word/numbering.xml", numbering, sizeof numbering - 1);
+	if (ok) {
+		zip_finish(&out, ents, ne);
+		char tmp[300];
+		snprintf(tmp, sizeof tmp, "%s.tmp", path);
+		FILE *f = fopen(tmp, "wb");
+		ok = f && fwrite(out.b, 1, out.n, f) == (size_t)out.n;
+		if (f && fclose(f)) ok = 0;
+		if (ok) { remove(path); ok = rename(tmp, path) == 0; }
+	}
+	free(doc.b); free(out.b);
+	if (ok) doc_modified = 0;
+	return ok;
+}
+
+/* ===================================================================== txt */
+int txt_load(const char *path)
+{
+	long n;
+	u8 *b = file_read(path, &n);
+	if (!b) return 0;
+	doc_reset();
+	char *s = malloc(n + 1);
+	memcpy(s, b, n); s[n] = 0; free(b);
+	curfmt = fmt_default();
+	ed_insert_utf8(s);
+	free(s);
+	caret.p = caret.i = anchor.p = anchor.i = 0;
+	doc_modified = 0;
+	doc_layout();
+	return 1;
+}
+
+int txt_save(const char *path)
+{
+	FILE *f = fopen(path, "wb");
+	if (!f) return 0;
+	Buf b = { 0 };
+	for (int i = 0; i < D.n; i++) {
+		for (int k = 0; k < D.p[i].len; k++) buf_u8(&b, D.p[i].t[k]);
+		buf_s(&b, "\n");
+	}
+	int ok = !b.n || fwrite(b.b, 1, b.n, f) == (size_t)b.n;
+	if (fclose(f)) ok = 0;
+	free(b.b);
+	if (ok) doc_modified = 0;
+	return ok;
+}

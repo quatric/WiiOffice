@@ -1,0 +1,458 @@
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "deck.h"
+#include "gfx.h"
+
+Deck DK;
+int deck_modified, deck_dropped;
+
+const Theme THEMES[NTHEMES] = {
+	{ "Office",    0xFFFFFF, 0x000000, 0x000000, { 0x4472C4, 0xED7D31, 0xA5A5A5, 0xFFC000, 0x5B9BD5, 0x70AD47 } },
+	{ "Dark",      0x1F1F1F, 0xFFFFFF, 0xFFFFFF, { 0x4FC3F7, 0xFF8A65, 0xB0BEC5, 0xFFD54F, 0x81C784, 0xBA68C8 } },
+	{ "Ion Blue",  0x1E3A5F, 0xFFFFFF, 0xFFD966, { 0x5B9BD5, 0xFFD966, 0xA9D18E, 0xF4B183, 0x9DC3E6, 0xC5E0B4 } },
+	{ "Facet",     0xF2F7EE, 0x2B3A2B, 0x3B7D23, { 0x90C226, 0x54A021, 0xE6B91E, 0xE76618, 0xC42F1A, 0x918655 } },
+	{ "Retro",     0xFAF3E8, 0x3B2F2F, 0xA5300F, { 0xA5300F, 0xD55816, 0xE19825, 0xB19C7D, 0x7F5F52, 0xB27D49 } },
+	{ "Slate",     0x37474F, 0xECEFF1, 0xFFFFFF, { 0x26A69A, 0xFFA726, 0x90A4AE, 0xEF5350, 0x66BB6A, 0xAB47BC } },
+};
+
+u32 theme_color(u32 c, int is_fill)
+{
+	const Theme *t = &THEMES[DK.theme];
+	if (c == COLOR_AUTO) return t->text;
+	if (c == COLOR_ACCENT) return t->accent[0];
+	(void)is_fill;
+	return c & 0xFFFFFF;
+}
+
+float font_adv(int face, u32 cp, float pt) { return gfx_adv_em(face, cp) * pt; }
+
+/* ------------------------------------------------------------- model */
+static void slide_free(Slide *s) { for (int i = 0; i < s->n; i++) obj_free(&s->o[i]); free(s->o); free(s); }
+
+void obj_free(Obj *o)
+{
+	for (int i = 0; i < o->np; i++) free(o->p[i].s);
+	free(o->p); free(o->img);
+	memset(o, 0, sizeof *o);
+}
+
+void deck_reset(void)
+{
+	for (int i = 0; i < DK.n; i++) slide_free(DK.s[i]);
+	free(DK.s);
+	memset(&DK, 0, sizeof DK);
+	DK.w = 960; DK.h = 540;
+	deck_modified = 0; deck_dropped = 0;
+	slide_new_layout(0, 0);
+}
+
+static Slide *slide_alloc(void) { Slide *s = calloc(1, sizeof *s); s->bg = COLOR_NONE; return s; }
+
+static int deck_insert(Slide *s, int at)
+{
+	if (DK.n + 1 > DK.cap) {
+		int nc = DK.cap ? DK.cap * 2 : 16;
+		Slide **p = realloc(DK.s, nc * sizeof(Slide *));
+		if (!p) return 0;
+		DK.s = p; DK.cap = nc;
+	}
+	if (at < 0 || at > DK.n) at = DK.n;
+	memmove(&DK.s[at + 1], &DK.s[at], (DK.n - at) * sizeof(Slide *));
+	DK.s[at] = s; DK.n++;
+	deck_modified = 1;
+	return 1;
+}
+
+Slide *slide_new(int at) { Slide *s = slide_alloc(); deck_insert(s, at); return s; }
+
+Obj *slide_add(Slide *s, int type, float x, float y, float w, float h)
+{
+	if (s->n + 1 > s->cap) {
+		int nc = s->cap ? s->cap * 2 : 8;
+		Obj *p = realloc(s->o, nc * sizeof(Obj));
+		if (!p) return NULL;
+		s->o = p; s->cap = nc;
+	}
+	Obj *o = &s->o[s->n++];
+	memset(o, 0, sizeof *o);
+	o->type = type; o->x = x; o->y = y; o->w = w; o->h = h;
+	o->fill = type == OB_TEXT || type == OB_LINE || type == OB_ARROW || type == OB_PIC ? COLOR_NONE : COLOR_ACCENT;
+	o->line = type == OB_LINE || type == OB_ARROW ? COLOR_ACCENT : (type == OB_TEXT || type == OB_PIC ? COLOR_NONE : 0x2F528F);
+	o->linew = type == OB_LINE || type == OB_ARROW ? 3 : 1.5f;
+	o->valign = type == OB_TEXT ? VA_TOP : VA_MID;
+	deck_modified = 1;
+	return o;
+}
+
+void slide_del_obj(Slide *s, int i)
+{
+	if (i < 0 || i >= s->n) return;
+	obj_free(&s->o[i]);
+	memmove(&s->o[i], &s->o[i + 1], (s->n - i - 1) * sizeof(Obj));
+	s->n--; deck_modified = 1;
+}
+void slide_to_front(Slide *s, int i) { if (i < 0 || i >= s->n - 1) return; Obj t = s->o[i]; memmove(&s->o[i], &s->o[i + 1], (s->n - i - 1) * sizeof(Obj)); s->o[s->n - 1] = t; deck_modified = 1; }
+void slide_to_back(Slide *s, int i) { if (i <= 0 || i >= s->n) return; Obj t = s->o[i]; memmove(&s->o[1], &s->o[0], i * sizeof(Obj)); s->o[0] = t; deck_modified = 1; }
+
+void fmt_default_para(SPara *p, int ph)
+{
+	memset(p, 0, sizeof *p);
+	p->size2 = 36; p->color = COLOR_AUTO;
+	if (ph == PH_TITLE) { p->size2 = 88; p->flags = 0; }
+	else if (ph == PH_BODY) { p->size2 = 56; p->bullet = 1; }
+	else if (ph == PH_SUBTITLE) { p->size2 = 48; p->align = AL_C; }
+}
+
+SPara *obj_add_para(Obj *o, const char *text)
+{
+	if (o->np + 1 > o->pcap) {
+		int nc = o->pcap ? o->pcap * 2 : 4;
+		SPara *p = realloc(o->p, nc * sizeof(SPara));
+		if (!p) return NULL;
+		o->p = p; o->pcap = nc;
+	}
+	SPara *p = &o->p[o->np++];
+	if (o->np > 1) { *p = o->p[o->np - 2]; }
+	else fmt_default_para(p, o->ph);
+	p->s = strdup(text ? text : "");
+	return p;
+}
+
+void obj_set_text(Obj *o, const char *text)
+{
+	SPara base;
+	if (o->np) base = o->p[0]; else fmt_default_para(&base, o->ph);
+	for (int i = 0; i < o->np; i++) free(o->p[i].s);
+	o->np = 0;
+	const char *a = text;
+	for (;;) {
+		const char *nl = strchr(a, '\n');
+		int n = nl ? nl - a : (int)strlen(a);
+		SPara *p = obj_add_para(o, "");
+		free(p->s);
+		SPara keep = base; keep.s = NULL;
+		*p = keep; p->s = strndup(a, n);
+		if (!nl) break;
+		a = nl + 1;
+	}
+	deck_modified = 1;
+}
+
+char *obj_get_text(Obj *o)
+{
+	long n = 1;
+	for (int i = 0; i < o->np; i++) n += strlen(o->p[i].s) + 1;
+	char *r = malloc(n); r[0] = 0;
+	for (int i = 0; i < o->np; i++) { strcat(r, o->p[i].s); if (i + 1 < o->np) strcat(r, "\n"); }
+	return r;
+}
+
+Slide *slide_new_layout(int at, int layout)
+{
+	Slide *s = slide_new(at);
+	Obj *o;
+	switch (layout) {
+	case 0:
+		o = slide_add(s, OB_TEXT, 120, 88, 720, 188); o->ph = PH_TITLE; o->valign = VA_BOT; obj_add_para(o, "")->align = AL_C;
+		o = slide_add(s, OB_TEXT, 120, 284, 720, 130); o->ph = PH_SUBTITLE; o->valign = VA_TOP; obj_add_para(o, "");
+		break;
+	case 1:
+		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, "");
+		o = slide_add(s, OB_TEXT, 66, 138, 828, 360); o->ph = PH_BODY; o->valign = VA_TOP; obj_add_para(o, "");
+		break;
+	case 2:
+		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, "");
+		break;
+	}
+	return s;
+}
+
+Slide *slide_dup(int at)
+{
+	Slide *src = DK.s[at], *d = slide_alloc();
+	d->bg = src->bg; d->fade = src->fade;
+	for (int i = 0; i < src->n; i++) {
+		Obj *so = &src->o[i];
+		Obj *o = slide_add(d, so->type, so->x, so->y, so->w, so->h);
+		Obj keep = *so; keep.p = NULL; keep.np = keep.pcap = 0; keep.img = NULL;
+		*o = keep;
+		for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(o, so->p[k].s); char *s = p->s; *p = so->p[k]; p->s = s; }
+		if (so->img) { o->img = malloc(so->imgn); memcpy(o->img, so->img, so->imgn); }
+	}
+	deck_insert(d, at + 1);
+	return d;
+}
+
+void slide_delete(int at)
+{
+	if (DK.n <= 1 || at < 0 || at >= DK.n) return;
+	slide_free(DK.s[at]);
+	memmove(&DK.s[at], &DK.s[at + 1], (DK.n - at - 1) * sizeof(Slide *));
+	DK.n--; deck_modified = 1;
+}
+
+void slide_move(int from, int to)
+{
+	if (from < 0 || from >= DK.n || to < 0 || to >= DK.n || from == to) return;
+	Slide *s = DK.s[from];
+	if (from < to) memmove(&DK.s[from], &DK.s[from + 1], (to - from) * sizeof(Slide *));
+	else memmove(&DK.s[to + 1], &DK.s[to], (from - to) * sizeof(Slide *));
+	DK.s[to] = s; deck_modified = 1;
+}
+
+/* ------------------------------------------------------------- snapshots */
+struct DeckSnap { Slide **s; int n; float w, h; int theme; };
+
+static Slide *slide_clone(const Slide *src)
+{
+	Slide *d = slide_alloc();
+	d->bg = src->bg; d->fade = src->fade;
+	d->o = malloc((src->n ? src->n : 1) * sizeof(Obj)); d->cap = src->n ? src->n : 1; d->n = src->n;
+	for (int i = 0; i < src->n; i++) {
+		const Obj *so = &src->o[i]; Obj *o = &d->o[i];
+		*o = *so;
+		o->p = malloc((so->np ? so->np : 1) * sizeof(SPara)); o->pcap = so->np ? so->np : 1;
+		for (int k = 0; k < so->np; k++) { o->p[k] = so->p[k]; o->p[k].s = strdup(so->p[k].s); }
+		if (so->img) { o->img = malloc(so->imgn); memcpy(o->img, so->img, so->imgn); }
+	}
+	return d;
+}
+
+DeckSnap *deck_snap(void)
+{
+	DeckSnap *d = calloc(1, sizeof *d);
+	d->n = DK.n; d->w = DK.w; d->h = DK.h; d->theme = DK.theme;
+	d->s = malloc(DK.n * sizeof(Slide *));
+	for (int i = 0; i < DK.n; i++) d->s[i] = slide_clone(DK.s[i]);
+	return d;
+}
+
+void deck_snap_restore(DeckSnap *d)
+{
+	for (int i = 0; i < DK.n; i++) slide_free(DK.s[i]);
+	free(DK.s);
+	DK.n = DK.cap = d->n; DK.w = d->w; DK.h = d->h; DK.theme = d->theme;
+	DK.s = malloc(d->n * sizeof(Slide *));
+	for (int i = 0; i < d->n; i++) DK.s[i] = slide_clone(d->s[i]);
+	deck_modified = 1;
+}
+
+void deck_snap_free(DeckSnap *d)
+{
+	if (!d) return;
+	for (int i = 0; i < d->n; i++) slide_free(d->s[i]);
+	free(d->s); free(d);
+}
+
+/* ------------------------------------------------------------- text layout */
+#define INSET 7.2f
+#define BULLET_IND 27.0f
+
+static int pface(const SPara *p) { return FACE(p->font & 1, p->flags & F_B, p->flags & F_I); }
+
+static void layout_at(const Obj *o, float scale, TLayout *L)
+{
+	L->n = 0; L->scale = scale; L->total_h = 0;
+	float avail = o->w - 2 * INSET;
+	float y = 0;
+	for (int pi = 0; pi < o->np; pi++) {
+		const SPara *p = &o->p[pi];
+		float pt = p->size2 / 2.0f * scale;
+		int face = pface(p);
+		float ind = p->bullet ? BULLET_IND * scale : 0, wmax = avail - ind;
+		if (wmax < 10) wmax = 10;
+		float asc = gfx_ascent_em(face) * pt, desc = gfx_descent_em(face) * pt;
+		float lh = (asc + desc) * 1.08f;
+		int len = strlen(p->s), start = 0;
+		if (pi > 0) y += pt * 0.18f;   /* space before */
+		do {
+			float x = 0, brkx = 0; int brk = -1, i = start, end = -1, hard = 0;
+			for (; i < len; i++) {
+				unsigned char c = p->s[i];
+				if (c == '\n') { end = i; i++; hard = 1; break; }
+				float adv = font_adv(face, c, pt);
+				if (x + adv > wmax && i > start && c != ' ') { if (brk >= 0) { end = brk; i = brk; } else end = i; break; }
+				x += adv;
+				if (c == ' ' || c == '-') { brk = i + 1; brkx = x; }
+			}
+			(void)brkx;
+			if (end < 0) end = i;
+			if (end > len) end = len;
+			float w = 0;
+			for (int k = start; k < end; k++) if (p->s[k] != '\n') w += font_adv(face, (unsigned char)p->s[k], pt);
+			int e2 = end; while (e2 > start && p->s[e2 - 1] == ' ') { w -= font_adv(face, ' ', pt); e2--; }
+			if (L->n < 256) {
+				TLine *l = &L->ln[L->n++];
+				l->para = pi; l->start = start; l->end = end; l->w = w; l->h = lh; l->asc = asc * 1.08f; l->y = y;
+				float bx = ind;
+				l->x = INSET + bx + (p->align == AL_C ? (wmax - w) / 2 : p->align == AL_R ? wmax - w : 0);
+			}
+			y += lh;
+			start = end;
+			if (hard && start >= len) break;
+		} while (start < len);
+		if (len == 0 && 0) y += lh;
+	}
+	L->total_h = y;
+}
+
+void obj_layout(const Obj *o, TLayout *L)
+{
+	float scale = 1.0f;
+	layout_at(o, scale, L);
+	if (o->ph == PH_TITLE || o->ph == PH_BODY || o->ph == PH_SUBTITLE) {   /* shrink text on overflow */
+		int guard = 0;
+		while (L->total_h > o->h - 2 * 3.6f && scale > 0.35f && guard++ < 14) { scale *= 0.92f; layout_at(o, scale, L); }
+	}
+	float top = 3.6f;
+	if (o->valign == VA_MID) top = (o->h - L->total_h) / 2;
+	else if (o->valign == VA_BOT) top = o->h - L->total_h - 3.6f;
+	L->top = top;
+	for (int i = 0; i < L->n; i++) L->ln[i].y += top;
+}
+
+int obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx)
+{
+	TLayout L; obj_layout(o, &L);
+	if (!L.n) { *para = 0; *idx = 0; return 0; }
+	int li = 0;
+	for (int i = 0; i < L.n; i++) if (L.ln[i].y <= ly) li = i;
+	TLine *l = &L.ln[li]; const SPara *p = &o->p[l->para];
+	float pt = p->size2 / 2.0f * L.scale; int face = pface(p);
+	float x = l->x; int k = l->start;
+	for (; k < l->end; k++) {
+		if (p->s[k] == '\n') break;
+		float a = font_adv(face, (unsigned char)p->s[k], pt);
+		if (lx < x + a / 2) break;
+		x += a;
+	}
+	*para = l->para; *idx = k;
+	return 1;
+}
+
+int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h)
+{
+	TLayout L; obj_layout(o, &L);
+	if (para >= o->np) return 0;
+	const SPara *p = &o->p[para];
+	float pt = p->size2 / 2.0f * L.scale; int face = pface(p);
+	for (int i = 0; i < L.n; i++) {
+		TLine *l = &L.ln[i];
+		if (l->para != para) continue;
+		int last = i + 1 >= L.n || L.ln[i + 1].para != para;
+		if (idx < l->end || last) {
+			float cx = l->x;
+			for (int k = l->start; k < idx && k < l->end; k++) cx += font_adv(face, (unsigned char)p->s[k], pt);
+			*x = cx; *y = l->y; *h = l->h;
+			return 1;
+		}
+	}
+	/* empty paragraph without layout line */
+	*x = INSET; *y = L.top; *h = o->p[para].size2 / 2.0f; return 1;
+}
+
+/* ------------------------------------------------------------- rendering */
+static u32 rgba(u32 rgb) { return ((rgb & 0xFFFFFF) << 8) | 255; }
+
+static void poly_outline(const float *xy, int n, float w, u32 c, int closed)
+{
+	int m = closed ? n : n - 1;
+	for (int i = 0; i < m; i++) {
+		float x1 = xy[i * 2], y1 = xy[i * 2 + 1], x2 = xy[((i + 1) % n) * 2], y2 = xy[((i + 1) % n) * 2 + 1];
+		int steps = (int)(w + 0.5f); if (steps < 1) steps = 1;
+		float dx = x2 - x1, dy = y2 - y1, len = sqrtf(dx * dx + dy * dy);
+		float nx = len > 0 ? -dy / len : 0, ny = len > 0 ? dx / len : 0;
+		for (int s = 0; s < steps; s++) { float o = s - (steps - 1) / 2.0f; gfx_line(x1 + nx * o, y1 + ny * o, x2 + nx * o, y2 + ny * o, c); }
+	}
+}
+
+void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, int cp, int ci)
+{
+	float x = ox + o->x * k, y = oy + o->y * k, w = o->w * k, h = o->h * k;
+	int hasfill = o->fill != COLOR_NONE, hasline = o->line != COLOR_NONE;
+	u32 fc = hasfill ? rgba(theme_color(o->fill, 1)) : 0, lc = hasline ? rgba(theme_color(o->line, 0)) : 0;
+	float lw = o->linew * k; if (lw < 1) lw = 1;
+	switch (o->type) {
+	case OB_RECT: case OB_TEXT:
+		if (hasfill) gfx_rect(x, y, w, h, fc);
+		if (hasline) poly_outline((float[]){ x, y, x + w, y, x + w, y + h, x, y + h }, 4, lw, lc, 1);
+		break;
+	case OB_RRECT: {
+		float r = fminf(w, h) * 0.16f, pts[64]; int n = 0;
+		for (int c = 0; c < 4; c++) {
+			float cx = c == 0 || c == 3 ? x + r : x + w - r, cy = c < 2 ? y + r : y + h - r;
+			float a0 = (c == 0 ? M_PI : c == 1 ? 1.5 * M_PI : c == 2 ? 0 : 0.5 * M_PI);
+			for (int s = 0; s <= 3; s++) { float a = a0 + s * (M_PI / 2) / 3; pts[n++] = cx + cosf(a) * r; pts[n++] = cy + sinf(a) * r; }
+		}
+		if (hasfill) gfx_poly(pts, n / 2, fc);
+		if (hasline) poly_outline(pts, n / 2, lw, lc, 1);
+		break; }
+	case OB_OVAL: {
+		float pts[2 * 40];
+		for (int i = 0; i < 40; i++) { float a = i * 2 * M_PI / 40; pts[i * 2] = x + w / 2 + cosf(a) * w / 2; pts[i * 2 + 1] = y + h / 2 + sinf(a) * h / 2; }
+		if (hasfill) gfx_poly(pts, 40, fc);
+		if (hasline) poly_outline(pts, 40, lw, lc, 1);
+		break; }
+	case OB_TRI: {
+		float pts[6] = { x + w / 2, y, x + w, y + h, x, y + h };
+		if (hasfill) gfx_poly(pts, 3, fc);
+		if (hasline) poly_outline(pts, 3, lw, lc, 1);
+		break; }
+	case OB_LINE: case OB_ARROW: {
+		float pts[4] = { x, y, x + w, y + h };
+		poly_outline(pts, 2, lw, hasline ? lc : rgba(theme_color(COLOR_ACCENT, 0)), 0);
+		if (o->type == OB_ARROW) {
+			float dx = w, dy = h, len = sqrtf(dx * dx + dy * dy); if (len < 1) break;
+			dx /= len; dy /= len; float s = lw * 3 + 4;
+			float hd[6] = { x + w, y + h, x + w - dx * s - dy * s * 0.5f, y + h - dy * s + dx * s * 0.5f, x + w - dx * s + dy * s * 0.5f, y + h - dy * s - dx * s * 0.5f };
+			gfx_poly(hd, 3, hasline ? lc : rgba(theme_color(COLOR_ACCENT, 0)));
+		}
+		return; }
+	case OB_PIC:
+		gfx_rect(x, y, w, h, RGB(217, 217, 217)); poly_outline((float[]){ x, y, x + w, y, x + w, y + h, x, y + h }, 4, 1, RGB(150, 150, 150), 1);
+		if (!(flags & R_THUMB)) { const char *t = o->label[0] ? o->label : "Picture"; gfx_text(0, 11, t, x + (w - gfx_text_w(0, 11, t)) / 2, y + h / 2 + 4, RGB(100, 100, 100)); }
+		return;
+	}
+	if (!o->np) return;
+	TLayout L; obj_layout(o, &L);
+	gfx_clip((int)x, (int)y, (int)w + 1, (int)h + 1);
+	int thumb = flags & R_THUMB;
+	for (int i = 0; i < L.n; i++) {
+		TLine *l = &L.ln[i]; const SPara *p = &o->p[l->para];
+		int face = pface(p);
+		float pt = p->size2 / 2.0f * L.scale, px = pt * k;
+		u32 col = rgba(theme_color(p->color, 0));
+		float lx = x + l->x * k, base = y + (l->y + l->asc) * k;
+		if (thumb || px < 4.0f) {   /* too small to read: draw a bar */
+			if (l->w > 0) gfx_rect(lx, base - px * 0.5f, l->w * k, fmaxf(1.f, px * 0.3f), (col & 0xFFFFFF00) | 150);
+			continue;
+		}
+		if (p->bullet && l->start == 0 && l->para >= 0) {
+			float bx = x + (INSET + (p->align == AL_L ? 0 : l->x - INSET - BULLET_IND * L.scale)) * k;
+			(void)bx;
+			gfx_glyph(face, (int)(px + 0.5f), 0x2022, x + (l->x - BULLET_IND * L.scale * 0.8f) * k, base, col);
+		}
+		float pen = lx;
+		for (int c = l->start; c < l->end; c++) {
+			unsigned char ch = p->s[c];
+			if (ch == '\n') continue;
+			float adv = font_adv(face, ch, pt) * k;
+			if (ch != ' ') gfx_glyph(face, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
+			if (p->flags & F_U) gfx_rect(pen, base + 1.5f, adv, 1, col);
+			pen += adv;
+		}
+	}
+	if (edit && !thumb) {
+		float cx, cy, ch;
+		if (obj_caret_pos(o, cp, ci, &cx, &cy, &ch) && (gfx_w() > 0)) gfx_rect(x + cx * k, y + cy * k, 1.5f, ch * k, RGB(0, 0, 0));
+	}
+	gfx_unclip();
+}
+
+void slide_render(const Slide *s, float ox, float oy, float k, int flags, const Obj *editing, int cp, int ci)
+{
+	u32 bg = s->bg != COLOR_NONE ? s->bg : THEMES[DK.theme].bg;
+	gfx_rect(ox, oy, DK.w * k, DK.h * k, rgba(bg));
+	for (int i = 0; i < s->n; i++) obj_render(&s->o[i], ox, oy, k, flags, &s->o[i] == editing, cp, ci);
+}
