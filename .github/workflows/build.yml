@@ -1,0 +1,44 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ghcr.io/extremscorner/libogc2:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends zip make
+          export PATH="$DEVKITPRO/tools/bin:$PATH"
+          for p in ppc-freetype ppc-expat ppc-zlib ppc-libpng ppc-bzip2 ppc-brotli; do
+            dkp-pacman -S --noconfirm --needed "$p" || true
+          done
+      - name: Build libraries
+        run: make libs
+      - name: Build bundle and separate apps
+        run: |
+          make bundle
+          make suite
+      - name: Package release zip
+        run: |
+          cd dist && zip -r ../WiiOffice-hbc.zip apps/WiiOffice
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WiiOffice
+          path: |
+            dist/apps
+            WiiOffice-hbc.zip
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: WiiOffice-hbc.zip
