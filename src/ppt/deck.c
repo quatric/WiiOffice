@@ -143,7 +143,9 @@ char *obj_get_text(Obj *o)
 {
 	long n = 1;
 	for (int i = 0; i < o->np; i++) n += strlen(o->p[i].s) + 1;
-	char *r = malloc(n); r[0] = 0;
+	char *r = malloc(n);
+	if (!r) return NULL;
+	r[0] = 0;
 	for (int i = 0; i < o->np; i++) { strcat(r, o->p[i].s); if (i + 1 < o->np) strcat(r, "\n"); }
 	return r;
 }
@@ -178,7 +180,7 @@ Slide *slide_dup(int at)
 		Obj keep = *so; keep.p = NULL; keep.np = keep.pcap = 0; keep.img = NULL;
 		*o = keep;
 		for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(o, so->p[k].s); char *s = p->s; *p = so->p[k]; p->s = s; }
-		if (so->img) { o->img = malloc(so->imgn); memcpy(o->img, so->img, so->imgn); }
+		if (so->img) { o->img = malloc(so->imgn); if (o->img) memcpy(o->img, so->img, so->imgn); else o->imgn = 0; }
 	}
 	deck_insert(d, at + 1);
 	return d;
@@ -214,7 +216,7 @@ static Slide *slide_clone(const Slide *src)
 		*o = *so;
 		o->p = malloc((so->np ? so->np : 1) * sizeof(SPara)); o->pcap = so->np ? so->np : 1;
 		for (int k = 0; k < so->np; k++) { o->p[k] = so->p[k]; o->p[k].s = strdup(so->p[k].s); }
-		if (so->img) { o->img = malloc(so->imgn); memcpy(o->img, so->img, so->imgn); }
+		if (so->img) { o->img = malloc(so->imgn); if (o->img) memcpy(o->img, so->img, so->imgn); else o->imgn = 0; }
 	}
 	return d;
 }

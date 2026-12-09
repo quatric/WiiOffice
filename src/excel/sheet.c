@@ -279,7 +279,12 @@ static void agg_add_num(Agg *a, double v)
 	a->sum += v; a->prod = a->count ? a->prod * v : v; a->count++;
 	if (a->count == 1 || v < a->min) a->min = v;
 	if (a->count == 1 || v > a->max) a->max = v;
-	if (a->nvals >= a->cap) { a->cap = a->cap ? a->cap * 2 : 32; a->vals = realloc(a->vals, a->cap * sizeof(double)); }
+	if (a->nvals >= a->cap) {
+		int nc = a->cap ? a->cap * 2 : 32;
+		double *p = realloc(a->vals, nc * sizeof(double));
+		if (!p) return;
+		a->vals = p; a->cap = nc;
+	}
 	a->vals[a->nvals++] = v;
 }
 
@@ -1007,10 +1012,11 @@ void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
 {
 	int n = r2 - r1 + 1;
 	if (n < 2 || key < c1 || key > c2) return;
-	Cell **rows = malloc(n * (c2 - c1 + 1) * sizeof(Cell *));
 	int w = c2 - c1 + 1;
-	for (int i = 0; i < n; i++) for (int c = 0; c < w; c++) rows[i * w + c] = sh->cells[r1 + i][c1 + c];
+	Cell **rows = malloc(n * w * sizeof(Cell *));
 	int *idx = malloc(n * sizeof(int));
+	if (!rows || !idx) { free(rows); free(idx); return; }
+	for (int i = 0; i < n; i++) for (int c = 0; c < w; c++) rows[i * w + c] = sh->cells[r1 + i][c1 + c];
 	for (int i = 0; i < n; i++) idx[i] = i;
 	for (int i = 1; i < n; i++) {
 		int k = idx[i]; int j = i - 1;
