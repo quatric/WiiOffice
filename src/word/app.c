@@ -14,6 +14,7 @@
 #include <fat.h>
 #include <input_wii.h>
 #include <wiiosk.h>
+#include <wiiosk_input_wii.h>
 #include <wiiupdate.h>
 #include "gfx.h"
 #include "doc.h"
@@ -833,7 +834,6 @@ int main(int argc, char **argv)
 	INPUT_Init();
 	INPUT_SetScreenSize(gfx_w(), gfx_h());
 	INPUT_KeyboardMapClear();
-	OSK_InitUSBKeyboard();
 	WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : NULL);
 	WIIUPDATE_Start(UPD_OWNER, UPD_REPO, APP_VERSION);
 
@@ -858,7 +858,7 @@ int main(int argc, char **argv)
 
 		/* keyboard */
 		input_key_event ev;
-		while (INPUT_KeyPop(&ev)) { handle_key(&ev); rep_ev = ev; rep_on = 1; rep_cnt = 0; }
+		while (!osk && INPUT_KeyPop(&ev)) { handle_key(&ev); rep_ev = ev; rep_on = 1; rep_cnt = 0; }
 		if (rep_on) {
 			if (!INPUT_KeyHeld(rep_ev.code)) rep_on = 0;
 			else if (++rep_cnt > 20 && rep_cnt % 3 == 0) handle_key(&rep_ev);
@@ -908,7 +908,7 @@ int main(int argc, char **argv)
 
 		/* on-screen keyboard */
 		if (osk) {
-			osk_input in; OSK_ReadInput(&in, 0, 0);
+			osk_input in; OSK_ReadInputWii(&in);
 			osk_status st = OSK_Update(osk, &in);
 			OSK_Draw(osk);
 			if (st != OSK_STATUS_EDITING) {

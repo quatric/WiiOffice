@@ -1132,7 +1132,7 @@ int main(int argc, char **argv)
 	if (argc > 0 && argv && argv[0]) { const char *sl = strrchr(argv[0], '/'); if (sl && sl > argv[0]) snprintf(fontdir, sizeof fontdir, "%.*s/fonts", (int)(sl - argv[0]), argv[0]); }
 	fatInitDefault();
 	if (gfx_init(fontdir) != 0 && gfx_init("/apps/WiiExcel/fonts") != 0) { printf("Fonts not found in %s\n", fontdir); for (;;) VIDEO_WaitVSync(); }
-	INPUT_Init(); INPUT_SetScreenSize(gfx_w(), gfx_h()); INPUT_KeyboardMapClear(); OSK_InitUSBKeyboard();
+	INPUT_Init(); INPUT_SetScreenSize(gfx_w(), gfx_h()); INPUT_KeyboardMapClear();
 	ui_init();
 	ui_theme = (UITheme){ RGB(33, 115, 70), RGB(23, 85, 50), RGB(210, 232, 218), RGB(160, 206, 176), RGB(76, 150, 105) };
 	ui_set_handler(do_cmd);

@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <wiiuse/wpad.h>
 #include <wiiosk.h>
+#include <wiiosk_input_wii.h>
 #include <wiiupdate.h>
 #include "ui.h"
 
@@ -42,7 +43,7 @@ void ui_begin(void)
 	/* keyboard events + auto-repeat */
 	input_key_event ev;
 	kq_n = 0;
-	while (INPUT_KeyPop(&ev)) { if (kq_n < 16) keyq[kq_n++] = ev; rep_ev = ev; rep_on = 1; rep_cnt = 0; }
+	while (!ui_osk_active() && INPUT_KeyPop(&ev)) { if (kq_n < 16) keyq[kq_n++] = ev; rep_ev = ev; rep_on = 1; rep_cnt = 0; }
 	if (rep_on) {
 		if (!INPUT_KeyHeld(rep_ev.code)) rep_on = 0;
 		else if (++rep_cnt > 20 && rep_cnt % 3 == 0 && kq_n < 16) keyq[kq_n++] = rep_ev;
@@ -202,7 +203,7 @@ void ui_osk_cancel(void) { if (osk) { OSK_Destroy(osk); osk = NULL; } }
 static void osk_run(void)
 {
 	if (!osk) return;
-	osk_input in; OSK_ReadInput(&in, 0, 0);
+	osk_input in; OSK_ReadInputWii(&in);
 	osk_status st = OSK_Update(osk, &in);
 	OSK_Draw(osk);
 	if (st != OSK_STATUS_EDITING) {
