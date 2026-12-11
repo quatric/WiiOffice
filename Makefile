@@ -59,6 +59,7 @@ package: $(TARGET).dol
 	@rm -rf dist/apps/$(TARGET) && mkdir -p dist/apps/$(TARGET)/fonts
 	@cp $(TARGET).dol dist/apps/$(TARGET)/boot.dol
 	@cp meta/$(TARGET).xml dist/apps/$(TARGET)/meta.xml
+	@cp meta/icon.png dist/apps/$(TARGET)/icon.png
 	@cp fonts/*.ttf dist/apps/$(TARGET)/fonts/
 
 bundle:

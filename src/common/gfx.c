@@ -4,6 +4,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <grrlib.h>
+#include <gccore.h>
 #include "gfx.h"
 
 #define NFACES 8
@@ -143,7 +144,8 @@ void gfx_clip(int x, int y, int w, int h)
 	if (y < 0) { h += y; y = 0; }
 	if (w < 0) w = 0;
 	if (h < 0) h = 0;
-	GRRLIB_ClipDrawing(x, y, w, h);
+	float k = (float)rmode->fbWidth / sw;   /* scissor is in EFB pixels, not virtual ones */
+	GRRLIB_ClipDrawing((int)(x * k), y, (int)(w * k + 0.999f), h);
 }
 void gfx_unclip(void) { GRRLIB_ClipReset(); }
 int gfx_w(void) { return sw; }
@@ -159,6 +161,9 @@ int gfx_init(const char *fontdir)
 	static int done;
 	if (done) return 0;   /* the suite launcher initialises graphics once */
 	if (GRRLIB_Init() != 0) return -1;
+	/* The VI stretches the 640-wide EFB to 16:9, so lay out 854 virtual pixels and squeeze them into it. */
+	CONF_Init();
+	if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) sw = 854;
 	GRRLIB_SetBlend(GRRLIB_BLEND_ALPHA);
 	GRRLIB_FillScreen(RGB(0, 0, 0));
 	GRRLIB_Render();
@@ -184,6 +189,12 @@ int gfx_init(const char *fontdir)
 
 void gfx_begin(void)
 {
+	GRRLIB_2dMode();   /* the on-screen keyboard leaves its own projection and TEV state behind */
+	if (sw != rmode->fbWidth) {
+		Mtx44 m;
+		guOrtho(m, 0, rmode->efbHeight, 0, sw, 0, 1000.0f);
+		GX_LoadProjectionMtx(m, GX_ORTHOGRAPHIC);
+	}
 	GRRLIB_SetBlend(GRRLIB_BLEND_ALPHA);
 	GRRLIB_ClipReset();
 }

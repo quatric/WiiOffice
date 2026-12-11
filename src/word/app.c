@@ -203,7 +203,7 @@ static void osk_open(int purpose, const char *title, const char *initial, unsign
 	cfg.title = title; cfg.initial = initial;
 	cfg.max_chars = purpose == 2 ? 80 : 1024;
 	cfg.layout = OSK_SystemLayout();
-	cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF;
+	cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF | (gfx_w() > 640 ? OSK_FLAG_WIDESCREEN : 0);
 	cfg.screen_width = gfx_w(); cfg.screen_height = gfx_h();
 	osk = OSK_Create(&cfg);
 	osk_purpose = purpose;
@@ -722,6 +722,7 @@ static void update_popup_draw(u32 down)
 /* ------------------------------------------------------------ pointer */
 static void draw_cursor(void)
 {
+	gfx_unclip();
 	if (!cursor_on) return;
 	for (int i = 0; i < 16; i++) gfx_rect(mx, my + i, 1 + i * 0.55f + 2, 1, RGB(0, 0, 0));
 	for (int i = 1; i < 14; i++) gfx_rect(mx + 1, my + i + 1, i * 0.55f, 1, C_WHITE);

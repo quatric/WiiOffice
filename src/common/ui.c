@@ -192,7 +192,7 @@ void ui_osk(const char *title, const char *initial, unsigned flags, int maxc, vo
 	osk_config cfg; OSK_DefaultConfig(&cfg);
 	cfg.title = title; cfg.initial = initial; cfg.max_chars = maxc;
 	cfg.layout = OSK_SystemLayout();
-	cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF;
+	cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF | (gfx_w() > 640 ? OSK_FLAG_WIDESCREEN : 0);
 	cfg.screen_width = gfx_w(); cfg.screen_height = gfx_h();
 	osk = OSK_Create(&cfg); osk_done = done;
 }
@@ -248,6 +248,7 @@ static void cursor_draw(void)
 
 void ui_end(void)
 {
+	gfx_unclip();   /* a clip left over from the content would hide the popups and the pointer */
 	ui.click = ui.click_raw;
 	popup_draw();
 	modal_draw();
