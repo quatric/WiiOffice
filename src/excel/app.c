@@ -145,7 +145,13 @@ static int pending, pending_arg;
 static void perform(int act, int arg)
 {
 	switch (act) {
-	case A_NEW: book_reset(); path[0] = 0; ar = ac = sr = sc = top_row = left_col = 0; sel_chart = -1; backstage = 0; break;
+	case A_NEW:
+		book_reset(); path[0] = 0; ar = ac = sr = sc = top_row = left_col = 0; sel_chart = -1; editing = 0; backstage = 0;
+		memset(sview, 0, sizeof sview);
+		for (int i = 0; i < nu; i++) book_snap_free(ustack[i]);
+		for (int i = 0; i < nr; i++) book_snap_free(rstack[i]);
+		nu = nr = 0;
+		break;
 	case A_OPEN: { char p[256]; snprintf(p, sizeof p, "%s/%s", DOC_DIR, flist[arg]); if (load_from(p)) backstage = 0; break; }
 	case A_EXIT: quit_req = 1; break;
 	}
@@ -1193,7 +1199,7 @@ int main(int argc, char **argv)
 			grid_pointer();
 			/* vertical scroll over rows */
 			float off = ui_vscroll(gfx_w() - SB_W, grid_y0(), SB_W, grid_h(), (float)top_row, 200.0f + SH()->maxr, 20, &vscroll_drag);
-			if (vscroll_drag) { top_row = (int)off; if (top_row < 0) top_row = 0; }
+			if (vscroll_drag) { top_row = (int)off; if (top_row < 0) top_row = 0; if (top_row >= MAXR) top_row = MAXR - 1; }
 			draw_formula_bar();
 			int q = 0, clicked = ui_titlebar(path[0] ? ui_base(path) : "Book1", tab_names, NTABS, cur_tab, backstage, nu > 0, nr > 0, &q);
 			static char title[200];

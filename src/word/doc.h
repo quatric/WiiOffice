@@ -68,6 +68,7 @@ void ed_set_margins(float t, float b, float l, float r);
 void ed_set_page(float w, float h);
 
 void undo_checkpoint(void);
+void undo_clear(void);
 void undo(void);
 void redo(void);
 int  can_undo(void);

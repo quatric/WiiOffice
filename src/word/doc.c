@@ -272,7 +272,7 @@ Pos view_to_pos(float x, float absy)
 }
 
 /* ---------------------------------------------------------------- undo */
-typedef struct { Doc d; Pos c, a; float pw, ph; } Snap;
+typedef struct { Doc d; Pos c, a; Page pg; } Snap;
 #define MAXUNDO 24
 static Snap ustack[MAXUNDO], rstack[MAXUNDO];
 static int nu, nr;
@@ -289,7 +289,7 @@ static void snap_take(Snap *s)
 		b->cap = a->len; if (!b->cap) b->cap = 1;
 		b->ln = NULL; b->nln = b->lncap = 0; b->dirty = 1;
 	}
-	s->c = caret; s->a = anchor;
+	s->c = caret; s->a = anchor; s->pg = PG;
 }
 
 static void snap_free(Snap *s)
@@ -310,8 +310,15 @@ static void snap_restore(Snap *s)
 		}
 	}
 	s->d.p = NULL; s->d.n = 0;
-	caret = s->c; anchor = s->a;
+	caret = s->c; anchor = s->a; PG = s->pg;
 	doc_layout();
+}
+
+void undo_clear(void)
+{
+	for (int i = 0; i < nu; i++) snap_free(&ustack[i]);
+	for (int i = 0; i < nr; i++) snap_free(&rstack[i]);
+	nu = nr = 0;
 }
 
 static void drop_oldest(Snap *st, int *n)
@@ -535,8 +542,16 @@ void ed_move(int dir, int extend)
 		caret = view_to_pos(goalx, ny);
 		keepgoal = 1;
 		break; }
-	case MV_HOME: { int li = find_ln(p, caret.i); caret.i = p->ln[li].start; break; }
-	case MV_END: { int li = find_ln(p, caret.i); caret.i = p->ln[li].end;
+	case MV_HOME: {
+		if (!p->nln) doc_layout();
+		int li = find_ln(p, caret.i);
+		caret.i = (li >= 0) ? p->ln[li].start : 0;
+		break; }
+	case MV_END: {
+		if (!p->nln) doc_layout();
+		int li = find_ln(p, caret.i);
+		if (li < 0) { caret.i = p->len; break; }
+		caret.i = p->ln[li].end;
 		if (li < p->nln - 1 && caret.i > 0 && caret.i <= p->len && p->t[caret.i - 1] == ' ') caret.i--;
 		if (caret.i > 0 && p->t[caret.i - 1] == '\n') caret.i--;
 		break; }

@@ -883,7 +883,13 @@ static void rewrite_refs(const char *src, char *out, int n, int (*fn)(void *, in
 			const char *q = p; int quoted = 0;
 			if (*q == '\'') {   /* 'Sheet name'! */
 				const char *e = strchr(q + 1, '\'');
-				if (e && e[1] == '!') { cur_len = e - q - 1 < 31 ? e - q - 1 : 31; memcpy(cur_sheet, q + 1, cur_len); cur_sheet[cur_len] = 0; memcpy(out + o, q, e - q + 2); o += e - q + 2; p = e + 2; quoted = 1; }
+				if (e && e[1] == '!') {
+					int plen = (int)(e - q + 2);
+					if (o + plen >= n) break;
+					cur_len = e - q - 1 < 31 ? (int)(e - q - 1) : 31;
+					memcpy(cur_sheet, q + 1, cur_len); cur_sheet[cur_len] = 0;
+					memcpy(out + o, q, plen); o += plen; p = e + 2; quoted = 1;
+				}
 				else { out[o++] = *p++; continue; }
 			}
 			(void)quoted;
@@ -891,7 +897,12 @@ static void rewrite_refs(const char *src, char *out, int n, int (*fn)(void *, in
 			/* sheet prefix Name! */
 			const char *e = q; while (isalnum((unsigned char)*e) || *e == '_' || *e == '.') e++;
 			const char *sheet_prefix = NULL; int sl = 0;
-			if (*e == '!' && e > q) { sheet_prefix = q; sl = e - q; memcpy(out + o, q, e - q + 1); o += e - q + 1; q = e + 1; p = q; }
+			if (*e == '!' && e > q) {
+				int plen = (int)(e - q + 1);
+				if (o + plen >= n) break;
+				sheet_prefix = q; sl = (int)(e - q);
+				memcpy(out + o, q, plen); o += plen; q = e + 1; p = q;
+			}
 			else if (quoted) { sheet_prefix = cur_sheet; sl = cur_len; }
 			const char *t = q;
 			int ca = 0, ra = 0, col = 0, nl = 0, row = 0;
@@ -904,10 +915,12 @@ static void rewrite_refs(const char *src, char *out, int n, int (*fn)(void *, in
 					row = atoi(t); while (isdigit((unsigned char)*t)) t++;
 					if (!isalnum((unsigned char)*t) && *t != '(' && *t != '_') {
 						int r = row - 1, c = col - 1;
+						int w = 0;
 						if (fn(ctx, &r, &c, ra, ca, sheet_prefix, sl) == 0) {
 							char tmp[32]; col_name(c, tmp);
-							o += snprintf(out + o, n - o, "%s%s%s%d", ca ? "$" : "", tmp, ra ? "$" : "", r + 1);
-						} else o += snprintf(out + o, n - o, "#REF!");
+							w = snprintf(out + o, n - o, "%s%s%s%d", ca ? "$" : "", tmp, ra ? "$" : "", r + 1);
+						} else w = snprintf(out + o, n - o, "#REF!");
+						if (w > 0) o += (o + w < n) ? w : (n - 1 - o);
 						p = t; continue;
 					}
 				}
@@ -920,7 +933,7 @@ static void rewrite_refs(const char *src, char *out, int n, int (*fn)(void *, in
 		}
 		out[o++] = *p++;
 	}
-	out[o] = 0;
+	out[o < n ? o : n - 1] = 0;
 }
 
 typedef struct { int dr, dc; } ShiftCtx;

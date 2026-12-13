@@ -313,9 +313,10 @@ static void obj_copy_to(Obj *dst, const Obj *so)
 }
 static void add_clone(const Obj *so, float dx, float dy)
 {
-	Slide *s = CS(); Obj *o = slide_add(s, so->type, so->x + dx, so->y + dy, so->w, so->h);
+	Obj src = *so;
+	Slide *s = CS(); Obj *o = slide_add(s, src.type, src.x + dx, src.y + dy, src.w, src.h);
 	if (!o) return;
-	obj_copy_to(o, so); o->x = so->x + dx; o->y = so->y + dy;
+	obj_copy_to(o, &src); o->x = src.x + dx; o->y = src.y + dy;
 	if (o->ph) o->ph = PH_NONE;
 	sel = s->n - 1;
 }

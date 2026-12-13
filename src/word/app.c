@@ -230,7 +230,7 @@ static void request(int act, int arg)
 static void perform(int act, int arg)
 {
 	switch (act) {
-	case A_NEW: doc_reset(); path[0] = 0; scroll_y = 0; undo_checkpoint(); doc_modified = 0; backstage = 0; break;
+	case A_NEW: doc_reset(); path[0] = 0; scroll_y = 0; undo_clear(); undo_checkpoint(); doc_modified = 0; backstage = 0; break;
 	case A_OPEN: {
 		char p[256]; snprintf(p, sizeof p, "%s/%s", DOC_DIR, flist[arg]);
 		if (load_from(p)) backstage = 0;
