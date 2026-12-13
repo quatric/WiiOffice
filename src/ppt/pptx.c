@@ -9,6 +9,15 @@
 #include "deck.h"
 
 #define EMU 12700.0f
+/* A length from the file in points, kept within +-LIM (so x * EMU still fits a 32-bit long) and never NaN/inf. */
+#define EMU_LIM 100000.0
+static float emu_pt(const char *s)
+{
+	double v = atof(s) / EMU;
+	if (!(v > -EMU_LIM)) v = v != v ? 0 : -EMU_LIM;
+	if (v > EMU_LIM) v = EMU_LIM;
+	return (float)v;
+}
 #define NOXF (-1e9f)   /* geometry not given: inherit from layout */
 
 static const char *attr(const char **a, const char *name)
@@ -147,8 +156,8 @@ static void sl_start(void *ud, const char *el0, const char **a)
 	}
 	else if (!strcmp(el, "spPr") || !strcmp(el, "grpSpPr")) p->in_spPr = 1;
 	else if (!strcmp(el, "xfrm") && p->in_spPr) { const char *v = attr(a, "flipH"); p->flipH = v && v[0] == '1'; v = attr(a, "flipV"); p->flipV = v && v[0] == '1'; }
-	else if (!strcmp(el, "off") && p->in_spPr) { const char *x = attr(a, "x"), *y = attr(a, "y"); if (x) o->x = atof(x) / EMU; if (y) o->y = atof(y) / EMU; }
-	else if (!strcmp(el, "ext") && p->in_spPr) { const char *x = attr(a, "cx"), *y = attr(a, "cy"); if (x) o->w = atof(x) / EMU; if (y) o->h = atof(y) / EMU; }
+	else if (!strcmp(el, "off") && p->in_spPr) { const char *x = attr(a, "x"), *y = attr(a, "y"); if (x) o->x = emu_pt(x); if (y) o->y = emu_pt(y); }
+	else if (!strcmp(el, "ext") && p->in_spPr) { const char *x = attr(a, "cx"), *y = attr(a, "cy"); if (x) o->w = emu_pt(x); if (y) o->h = emu_pt(y); }
 	else if (!strcmp(el, "prstGeom") && p->in_spPr) {
 		const char *g = attr(a, "prst");
 		if (g && o->type != OB_LINE && o->type != OB_PIC && !o->ph) {
@@ -162,7 +171,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
 		}
 	}
 	else if (!strcmp(el, "noFill") && p->in_spPr) { if (p->in_ln) o->line = COLOR_NONE; else o->fill = COLOR_NONE; }
-	else if (!strcmp(el, "ln") && p->in_spPr) { p->in_ln = 1; const char *w = attr(a, "w"); o->linew = w ? atof(w) / EMU : 1; if (o->line == COLOR_NONE && o->type != OB_TEXT) o->line = COLOR_ACCENT; }
+	else if (!strcmp(el, "ln") && p->in_spPr) { p->in_ln = 1; const char *w = attr(a, "w"); o->linew = w ? fabsf(emu_pt(w)) : 1; if (o->line == COLOR_NONE && o->type != OB_TEXT) o->line = COLOR_ACCENT; }
 	else if ((!strcmp(el, "tailEnd") || !strcmp(el, "headEnd")) && p->in_ln) { const char *t = attr(a, "type"); if (t && strcmp(t, "none")) p->arrow = 1; }
 	else if (!strcmp(el, "solidFill")) {
 		p->fctx = p->in_rPr ? 3 : p->in_end ? 3 : p->in_ln ? 2 : p->in_bg ? 5 : p->in_spPr ? 1 : 0;
@@ -318,7 +327,7 @@ typedef struct { float w, h; char ids[200][24]; int n; } PInfo;
 static void pinfo_start(void *ud, const char *el0, const char **a)
 {
 	PInfo *info = ud; const char *el = local(el0);
-	if (!strcmp(el, "sldSz")) { const char *x = attr(a, "cx"), *y = attr(a, "cy"); if (x) info->w = atof(x) / EMU; if (y) info->h = atof(y) / EMU; }
+	if (!strcmp(el, "sldSz")) { const char *x = attr(a, "cx"), *y = attr(a, "cy"); if (x) info->w = emu_pt(x); if (y) info->h = emu_pt(y); }
 	else if (!strcmp(el, "sldId") && info->n < 200) {
 		const char *rid = NULL;
 		for (const char **q = a; q[0]; q += 2) { const char *c = strrchr(q[0], ':'); if (c && !strcmp(c + 1, "id")) rid = q[1]; }
@@ -349,6 +358,8 @@ int pptx_load(const char *path)
 
 	deck_reset();   /* leaves one starter slide at index 0, removed once real slides are loaded */
 	DK.w = info.w > 0 ? info.w : 960; DK.h = info.h > 0 ? info.h : 540;
+	if (DK.w < 72) DK.w = 72; if (DK.w > 4032) DK.w = 4032;   /* PowerPoint's own limits: 1 to 56 inches */
+	if (DK.h < 72) DK.h = 72; if (DK.h > 4032) DK.h = 4032;
 	LayCache lc[12]; int nlc = 0;
 	int loaded = 0;
 	for (int i = 0; i < info.n; i++) {

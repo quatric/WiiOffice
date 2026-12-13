@@ -291,7 +291,7 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
 				l->x = INSET + bx + (p->align == AL_C ? (wmax - w) / 2 : p->align == AL_R ? wmax - w : 0);
 			}
 			y += lh;
-			start = end;
+			start = hard ? i : end;   /* a hard break: continue after the '\n', or this line repeats forever */
 			if (hard && start >= len) break;
 		} while (start < len);
 		if (len == 0 && 0) y += lh;

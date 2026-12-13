@@ -54,8 +54,10 @@ static u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 				s.next_in = (Bytef *)(z + ds); s.avail_in = csize;
 				s.next_out = out; s.avail_out = usize;
 				int r = inflate(&s, Z_FINISH);
+				uLong got = s.total_out;
 				inflateEnd(&s);
 				if (r != Z_STREAM_END) { free(out); return NULL; }
+				usize = (u32)got;   /* the stream can be shorter than the directory says: never return unwritten bytes */
 			} else { free(out); return NULL; }
 			out[usize] = 0; *outn = usize;
 			return out;
@@ -345,6 +347,11 @@ int docx_load(const char *path)
 #define TW(str, key, dst) do { const char *q = strstr(str, key); if (q) { q += strlen(key); if (*q == '"') q++; float v = atof(q); if (v > 0) dst = v / 20.f; } } while (0)
 			if (pz) { TW(pz, "w:w=", PG.w); TW(pz, "w:h=", PG.h); }
 			if (pm) { TW(pm, "w:top=", PG.mt); TW(pm, "w:bottom=", PG.mb); TW(pm, "w:left=", PG.ml); TW(pm, "w:right=", PG.mr); }
+			/* Word's own limits: a page of 0.5 to 22 inches, margins that leave a text area. */
+#define CLAMP(v, lo, hi) do { if (!((v) >= (lo))) (v) = (lo); if ((v) > (hi)) (v) = (hi); } while (0)
+			CLAMP(PG.w, 36, 1584); CLAMP(PG.h, 36, 1584);
+			CLAMP(PG.mt, 0, PG.h * 0.4f); CLAMP(PG.mb, 0, PG.h * 0.4f);
+			CLAMP(PG.ml, 0, PG.w * 0.4f); CLAMP(PG.mr, 0, PG.w * 0.4f);
 		}
 	}
 	free(xml); free(z);

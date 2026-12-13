@@ -85,8 +85,10 @@ u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 				s.next_in = (Bytef *)(z + ds); s.avail_in = csize;
 				s.next_out = out; s.avail_out = usize;
 				int r = inflate(&s, Z_FINISH);
+				uLong got = s.total_out;
 				inflateEnd(&s);
 				if (r != Z_STREAM_END) { free(out); return NULL; }
+				usize = (u32)got;   /* the stream can be shorter than the directory says: never return unwritten bytes */
 			} else { free(out); return NULL; }
 			out[usize] = 0; *outn = usize;
 			return out;

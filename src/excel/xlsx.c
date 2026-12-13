@@ -214,12 +214,17 @@ static void sx_start(void *ud, const char *el, const char **a)
 		int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
 		double w = (v = attr(a, "width")) ? atof(v) : 0;
 		const char *hid = attr(a, "hidden");
+		if (w > 255) w = 255;   /* Excel's widest column; an unbounded width would poison every position sum */
 		float px = hid && !strcmp(hid, "1") ? 0 : (float)floor(w * 7 + 5);
-		if (w > 0) for (int c = mn - 1; c < mx && c < MAXC; c++) if (c >= 0) x->sh->colw[c] = px;
+		if (mn < 1) mn = 1;
+		if (w > 0) for (int c = mn - 1; c < mx && c < MAXC; c++) x->sh->colw[c] = px;
 	} else if (!strcmp(l, "row")) {
-		int r = (v = attr(a, "r")) ? atoi(v) - 1 : -1;
+		int rv = (v = attr(a, "r")) ? atoi(v) : 0;
+		int r = rv > 0 ? rv - 1 : -1;
 		const char *ht = attr(a, "ht");
-		if (r >= 0 && r < MAXR && ht) x->sh->rowh[r] = (float)(atof(ht) * 4.0 / 3.0);
+		double hpt = ht ? atof(ht) : 0;
+		if (hpt > 409.5) hpt = 409.5;   /* Excel's tallest row */
+		if (r >= 0 && r < MAXR && ht && hpt >= 0) x->sh->rowh[r] = (float)(hpt * 4.0 / 3.0);
 	} else if (!strcmp(l, "c")) {
 		x->in_c = 1; x->r = x->c = -1; x->type[0] = 0; x->style = 0; x->v.n = x->f.n = x->t.n = 0; x->ftype[0] = 0; x->si = -1;
 		if ((v = attr(a, "r"))) ref_parse(v, &x->r, &x->c);
@@ -332,7 +337,7 @@ static void dr_end(void *ud, const char *el)
 	if (x->n == 0) return;
 	DX *d = &x->d[x->cur];
 	if (!strcmp(l, "col") || !strcmp(l, "row")) {
-		int v = d->t.b ? atoi((char *)d->t.b) : 0;
+		int v = d->t.b && d->t.n ? atoi((char *)d->t.b) : 0;   /* an empty element must not reuse the last text */
 		if (!strcmp(l, "col")) { if (x->in == 1) d->fc = v; else d->tc = v; d->in_col = 0; }
 		else { if (x->in == 1) d->fr = v; else d->tr = v; d->in_row = 0; }
 		d->t.n = 0;
