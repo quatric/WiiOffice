@@ -118,9 +118,15 @@ static void on_osk_name(const char *t);
 static void on_modal(int res)
 {
 	if (res == 0) {
-		if (path[0]) { if (save_to(path)) perform(pending, pending_arg); }
+		if (path[0]) { int a = pending; pending = 0; if (save_to(path)) perform(a, pending_arg); }
 		else ui_osk("File name", "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
-	} else if (res == 1) { deck_modified = 0; perform(pending, pending_arg); }
+	} else if (res == 1) {
+		deck_modified = 0;
+		int a = pending; pending = 0;
+		perform(a, pending_arg);
+	} else {
+		pending = 0;
+	}
 }
 static void request(int act, int arg)
 {
@@ -132,10 +138,11 @@ static void on_osk_name(const char *t)
 {
 	char buf[200], p[300];
 	snprintf(buf, sizeof buf, "%s", t);
-	if (!buf[0]) return;
+	if (!buf[0]) { pending = 0; return; }
 	if (!*ui_ext(buf)) strncat(buf, ".pptx", sizeof buf - strlen(buf) - 1);
 	snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
-	if (save_to(p) && pending) { int a = pending; pending = 0; perform(a, pending_arg); }
+	int a = pending; pending = 0;
+	if (save_to(p) && a) perform(a, pending_arg);
 }
 
 /* ------------------------------------------------------------ text editing */

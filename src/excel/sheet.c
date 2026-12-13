@@ -171,30 +171,31 @@ static void serial_to_ymd(double serial, int *y, int *m, int *d)
 	*y = yy + (*m <= 2);
 }
 
-static void group_thousands(char *buf)
+static void group_thousands(char *buf, size_t bufsz)
 {
 	char *dot = strchr(buf, '.');
 	int ilen = dot ? (int)(dot - buf) : (int)strlen(buf);
 	int start = buf[0] == '-' ? 1 : 0;
-	char out[64]; int o = 0;
-	for (int i = 0; i < ilen; i++) {
+	char out[128]; int o = 0;
+	for (int i = 0; i < ilen && o < (int)sizeof(out) - 2; i++) {
 		out[o++] = buf[i];
 		int rem = ilen - 1 - i;
-		if (i >= start && rem > 0 && rem % 3 == 0 && !(i == start - 1)) out[o++] = ',';
+		if (i >= start && rem > 0 && rem % 3 == 0) out[o++] = ',';
 	}
-	strcpy(out + o, dot ? dot : "");
-	strcpy(buf, out);
+	out[o] = 0;
+	if (dot) snprintf(out + o, sizeof(out) - (size_t)o, "%s", dot);
+	snprintf(buf, bufsz, "%s", out);
 }
 
 static void fmt_num(double v, int nf, char *out, int n)
 {
-	char t[64];
+	char t[128];
 	switch (nf) {
 	case NF_2DEC: snprintf(t, sizeof t, "%.2f", v); break;
 	case NF_INT: snprintf(t, sizeof t, "%.0f", v); break;
-	case NF_THOUSANDS: snprintf(t, sizeof t, "%.0f", v); group_thousands(t); break;
-	case NF_THOUSANDS2: snprintf(t, sizeof t, "%.2f", v); group_thousands(t); break;
-	case NF_CURRENCY: snprintf(t, sizeof t, "%.2f", fabs(v)); group_thousands(t); { char u[72]; snprintf(u, sizeof u, "%s$%s", v < 0 ? "-" : "", t); snprintf(t, sizeof t, "%s", u); } break;
+	case NF_THOUSANDS: snprintf(t, sizeof t, "%.0f", v); group_thousands(t, sizeof t); break;
+	case NF_THOUSANDS2: snprintf(t, sizeof t, "%.2f", v); group_thousands(t, sizeof t); break;
+	case NF_CURRENCY: snprintf(t, sizeof t, "%.2f", fabs(v)); group_thousands(t, sizeof t); { char u[136]; snprintf(u, sizeof u, "%s$%s", v < 0 ? "-" : "", t); snprintf(t, sizeof t, "%s", u); } break;
 	case NF_PERCENT0: snprintf(t, sizeof t, "%.0f%%", v * 100); break;
 	case NF_PERCENT2: snprintf(t, sizeof t, "%.2f%%", v * 100); break;
 	case NF_DATE: { int y, m, d; serial_to_ymd(v, &y, &m, &d); snprintf(t, sizeof t, "%d/%d/%d", m, d, y); break; }
@@ -634,11 +635,11 @@ static Val fn_text(Val v, const char *f)
 		const char *dot = strchr(f, '.');
 		if (dot) for (dot++; *dot == '0' || *dot == '#'; dot++) dec++;
 		double x = pct ? v.n * 100 : v.n;
-		char t[64];
+		char t[128];
 		snprintf(t, sizeof t, "%.*f", dec, x);
-		if (comma) group_thousands(t);
-		if (f[0] == '$') { char u[72]; snprintf(u, sizeof u, "$%s", t); snprintf(t, sizeof t, "%s", u); }
-		if (pct) strcat(t, "%");
+		if (comma) group_thousands(t, sizeof t);
+		if (f[0] == '$') { char u[136]; snprintf(u, sizeof u, "$%s", t); snprintf(t, sizeof t, "%s", u); }
+		if (pct && strlen(t) + 1 < sizeof t) strcat(t, "%");
 		return vstr(t);
 	}
 	fmt_num(v.n, nf, o, sizeof o);

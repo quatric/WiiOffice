@@ -73,9 +73,9 @@ u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 		u32 lho = rd32(z + cd + 42);
 		if (cd + 46 + nl > zn) break;
 		if (nl == (int)strlen(name) && !memcmp(z + cd + 46, name, nl)) {
-			if (lho + 30 > (u32)zn || rd32(z + lho) != 0x04034b50) return NULL;
-			long ds = lho + 30 + rd16(z + lho + 26) + rd16(z + lho + 28);
-			if (ds + (long)csize > zn || usize > 64u * 1024 * 1024) return NULL;
+			if (zn < 0 || (uint64_t)lho + 30 > (uint64_t)zn || rd32(z + lho) != 0x04034b50) return NULL;
+			uint64_t ds = (uint64_t)lho + 30 + rd16(z + lho + 26) + rd16(z + lho + 28);
+			if (ds + (uint64_t)csize > (uint64_t)zn || usize > 64u * 1024 * 1024) return NULL;
 			u8 *out = malloc(usize + 1);
 			if (!out) return NULL;
 			if (method == 0 && csize == usize) memcpy(out, z + ds, usize);
@@ -151,7 +151,22 @@ int zipw_save(ZipW *w, const char *path)
 	FILE *f = fopen(tmp, "wb");
 	int ok = f && fwrite(o->b, 1, o->n, f) == (size_t)o->n;
 	if (f && fclose(f)) ok = 0;
-	if (ok) { remove(path); ok = rename(tmp, path) == 0; }
+	if (ok) {
+		ok = rename(tmp, path) == 0;
+		if (!ok) {
+			char bak[308];
+			snprintf(bak, sizeof bak, "%s.bak", path);
+			remove(bak);
+			if (rename(path, bak) == 0) {
+				ok = rename(tmp, path) == 0;
+				if (ok) remove(bak);
+				else rename(bak, path);
+			} else {
+				ok = rename(tmp, path) == 0;
+			}
+		}
+		if (!ok) remove(tmp);
+	}
 	else if (f) remove(tmp);
 	zipw_free(w);
 	return ok;

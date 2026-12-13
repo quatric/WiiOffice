@@ -39,8 +39,8 @@ float gfx_adv_em(int face, u32 cp)
 	return *v;
 }
 
-float gfx_ascent_em(int face)  { FT_Face f = faces[face]; return f ? (float)f->ascender / f->units_per_EM : 0.9f; }
-float gfx_descent_em(int face) { FT_Face f = faces[face]; return f ? -(float)f->descender / f->units_per_EM : 0.2f; }
+float gfx_ascent_em(int face)  { if (face < 0 || face >= NFACES) face = 0; FT_Face f = faces[face]; return f ? (float)f->ascender / f->units_per_EM : 0.9f; }
+float gfx_descent_em(int face) { if (face < 0 || face >= NFACES) face = 0; FT_Face f = faces[face]; return f ? -(float)f->descender / f->units_per_EM : 0.2f; }
 
 /* ---- glyph texture cache ---- */
 typedef struct { u32 key; u32 cp; GRRLIB_texImg *tex; int left, top; float adv; u8 used; } GCell;
@@ -59,6 +59,7 @@ static void gc_flush(void)
 
 static GCell *gc_get(int face, int px, u32 cp)
 {
+	if (face < 0 || face >= NFACES) face = 0;
 	u32 key = ((u32)face << 16) | (u32)px;
 	u32 h = (cp * 2654435761u ^ key * 40503u) % GC_SIZE;
 	for (int n = 0; n < GC_SIZE; n++) {

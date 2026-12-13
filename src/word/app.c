@@ -698,9 +698,15 @@ static void modal_draw(void)
 	if (res >= 0) {
 		modal.active = 0;
 		if (res == 0) {   /* save, then continue */
-			if (path[0]) { if (save_to(path)) perform(pending, pending_arg); }
+			if (path[0]) { int a = pending; pending = 0; if (save_to(path)) perform(a, pending_arg); }
 			else { osk_open(2, "File name", "Document1.docx", OSK_FLAG_REQUIRE_TEXT); }
-		} else if (res == 1) { doc_modified = 0; perform(pending, pending_arg); }
+		} else if (res == 1) {
+			doc_modified = 0;
+			int a = pending; pending = 0;
+			perform(a, pending_arg);
+		} else {
+			pending = 0;
+		}
 	}
 }
 
@@ -916,12 +922,17 @@ int main(int argc, char **argv)
 					char buf[2048];
 					OSK_CopyText(osk, buf, sizeof buf);
 					if (osk_purpose == 1) { ck(1); ed_insert_utf8(buf); want_scroll = 1; }
-					else if (osk_purpose == 2 && buf[0]) {
-						char p[300];
-						if (!*ext_of(buf)) strncat(buf, ".docx", sizeof buf - strlen(buf) - 1);
-						snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
-						if (save_to(p) && pending) { int a = pending; pending = 0; perform(a, pending_arg); }
+					else if (osk_purpose == 2) {
+						int a = pending; pending = 0;
+						if (buf[0]) {
+							char p[300];
+							if (!*ext_of(buf)) strncat(buf, ".docx", sizeof buf - strlen(buf) - 1);
+							snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
+							if (save_to(p) && a) perform(a, pending_arg);
+						}
 					}
+				} else if (osk_purpose == 2) {
+					pending = 0;
 				}
 				OSK_Destroy(osk); osk = NULL;
 			}

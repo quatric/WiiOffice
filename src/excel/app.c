@@ -155,9 +155,15 @@ static void on_osk_name(const char *t);
 static void on_modal(int res)
 {
 	if (res == 0) {
-		if (path[0]) { if (save_to(path)) perform(pending, pending_arg); }
+		if (path[0]) { int a = pending; pending = 0; if (save_to(path)) perform(a, pending_arg); }
 		else ui_osk("File name", "Book1.xlsx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
-	} else if (res == 1) { book_modified = 0; perform(pending, pending_arg); }
+	} else if (res == 1) {
+		book_modified = 0;
+		int a = pending; pending = 0;
+		perform(a, pending_arg);
+	} else {
+		pending = 0;
+	}
 }
 static void request(int act, int arg)
 {
@@ -169,10 +175,11 @@ static void on_osk_name(const char *t)
 {
 	char buf[200], p[300];
 	snprintf(buf, sizeof buf, "%s", t);
-	if (!buf[0]) return;
+	if (!buf[0]) { pending = 0; return; }
 	if (!*ext_of(buf)) strncat(buf, ".xlsx", sizeof buf - strlen(buf) - 1);
 	snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
-	if (save_to(p) && pending) { int a = pending; pending = 0; perform(a, pending_arg); }
+	int a = pending; pending = 0;
+	if (save_to(p) && a) perform(a, pending_arg);
 }
 
 /* ------------------------------------------------------------ editing */
@@ -282,7 +289,8 @@ static void do_paste(void)
 		if (s->isf && s->text) { char out[512]; shift_formula(s->text, clip.cut ? 0 : dr, clip.cut ? 0 : dc, out, sizeof out); d->text = strdup(out); }
 		else d->text = s->text ? strdup(s->text) : NULL;
 	}
-	sr = ar; sc = ac; sr = ar + clip.nr - 1; sc = ac + clip.nc - 1;
+	sr = ar + clip.nr - 1; if (sr >= MAXR) sr = MAXR - 1;
+	sc = ac + clip.nc - 1; if (sc >= MAXC) sc = MAXC - 1;
 	if (clip.cut) clip_free();
 	book_touch();
 }
@@ -467,9 +475,21 @@ static void do_cmd(int cmd, int arg)
 		if (B.n > 1) {
 			ckpt();
 			/* rebuild book without this sheet via snapshot semantics */
-			Sheet *dead = B.s[B.active];
-			for (int i = B.active; i < B.n - 1; i++) B.s[i] = B.s[i + 1];
+			int dead_idx = B.active;
+			Sheet *dead = B.s[dead_idx];
+			for (int i = dead_idx; i < B.n - 1; i++) B.s[i] = B.s[i + 1];
 			B.n--; B.s[B.n] = NULL;
+			for (int s = 0; s < B.n; s++) {
+				Sheet *sh = B.s[s];
+				for (int k = sh->nchart - 1; k >= 0; k--) {
+					if (sh->charts[k].sheet == dead_idx) {
+						for (int m = k; m < sh->nchart - 1; m++) sh->charts[m] = sh->charts[m + 1];
+						sh->nchart--;
+					} else if (sh->charts[k].sheet > dead_idx) {
+						sh->charts[k].sheet--;
+					}
+				}
+			}
 			/* free the removed sheet's cells */
 			for (int r = 0; r < MAXR; r++) for (int c = 0; c < MAXC; c++) if (dead->cells[r][c]) { free(dead->cells[r][c]->text); free(dead->cells[r][c]->vs); free(dead->cells[r][c]); }
 			free(dead);
@@ -613,6 +633,7 @@ static double nice_max(double v)
 
 static void draw_chart(Chart *ch, float x, float y, float w, float h, int selected)
 {
+	if (ch->sheet < 0 || ch->sheet >= B.n || !B.s[ch->sheet]) return;
 	Sheet *sh = B.s[ch->sheet];
 	gfx_rect(x, y, w, h, C_WHITE); gfx_frame(x, y, w, h, selected ? C_GREEN : RGB(190, 190, 190));
 	int ncols = ch->c2 - ch->c1 + 1, first = ncols > 1 ? ch->c1 + 1 : ch->c1;

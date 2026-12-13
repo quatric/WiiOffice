@@ -224,7 +224,7 @@ static void sx_start(void *ud, const char *el, const char **a)
 		x->in_c = 1; x->r = x->c = -1; x->type[0] = 0; x->style = 0; x->v.n = x->f.n = x->t.n = 0; x->ftype[0] = 0; x->si = -1;
 		if ((v = attr(a, "r"))) ref_parse(v, &x->r, &x->c);
 		if ((v = attr(a, "t"))) snprintf(x->type, sizeof x->type, "%s", v);
-		if ((v = attr(a, "s"))) { int i = atoi(v); x->style = i < x->nxf ? x->xf2style[i] : 0; }
+		if ((v = attr(a, "s"))) { int i = atoi(v); x->style = (i >= 0 && i < x->nxf) ? x->xf2style[i] : 0; }
 	} else if (x->in_c && !strcmp(l, "v")) x->in_v = 1;
 	else if (x->in_c && !strcmp(l, "f")) {
 		x->in_f = 1;
@@ -298,8 +298,9 @@ static int parse_range_ref(const char *s, int *sheet, int *r1, int *c1, int *r2,
 {
 	char name[40]; const char *bang = strrchr(s, '!');
 	if (!bang) return -1;
-	int n = bang - s; const char *st = s;
+	int n = (int)(bang - s); const char *st = s;
 	if (*st == '\'') { st++; n -= 2; }
+	if (n <= 0) return -1;
 	if (n > 39) n = 39;
 	memcpy(name, st, n); name[n] = 0;
 	*sheet = -1;
@@ -346,6 +347,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
 {
 	/* sheet rels -> drawing */
 	char relp[160]; const char *sl = strrchr(sheet_path, '/');
+	if (!sl) return;
 	snprintf(relp, sizeof relp, "%.*s/_rels/%s.rels", (int)(sl - sheet_path), sheet_path, sl + 1);
 	long n; u8 *x = zip_extract(z, zn, relp, &n);
 	if (!x) return;
@@ -359,6 +361,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
 	parse_xml(dx, n, dr_start, dr_end, dr_chars, dw); free(dx);
 	/* drawing rels */
 	const char *dsl = strrchr(dpath, '/');
+	if (!dsl) { free(dw); return; }
 	snprintf(relp, sizeof relp, "%.*s/_rels/%s.rels", (int)(dsl - dpath), dpath, dsl + 1);
 	Rels dr; memset(&dr, 0, sizeof dr);
 	u8 *rx = zip_extract(z, zn, relp, &n);
@@ -423,9 +426,9 @@ int xlsx_load(const char *path)
 		parse_xml(tx, n, st_start, st_end, NULL, st); free(tx);
 		for (int i = 0; i < st->nxf && i < 512; i++) {
 			XXf *x = &st->xf[i]; CStyle cs; memset(&cs, 0, sizeof cs);
-			if (x->font < st->nfonts) { cs.flags = st->fonts[x->font].flags; cs.color = st->fonts[x->font].color; }
-			if (x->fill < st->nfills && st->fills[x->fill].has) { cs.hasfill = 1; cs.fill = st->fills[x->fill].rgb; }
-			if (x->border < st->nborders && st->borders[x->border]) cs.border = BD_ALL;
+			if (x->font >= 0 && x->font < st->nfonts) { cs.flags = st->fonts[x->font].flags; cs.color = st->fonts[x->font].color; }
+			if (x->fill >= 0 && x->fill < st->nfills && st->fills[x->fill].has) { cs.hasfill = 1; cs.fill = st->fills[x->fill].rgb; }
+			if (x->border >= 0 && x->border < st->nborders && st->borders[x->border]) cs.border = BD_ALL;
 			if (x->wrap) cs.flags |= S_WRAP;
 			cs.align = x->align; cs.numfmt = map_numfmt(st, x->numfmt);
 			xf2style[i] = style_intern(cs);
@@ -478,6 +481,7 @@ static void put_ref_abs(Buf *b, Sheet *sh, int r, int c)
 
 static void write_chart(Buf *b, Chart *ch)
 {
+	if (ch->sheet < 0 || ch->sheet >= B.n || !B.s[ch->sheet]) return;
 	Sheet *sh = B.s[ch->sheet];
 	buf_s(b, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><c:chart><c:autoTitleDeleted val=\"1\"/><c:plotArea><c:layout/>");
 	const char *tag = ch->type == 0 ? "barChart" : ch->type == 1 ? "lineChart" : "pieChart";
