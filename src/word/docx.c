@@ -34,13 +34,13 @@ static u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 	while (e >= 0 && e > zn - 22 - 65536 && rd32(z + e) != 0x06054b50) e--;
 	if (e < 0 || rd32(z + e) != 0x06054b50) return NULL;
 	int count = rd16(z + e + 10);
-	long cd = rd32(z + e + 16);
-	for (int k = 0; k < count && cd + 46 <= zn && rd32(z + cd) == 0x02014b50; k++) {
+	uint64_t cd = rd32(z + e + 16);   /* unsigned 64-bit: a long is 32 bits on the Wii, where an offset >= 2 GiB went negative */
+	for (int k = 0; k < count && cd + 46 <= (uint64_t)zn && rd32(z + cd) == 0x02014b50; k++) {
 		int method = rd16(z + cd + 10);
 		u32 csize = rd32(z + cd + 20), usize = rd32(z + cd + 24);
 		int nl = rd16(z + cd + 28), xl = rd16(z + cd + 30), cl = rd16(z + cd + 32);
 		u32 lho = rd32(z + cd + 42);
-		if (cd + 46 + nl > zn) break;
+		if (cd + 46 + nl > (uint64_t)zn) break;
 		if (nl == (int)strlen(name) && !memcmp(z + cd + 46, name, nl)) {
 			if (zn < 0 || (uint64_t)lho + 30 > (uint64_t)zn || rd32(z + lho) != 0x04034b50) return NULL;
 			uint64_t ds = (uint64_t)lho + 30 + rd16(z + lho + 26) + rd16(z + lho + 28);
