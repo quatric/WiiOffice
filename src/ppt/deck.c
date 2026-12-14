@@ -130,6 +130,7 @@ void obj_set_text(Obj *o, const char *text)
 		const char *nl = strchr(a, '\n');
 		int n = nl ? nl - a : (int)strlen(a);
 		SPara *p = obj_add_para(o, "");
+		if (!p) break;
 		free(p->s);
 		SPara keep = base; keep.s = NULL;
 		*p = keep; p->s = strndup(a, n);
@@ -155,10 +156,12 @@ Slide *slide_new_layout(int at, int layout)
 	Slide *s = slide_new(at);
 	Obj *o;
 	switch (layout) {
-	case 0:
-		o = slide_add(s, OB_TEXT, 120, 88, 720, 188); o->ph = PH_TITLE; o->valign = VA_BOT; obj_add_para(o, "")->align = AL_C;
+	case 0: {
+		SPara *p;
+		o = slide_add(s, OB_TEXT, 120, 88, 720, 188); o->ph = PH_TITLE; o->valign = VA_BOT; p = obj_add_para(o, ""); if (p) p->align = AL_C;
 		o = slide_add(s, OB_TEXT, 120, 284, 720, 130); o->ph = PH_SUBTITLE; o->valign = VA_TOP; obj_add_para(o, "");
 		break;
+	}
 	case 1:
 		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, "");
 		o = slide_add(s, OB_TEXT, 66, 138, 828, 360); o->ph = PH_BODY; o->valign = VA_TOP; obj_add_para(o, "");
@@ -179,7 +182,7 @@ Slide *slide_dup(int at)
 		Obj *o = slide_add(d, so->type, so->x, so->y, so->w, so->h);
 		Obj keep = *so; keep.p = NULL; keep.np = keep.pcap = 0; keep.img = NULL;
 		*o = keep;
-		for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(o, so->p[k].s); char *s = p->s; *p = so->p[k]; p->s = s; }
+		for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(o, so->p[k].s); if (p) { char *s = p->s; *p = so->p[k]; p->s = s; } }
 		if (so->img) { o->img = malloc(so->imgn); if (o->img) memcpy(o->img, so->img, so->imgn); else o->imgn = 0; }
 	}
 	deck_insert(d, at + 1);

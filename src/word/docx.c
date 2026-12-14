@@ -67,14 +67,15 @@ static u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 	return NULL;
 }
 
-typedef struct { u8 *b; long n, cap; } Buf;
+typedef struct { u8 *b; long n, cap; int bad; } Buf;
 static int buf_put(Buf *b, const void *d, long n)
 {
+	if (b->bad) return 0;
 	if (b->n + n + 1 > b->cap) {
 		long nc = b->cap ? b->cap : 4096;
 		while (nc < b->n + n + 1) nc *= 2;
 		u8 *p = realloc(b->b, nc);
-		if (!p) return 0;
+		if (!p) { b->bad = 1; return 0; }
 		b->b = p; b->cap = nc;
 	}
 	memcpy(b->b + b->n, d, n); b->n += n; b->b[b->n] = 0;
@@ -129,6 +130,7 @@ static int zip_add(Buf *out, ZEnt *ents, int *ne, const char *name, const void *
 	buf_s(out, e->name);
 	buf_put(out, tmp, e->csize);
 	free(tmp);
+	if (out->bad) return 0;
 	(*ne)++;
 	return 1;
 }
@@ -412,6 +414,7 @@ static void write_para(Buf *b, const Para *p)
 			int m = k;
 			Buf tx = { 0 };
 			while (m < j && p->t[m] != '\t' && p->t[m] != '\n') { buf_u8(&tx, p->t[m]); m++; }
+			if (tx.bad) b->bad = 1;
 			buf_s(b, "<w:r>"); put_rpr(b, f);
 			buf_s(b, "<w:t xml:space=\"preserve\">");
 			if (tx.b) buf_esc(b, (char *)tx.b, tx.n);
@@ -477,7 +480,8 @@ int docx_save(const char *path)
 		"<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>"
 		"</w:numbering>";
 
-	int ok = zip_add(&out, ents, &ne, "[Content_Types].xml", ct, sizeof ct - 1) &&
+	int ok = !doc.bad &&
+	         zip_add(&out, ents, &ne, "[Content_Types].xml", ct, sizeof ct - 1) &&
 	         zip_add(&out, ents, &ne, "_rels/.rels", rels, sizeof rels - 1) &&
 	         zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
 	         zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", drels, sizeof drels - 1) &&
@@ -485,6 +489,9 @@ int docx_save(const char *path)
 	         zip_add(&out, ents, &ne, "word/numbering.xml", numbering, sizeof numbering - 1);
 	if (ok) {
 		zip_finish(&out, ents, ne);
+		ok = !out.bad;
+	}
+	if (ok) {
 		char tmp[300];
 		snprintf(tmp, sizeof tmp, "%s.tmp", path);
 		FILE *f = fopen(tmp, "wb");

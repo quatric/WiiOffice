@@ -187,10 +187,14 @@ static void sl_start(void *ud, const char *el0, const char **a)
 	else if (!strcmp(el, "p") && p->in_tx) {
 		char *keep = strdup("");
 		SPara *s = obj_add_para(o, "");
-		free(s->s);
-		fmt_default_para(s, o->ph);
-		if (p->ctr) s->align = AL_C;
-		s->s = keep;
+		if (s) {
+			free(s->s);
+			fmt_default_para(s, o->ph);
+			if (p->ctr) s->align = AL_C;
+			s->s = keep;
+		} else {
+			free(keep);
+		}
 		p->has_buNone = p->has_buChar = 0; p->in_p = 1; p->p_has_text = 0;
 	}
 	else if (!strcmp(el, "pPr") && p->in_p) {

@@ -908,7 +908,7 @@ int main(int argc, char **argv)
 			if (bd & WPAD_BUTTON_PLUS) set_zoom(zoom + 0.1333f);
 			if (bd & WPAD_BUTTON_MINUS) set_zoom(zoom - 0.1333f);
 		}
-		if ((bd & WPAD_BUTTON_HOME) && !modal.active) { if (osk) { OSK_Destroy(osk); osk = NULL; } else if (pn) popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
+		if ((bd & WPAD_BUTTON_HOME) && !modal.active) { if (osk) { OSK_Destroy(osk); osk = NULL; pending = 0; } else if (pn) popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
 		int wheel = 0, dx, dy;
 		INPUT_MouseDelta(&dx, &dy, &wheel);
 		if (wheel && !osk) { scroll_y -= wheel * 40; clamp_scroll(); }

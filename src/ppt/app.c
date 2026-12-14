@@ -134,12 +134,19 @@ static void request(int act, int arg)
 	pending = act; pending_arg = arg;
 	ui_modal("WiiPoint", "Do you want to save changes to this presentation?", "Save", "Don't Save", "Cancel", on_modal);
 }
+static void fix_save_name(char *name, size_t cap)
+{
+	for (char *c = name; *c; c++) if (*c == '/' || *c == '\\' || *c == ':') *c = '_';
+	if (!strcasecmp(ui_ext(name), ".pptx")) return;
+	if (!strcasecmp(ui_ext(name), ".ppt")) name[strlen(name) - 4] = 0;
+	strncat(name, ".pptx", cap - strlen(name) - 1);
+}
 static void on_osk_name(const char *t)
 {
 	char buf[200], p[300];
 	snprintf(buf, sizeof buf, "%s", t);
 	if (!buf[0]) { pending = 0; return; }
-	if (!*ui_ext(buf)) strncat(buf, ".pptx", sizeof buf - strlen(buf) - 1);
+	fix_save_name(buf, sizeof buf);
 	snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
 	int a = pending; pending = 0;
 	if (save_to(p) && a) perform(a, pending_arg);
@@ -261,7 +268,7 @@ typedef void (*ParaFn)(SPara *, int);
 static void apply_paras(ParaFn fn, int arg)
 {
 	Obj *o = SO(); if (!o || !text_capable(o)) return;
-	if (!o->np) { SPara base; fmt_default_para(&base, o->ph); SPara *p = obj_add_para(o, ""); char *s = p->s; *p = base; p->s = s; }
+	if (!o->np) { SPara base; fmt_default_para(&base, o->ph); SPara *p = obj_add_para(o, ""); if (!p) return; char *s = p->s; *p = base; p->s = s; }
 	ckpt();
 	if (edit_obj >= 0) fn(&o->p[ep], arg);
 	else for (int i = 0; i < o->np; i++) fn(&o->p[i], arg);
@@ -809,7 +816,7 @@ int main(int argc, char **argv)
 			if (ui.down & WPAD_BUTTON_MINUS) start_show(0);
 		}
 		if (edit_obj >= 0 && !modal && (ui.down & WPAD_BUTTON_1)) osk_edit(edit_obj);
-		if (ui.down & WPAD_BUTTON_HOME) { if (ui_osk_active()) ui_osk_cancel(); else if (ui_popup_active()) ui_popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
+		if ((ui.down & WPAD_BUTTON_HOME) && !ui_modal_active()) { if (ui_osk_active()) { ui_osk_cancel(); pending = 0; } else if (ui_popup_active()) ui_popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
 		if (edit_obj >= DK.s[cur]->n) edit_obj = -1;
 
 		if (backstage) {

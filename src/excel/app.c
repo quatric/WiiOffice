@@ -177,12 +177,19 @@ static void request(int act, int arg)
 	pending = act; pending_arg = arg;
 	ui_modal("WiiExcel", "Do you want to save changes to this workbook?", "Save", "Don't Save", "Cancel", on_modal);
 }
+static void fix_save_name(char *name, size_t cap)
+{
+	for (char *c = name; *c; c++) if (*c == '/' || *c == '\\' || *c == ':') *c = '_';
+	if (!strcasecmp(ext_of(name), ".xlsx") || !strcasecmp(ext_of(name), ".csv")) return;
+	if (!strcasecmp(ext_of(name), ".xls")) name[strlen(name) - 4] = 0;
+	strncat(name, ".xlsx", cap - strlen(name) - 1);
+}
 static void on_osk_name(const char *t)
 {
 	char buf[200], p[300];
 	snprintf(buf, sizeof buf, "%s", t);
 	if (!buf[0]) { pending = 0; return; }
-	if (!*ext_of(buf)) strncat(buf, ".xlsx", sizeof buf - strlen(buf) - 1);
+	fix_save_name(buf, sizeof buf);
 	snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
 	int a = pending; pending = 0;
 	if (save_to(p) && a) perform(a, pending_arg);
@@ -1186,7 +1193,7 @@ int main(int argc, char **argv)
 			if (ui.down & WPAD_BUTTON_PLUS) set_zoom(zoom + 0.1f);
 			if (ui.down & WPAD_BUTTON_MINUS) set_zoom(zoom - 0.1f);
 		}
-		if (ui.down & WPAD_BUTTON_HOME) { if (ui_osk_active()) ui_osk_cancel(); else if (ui_popup_active()) ui_popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
+		if ((ui.down & WPAD_BUTTON_HOME) && !ui_modal_active()) { if (ui_osk_active()) { ui_osk_cancel(); pending = 0; } else if (ui_popup_active()) ui_popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
 		if (ui.wheel && !modal) { top_row -= ui.wheel * 3; if (top_row < 0) top_row = 0; if (top_row > MAXR - 2) top_row = MAXR - 2; }
 		if (want_visible) { ensure_visible(); want_visible = 0; }
 

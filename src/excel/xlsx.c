@@ -592,7 +592,7 @@ int xlsx_save(const char *path)
 		sheet_extent(sh);
 		buf_f(&sx, "<dimension ref=\"A1:%s\"/>", "A1");
 		/* fix up dimension to real extent */
-		{ char last[16]; ref_str(sh->maxr < 0 ? 0 : sh->maxr, sh->maxc < 0 ? 0 : sh->maxc, last); sx.n = 0; sx.b[0] = 0;
+		{ char last[16]; ref_str(sh->maxr < 0 ? 0 : sh->maxr, sh->maxc < 0 ? 0 : sh->maxc, last); sx.n = 0; if (sx.b) sx.b[0] = 0;
 		  buf_s(&sx, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
 		  buf_f(&sx, "<dimension ref=\"A1:%s\"/>", last); }
 		buf_s(&sx, "<sheetViews><sheetView workbookViewId=\"0\"/></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/>");
@@ -633,7 +633,7 @@ int xlsx_save(const char *path)
 		buf_s(&sx, "</sheetData>");
 		if (sh->nchart) { ndrawings++; drawing_of_sheet[si] = ndrawings; buf_s(&sx, "<drawing r:id=\"rId1\"/>"); }
 		buf_s(&sx, "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/></worksheet>");
-		ok = zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
+		ok = sx.b && zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
 		free(sx.b);
 		buf_f(&ct, "<Override PartName=\"/xl/worksheets/sheet%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", si + 1);
 		buf_f(&wbx, "<sheet name=\""); buf_esc(&wbx, sh->name, strlen(sh->name)); buf_f(&wbx, "\" sheetId=\"%d\" r:id=\"rId%d\"/>", si + 1, si + 1);
