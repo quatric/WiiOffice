@@ -163,6 +163,16 @@ static void modal_open(const char *title, const char *text, const char *b1, cons
 static const char *ext_of(const char *p) { const char *d = strrchr(p, '.'); return d ? d : ""; }
 static const char *base_of(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
 
+/* The writer produces .docx (or plain .txt). Any other name, such as "letter.doc", would put docx data
+ * in a file Word cannot open and the Open list would never show, so turn it into a .docx name. */
+static void fix_save_name(char *name, size_t cap)
+{
+	for (char *c = name; *c; c++) if (*c == '/' || *c == '\\' || *c == ':') *c = '_';
+	if (!strcasecmp(ext_of(name), ".docx") || !strcasecmp(ext_of(name), ".txt")) return;
+	if (!strcasecmp(ext_of(name), ".doc")) name[strlen(name) - 4] = 0;
+	strncat(name, ".docx", cap - strlen(name) - 1);
+}
+
 static int save_to(const char *p)
 {
 	mkdir(DOC_DIR, 0777);
@@ -683,6 +693,21 @@ static void backstage_draw(void)
 }
 
 /* ------------------------------------------------------------ modals */
+static void modal_resolve(int res)
+{
+	modal.active = 0;
+	if (res == 0) {   /* save, then continue */
+		if (path[0]) { int a = pending; pending = 0; if (save_to(path)) perform(a, pending_arg); }
+		else { osk_open(2, "File name", "Document1.docx", OSK_FLAG_REQUIRE_TEXT); }
+	} else if (res == 1) {
+		doc_modified = 0;
+		int a = pending; pending = 0;
+		perform(a, pending_arg);
+	} else {
+		pending = 0;
+	}
+}
+
 static void modal_draw(void)
 {
 	if (!modal.active) return;
@@ -693,21 +718,13 @@ static void modal_draw(void)
 	gfx_rect(x, y, w, 22, C_BLUE);
 	gfx_text(0, 12, modal.title, x + 8, y + 16, C_WHITE);
 	gfx_text(0, 12, modal.text, x + 14, y + 52, C_TEXT);
+	/* The frame loop zeroes ui_click while an overlay is open so the page underneath stays inert;
+	 * the dialog's own buttons are the one place that must still see the click. */
+	ui_click = click_raw;
 	int res = -1;
 	for (int i = 0; i < 3; i++) if (btn(x + 40 + i * 100, y + h - 34, 90, 24, modal.b[i], 0, 12, 0, 1)) res = i;
-	if (res >= 0) {
-		modal.active = 0;
-		if (res == 0) {   /* save, then continue */
-			if (path[0]) { int a = pending; pending = 0; if (save_to(path)) perform(a, pending_arg); }
-			else { osk_open(2, "File name", "Document1.docx", OSK_FLAG_REQUIRE_TEXT); }
-		} else if (res == 1) {
-			doc_modified = 0;
-			int a = pending; pending = 0;
-			perform(a, pending_arg);
-		} else {
-			pending = 0;
-		}
-	}
+	ui_click = 0;
+	if (res >= 0) modal_resolve(res);
 }
 
 static void update_popup_draw(u32 down)
@@ -739,8 +756,17 @@ static void draw_cursor(void)
 static void handle_key(const input_key_event *ev)
 {
 	int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
-	if (modal.active || osk) return;
+	if (osk) return;
+	if (modal.active) {
+		if (ev->code == 0x28 || ev->code == 0x58) modal_resolve(0);          /* Enter: Save */
+		else if (ev->code == 0x29) modal_resolve(2);                         /* Esc: Cancel */
+		else if (ev->ch == 'd' || ev->ch == 'D' || ev->ch == 'n' || ev->ch == 'N') modal_resolve(1);   /* Don't Save */
+		return;
+	}
 	if (backstage) { if (ev->code == 0x29) backstage = 0; return; }
+	/* A dropdown (font size, colours...) hangs over the first lines of the page; typing must dismiss it
+	 * instead of leaving it covering the text the keys are editing. */
+	if (pn) { popup_close(); if (ev->code == 0x29) return; }
 	if (ctrl) {
 		char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
 		switch (c) {
@@ -882,7 +908,7 @@ int main(int argc, char **argv)
 			if (bd & WPAD_BUTTON_PLUS) set_zoom(zoom + 0.1333f);
 			if (bd & WPAD_BUTTON_MINUS) set_zoom(zoom - 0.1333f);
 		}
-		if (bd & WPAD_BUTTON_HOME) { if (osk) { OSK_Destroy(osk); osk = NULL; } else if (pn) popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
+		if ((bd & WPAD_BUTTON_HOME) && !modal.active) { if (osk) { OSK_Destroy(osk); osk = NULL; } else if (pn) popup_close(); else { backstage = !backstage; bs_page = 0; scan_files(); } }
 		int wheel = 0, dx, dy;
 		INPUT_MouseDelta(&dx, &dy, &wheel);
 		if (wheel && !osk) { scroll_y -= wheel * 40; clamp_scroll(); }
@@ -926,7 +952,7 @@ int main(int argc, char **argv)
 						int a = pending; pending = 0;
 						if (buf[0]) {
 							char p[300];
-							if (!*ext_of(buf)) strncat(buf, ".docx", sizeof buf - strlen(buf) - 1);
+							fix_save_name(buf, sizeof buf);
 							snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
 							if (save_to(p) && a) perform(a, pending_arg);
 						}
