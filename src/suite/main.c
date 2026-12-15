@@ -60,6 +60,6 @@ int main(int argc, char **argv)
 		gfx_text(0, 12, "Point and click, or D-pad + A.  Keyboard: 1 / 2 / 3.", 24, H - 24, RGB(120, 120, 120));
 		ui_end();
 	}
-	INPUT_Shutdown();
+	/* Do not INPUT_Shutdown() here: that disconnects the Wii Remotes, and the app would start with no pointer until a button is pressed. INPUT_Init() is safe to call twice. */
 	return pick == 0 ? word_main(argc, argv) : pick == 1 ? excel_main(argc, argv) : ppt_main(argc, argv);
 }
