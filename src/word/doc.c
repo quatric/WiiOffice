@@ -36,6 +36,7 @@ static void para_init(Para *p)
 {
 	memset(p, 0, sizeof *p);
 	p->cap = 16; p->t = malloc(p->cap * 4); p->f = malloc(p->cap * 2);
+	if (!p->t || !p->f) { free(p->t); free(p->f); p->t = NULL; p->f = NULL; p->cap = 0; }
 	p->after = 8.f; p->dirty = 1;
 }
 
@@ -44,7 +45,7 @@ static void para_free(Para *p) { free(p->t); free(p->f); free(p->ln); }
 static int para_reserve(Para *p, int need)
 {
 	if (need <= p->cap) return 1;
-	int nc = p->cap;
+	int nc = p->cap ? p->cap : 16;
 	while (nc < need) nc *= 2;
 	u32 *t = realloc(p->t, nc * 4); if (!t) return 0; p->t = t;
 	u16 *f = realloc(p->f, nc * 2); if (!f) return 0; p->f = f;
@@ -277,19 +278,32 @@ typedef struct { Doc d; Pos c, a; Page pg; } Snap;
 static Snap ustack[MAXUNDO], rstack[MAXUNDO];
 static int nu, nr;
 
-static void snap_take(Snap *s)
+static int snap_take(Snap *s)
 {
 	s->d.n = s->d.cap = D.n;
 	s->d.p = malloc(D.n * sizeof(Para));
+	if (!s->d.p) { s->d.n = s->d.cap = 0; return 0; }
 	for (int i = 0; i < D.n; i++) {
 		Para *a = &D.p[i], *b = &s->d.p[i];
 		*b = *a;
-		b->t = malloc(a->len * 4 + 4); memcpy(b->t, a->t, a->len * 4);
-		b->f = malloc(a->len * 2 + 2); memcpy(b->f, a->f, a->len * 2);
+		b->t = malloc(a->len * 4 + 4);
+		b->f = malloc(a->len * 2 + 2);
+		if (!b->t || !b->f) {
+			free(b->t); free(b->f);
+			s->d.n = i;
+			for (int k = 0; k < i; k++) { free(s->d.p[k].t); free(s->d.p[k].f); }
+			free(s->d.p); s->d.p = NULL; s->d.n = s->d.cap = 0;
+			return 0;
+		}
+		if (a->len > 0) {
+			memcpy(b->t, a->t, a->len * 4);
+			memcpy(b->f, a->f, a->len * 2);
+		}
 		b->cap = a->len; if (!b->cap) b->cap = 1;
 		b->ln = NULL; b->nln = b->lncap = 0; b->dirty = 1;
 	}
 	s->c = caret; s->a = anchor; s->pg = PG;
+	return 1;
 }
 
 static void snap_free(Snap *s)
@@ -306,7 +320,11 @@ static void snap_restore(Snap *s)
 	for (int i = 0; i < D.n; i++) {
 		Para *p = &D.p[i];
 		if (p->cap < 16) {   /* keep the doubling invariant in para_reserve */
-			p->t = realloc(p->t, 16 * 4); p->f = realloc(p->f, 16 * 2); p->cap = 16;
+			u32 *nt = realloc(p->t, 16 * 4);
+			u16 *nf = realloc(p->f, 16 * 2);
+			if (nt) p->t = nt;
+			if (nf) p->f = nf;
+			if (nt && nf) p->cap = 16;
 		}
 	}
 	s->d.p = NULL; s->d.n = 0;
@@ -333,14 +351,15 @@ void undo_checkpoint(void)
 	for (int i = 0; i < nr; i++) snap_free(&rstack[i]);
 	nr = 0;
 	if (nu == MAXUNDO) drop_oldest(ustack, &nu);
-	snap_take(&ustack[nu++]);
+	if (snap_take(&ustack[nu])) nu++;
 }
 
 void undo(void)
 {
 	if (!nu) return;
 	if (nr == MAXUNDO) drop_oldest(rstack, &nr);
-	snap_take(&rstack[nr++]);
+	if (!snap_take(&rstack[nr])) return;
+	nr++;
 	nu--;
 	snap_restore(&ustack[nu]);
 	doc_modified = 1;
@@ -350,7 +369,8 @@ void redo(void)
 {
 	if (!nr) return;
 	if (nu == MAXUNDO) drop_oldest(ustack, &nu);
-	snap_take(&ustack[nu++]);
+	if (!snap_take(&ustack[nu])) return;
+	nu++;
 	nr--;
 	snap_restore(&rstack[nr]);
 	doc_modified = 1;
@@ -370,14 +390,15 @@ void ed_sel_range(Pos *a, Pos *b)
 
 static void touch(int pi) { if (pi >= 0 && pi < D.n) D.p[pi].dirty = 1; doc_modified = 1; }
 
-static void raw_insert(Pos at, u32 cp, u16 fid)
+static int raw_insert(Pos at, u32 cp, u16 fid)
 {
 	Para *p = &D.p[at.p];
-	if (!para_reserve(p, p->len + 1)) return;
+	if (!para_reserve(p, p->len + 1)) return 0;
 	memmove(p->t + at.i + 1, p->t + at.i, (p->len - at.i) * 4);
 	memmove(p->f + at.i + 1, p->f + at.i, (p->len - at.i) * 2);
 	p->t[at.i] = cp; p->f[at.i] = fid; p->len++;
 	touch(at.p);
+	return 1;
 }
 
 static int raw_split(Pos at)
@@ -402,19 +423,20 @@ static int raw_split(Pos at)
 	return 1;
 }
 
-static void raw_join(int pi)   /* merge paragraph pi+1 into pi */
+static int raw_join(int pi)   /* merge paragraph pi+1 into pi */
 {
 	Para *a = &D.p[pi], *b = &D.p[pi + 1];
-	if (!para_reserve(a, a->len + b->len + 1)) return;
+	if (!para_reserve(a, a->len + b->len + 1)) return 0;
 	memcpy(a->t + a->len, b->t, b->len * 4);
 	memcpy(a->f + a->len, b->f, b->len * 2);
 	a->len += b->len;
 	a->dirty = 1;
 	doc_del_para(pi + 1);
 	doc_modified = 1;
+	return 1;
 }
 
-static void raw_delete_range(Pos a, Pos b)
+static int raw_delete_range(Pos a, Pos b)
 {
 	if (a.p == b.p) {
 		Para *p = &D.p[a.p];
@@ -422,11 +444,11 @@ static void raw_delete_range(Pos a, Pos b)
 		memmove(p->f + a.i, p->f + b.i, (p->len - b.i) * 2);
 		p->len -= b.i - a.i;
 		touch(a.p);
-		return;
+		return 1;
 	}
 	Para *pa = &D.p[a.p], *pb = &D.p[b.p];
 	int rest = pb->len - b.i;
-	if (!para_reserve(pa, a.i + rest + 1)) return;
+	if (!para_reserve(pa, a.i + rest + 1)) return 0;
 	pa->len = a.i;
 	if (rest > 0) {
 		memcpy(pa->t + a.i, pb->t + b.i, rest * 4);
@@ -436,13 +458,14 @@ static void raw_delete_range(Pos a, Pos b)
 	pa->dirty = 1;
 	for (int k = b.p; k > a.p; k--) doc_del_para(k);
 	doc_modified = 1;
+	return 1;
 }
 
 void ed_delete_sel(void)
 {
 	if (!ed_has_sel()) return;
 	Pos a, b; ed_sel_range(&a, &b);
-	raw_delete_range(a, b);
+	if (!raw_delete_range(a, b)) return;
 	caret = anchor = a;
 }
 
@@ -457,7 +480,7 @@ void ed_insert_cp(u32 cp)
 {
 	if (cp < 32 && cp != '\t' && cp != '\n') return;
 	ed_delete_sel();
-	raw_insert(caret, cp, fmt_intern(curfmt));
+	if (!raw_insert(caret, cp, fmt_intern(curfmt))) return;
 	caret.i++; anchor = caret;
 }
 
@@ -483,11 +506,11 @@ void ed_backspace(void)
 	if (ed_has_sel()) { ed_delete_sel(); return; }
 	if (caret.i > 0) {
 		Pos a = { caret.p, caret.i - 1 };
-		raw_delete_range(a, caret);
+		if (!raw_delete_range(a, caret)) return;
 		caret = anchor = a;
 	} else if (caret.p > 0) {
 		int len = D.p[caret.p - 1].len;
-		raw_join(caret.p - 1);
+		if (!raw_join(caret.p - 1)) return;
 		caret.p--; caret.i = len; anchor = caret;
 	}
 }
@@ -540,11 +563,30 @@ void ed_move(int dir, int extend)
 		while (caret.i < p->len && is_word(p->t[caret.i])) caret.i++;
 		while (caret.i < p->len && !is_word(p->t[caret.i])) caret.i++;
 		break;
-	case MV_UP: case MV_DOWN: case MV_PGUP: case MV_PGDN: {
+	case MV_UP: case MV_DOWN: {
 		if (!pos_to_view(caret, &x, &y, &h)) break;
 		if (goalx < 0) goalx = x;
-		float dy = dir == MV_UP ? -(h * 0.5f) - 1 : dir == MV_DOWN ? h * 1.5f + 1 :
-		           dir == MV_PGUP ? -(PG.h - PG.mt - PG.mb) : (PG.h - PG.mt - PG.mb);
+		int li = find_ln(p, caret.i);
+		int tp = caret.p, tli = li;
+		if (dir == MV_UP) {
+			if (li > 0) tli = li - 1;
+			else if (caret.p > 0) { tp = caret.p - 1; tli = D.p[tp].nln - 1; }
+			else { caret.i = 0; break; }
+		} else {
+			if (li + 1 < p->nln) tli = li + 1;
+			else if (caret.p + 1 < D.n) { tp = caret.p + 1; tli = 0; }
+			else { caret.i = p->len; break; }
+		}
+		if (tli >= 0 && tli < D.p[tp].nln) {
+			Ln *tl = &D.p[tp].ln[tli];
+			caret = view_to_pos(goalx, tl->absy + tl->h * 0.5f);
+		}
+		keepgoal = 1;
+		break; }
+	case MV_PGUP: case MV_PGDN: {
+		if (!pos_to_view(caret, &x, &y, &h)) break;
+		if (goalx < 0) goalx = x;
+		float dy = dir == MV_PGUP ? -(PG.h - PG.mt - PG.mb) : (PG.h - PG.mt - PG.mb);
 		float ny = y + dy;
 		if (ny < 0) { caret.p = caret.i = 0; break; }
 		caret = view_to_pos(goalx, ny);
@@ -710,8 +752,11 @@ void ed_copy(void)
 		int s = pi == a.p ? a.i : 0, e = pi == b.p ? b.i : p->len;
 		clip_len[clip_n] = e - s;
 		clip_t[clip_n] = malloc((e - s) * 4 + 4); clip_f[clip_n] = malloc((e - s) * 2 + 2);
-		memcpy(clip_t[clip_n], p->t + s, (e - s) * 4);
-		memcpy(clip_f[clip_n], p->f + s, (e - s) * 2);
+		if (!clip_t[clip_n] || !clip_f[clip_n]) { free(clip_t[clip_n]); free(clip_f[clip_n]); clip_t[clip_n] = NULL; clip_f[clip_n] = NULL; break; }
+		if (e > s) {
+			memcpy(clip_t[clip_n], p->t + s, (e - s) * 4);
+			memcpy(clip_f[clip_n], p->f + s, (e - s) * 2);
+		}
 		clip_n++;
 	}
 }
@@ -724,7 +769,7 @@ void ed_paste(void)
 	ed_delete_sel();
 	for (int k = 0; k < clip_n; k++) {
 		if (k > 0) { if (!raw_split(caret)) break; caret.p++; caret.i = 0; }
-		for (int i = 0; i < clip_len[k]; i++) { raw_insert(caret, clip_t[k][i], clip_f[k][i]); caret.i++; }
+		for (int i = 0; i < clip_len[k]; i++) { if (!raw_insert(caret, clip_t[k][i], clip_f[k][i])) break; caret.i++; }
 	}
 	anchor = caret;
 }

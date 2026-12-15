@@ -47,7 +47,7 @@ void deck_reset(void)
 	slide_new_layout(0, 0);
 }
 
-static Slide *slide_alloc(void) { Slide *s = calloc(1, sizeof *s); s->bg = COLOR_NONE; return s; }
+static Slide *slide_alloc(void) { Slide *s = calloc(1, sizeof *s); if (s) s->bg = COLOR_NONE; return s; }
 
 static int deck_insert(Slide *s, int at)
 {
@@ -116,6 +116,7 @@ SPara *obj_add_para(Obj *o, const char *text)
 	if (o->np > 1) { *p = o->p[o->np - 2]; }
 	else fmt_default_para(p, o->ph);
 	p->s = strdup(text ? text : "");
+	if (!p->s) { o->np--; return NULL; }
 	return p;
 }
 
@@ -134,6 +135,7 @@ void obj_set_text(Obj *o, const char *text)
 		free(p->s);
 		SPara keep = base; keep.s = NULL;
 		*p = keep; p->s = strndup(a, n);
+		if (!p->s) { o->np--; break; }
 		if (!nl) break;
 		a = nl + 1;
 	}
@@ -143,31 +145,32 @@ void obj_set_text(Obj *o, const char *text)
 char *obj_get_text(Obj *o)
 {
 	long n = 1;
-	for (int i = 0; i < o->np; i++) n += strlen(o->p[i].s) + 1;
+	for (int i = 0; i < o->np; i++) n += strlen(o->p[i].s ? o->p[i].s : "") + 1;
 	char *r = malloc(n);
 	if (!r) return NULL;
 	r[0] = 0;
-	for (int i = 0; i < o->np; i++) { strcat(r, o->p[i].s); if (i + 1 < o->np) strcat(r, "\n"); }
+	for (int i = 0; i < o->np; i++) { strcat(r, o->p[i].s ? o->p[i].s : ""); if (i + 1 < o->np) strcat(r, "\n"); }
 	return r;
 }
 
 Slide *slide_new_layout(int at, int layout)
 {
 	Slide *s = slide_new(at);
+	if (!s) return NULL;
 	Obj *o;
 	switch (layout) {
 	case 0: {
 		SPara *p;
-		o = slide_add(s, OB_TEXT, 120, 88, 720, 188); o->ph = PH_TITLE; o->valign = VA_BOT; p = obj_add_para(o, ""); if (p) p->align = AL_C;
-		o = slide_add(s, OB_TEXT, 120, 284, 720, 130); o->ph = PH_SUBTITLE; o->valign = VA_TOP; obj_add_para(o, "");
+		o = slide_add(s, OB_TEXT, 120, 88, 720, 188); if (o) { o->ph = PH_TITLE; o->valign = VA_BOT; p = obj_add_para(o, ""); if (p) p->align = AL_C; }
+		o = slide_add(s, OB_TEXT, 120, 284, 720, 130); if (o) { o->ph = PH_SUBTITLE; o->valign = VA_TOP; obj_add_para(o, ""); }
 		break;
 	}
 	case 1:
-		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, "");
-		o = slide_add(s, OB_TEXT, 66, 138, 828, 360); o->ph = PH_BODY; o->valign = VA_TOP; obj_add_para(o, "");
+		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); if (o) { o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, ""); }
+		o = slide_add(s, OB_TEXT, 66, 138, 828, 360); if (o) { o->ph = PH_BODY; o->valign = VA_TOP; obj_add_para(o, ""); }
 		break;
 	case 2:
-		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, "");
+		o = slide_add(s, OB_TEXT, 66, 28, 828, 100); if (o) { o->ph = PH_TITLE; o->valign = VA_MID; obj_add_para(o, ""); }
 		break;
 	}
 	return s;
@@ -176,16 +179,18 @@ Slide *slide_new_layout(int at, int layout)
 Slide *slide_dup(int at)
 {
 	Slide *src = DK.s[at], *d = slide_alloc();
+	if (!d) return NULL;
 	d->bg = src->bg; d->fade = src->fade;
 	for (int i = 0; i < src->n; i++) {
 		Obj *so = &src->o[i];
 		Obj *o = slide_add(d, so->type, so->x, so->y, so->w, so->h);
+		if (!o) continue;
 		Obj keep = *so; keep.p = NULL; keep.np = keep.pcap = 0; keep.img = NULL;
 		*o = keep;
 		for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(o, so->p[k].s); if (p) { char *s = p->s; *p = so->p[k]; p->s = s; } }
 		if (so->img) { o->img = malloc(so->imgn); if (o->img) memcpy(o->img, so->img, so->imgn); else o->imgn = 0; }
 	}
-	deck_insert(d, at + 1);
+	if (!deck_insert(d, at + 1)) { slide_free(d); return NULL; }
 	return d;
 }
 
@@ -212,14 +217,27 @@ struct DeckSnap { Slide **s; int n; float w, h; int theme; };
 static Slide *slide_clone(const Slide *src)
 {
 	Slide *d = slide_alloc();
+	if (!d) return NULL;
 	d->bg = src->bg; d->fade = src->fade;
-	d->o = malloc((src->n ? src->n : 1) * sizeof(Obj)); d->cap = src->n ? src->n : 1; d->n = src->n;
+	d->o = malloc((src->n ? src->n : 1) * sizeof(Obj));
+	if (!d->o) { free(d); return NULL; }
+	d->cap = src->n ? src->n : 1; d->n = 0;
 	for (int i = 0; i < src->n; i++) {
 		const Obj *so = &src->o[i]; Obj *o = &d->o[i];
 		*o = *so;
-		o->p = malloc((so->np ? so->np : 1) * sizeof(SPara)); o->pcap = so->np ? so->np : 1;
-		for (int k = 0; k < so->np; k++) { o->p[k] = so->p[k]; o->p[k].s = strdup(so->p[k].s); }
+		o->p = malloc((so->np ? so->np : 1) * sizeof(SPara));
+		o->pcap = o->p ? (so->np ? so->np : 1) : 0;
+		o->np = 0;
+		if (o->p) {
+			for (int k = 0; k < so->np; k++) {
+				o->p[k] = so->p[k];
+				o->p[k].s = strdup(so->p[k].s ? so->p[k].s : "");
+				if (o->p[k].s) o->np++;
+				else break;
+			}
+		}
 		if (so->img) { o->img = malloc(so->imgn); if (o->img) memcpy(o->img, so->img, so->imgn); else o->imgn = 0; }
+		d->n++;
 	}
 	return d;
 }
@@ -227,19 +245,30 @@ static Slide *slide_clone(const Slide *src)
 DeckSnap *deck_snap(void)
 {
 	DeckSnap *d = calloc(1, sizeof *d);
-	d->n = DK.n; d->w = DK.w; d->h = DK.h; d->theme = DK.theme;
-	d->s = malloc(DK.n * sizeof(Slide *));
-	for (int i = 0; i < DK.n; i++) d->s[i] = slide_clone(DK.s[i]);
+	if (!d) return NULL;
+	d->w = DK.w; d->h = DK.h; d->theme = DK.theme;
+	d->s = calloc(DK.n ? DK.n : 1, sizeof(Slide *));
+	if (!d->s) { free(d); return NULL; }
+	for (int i = 0; i < DK.n; i++) {
+		d->s[i] = slide_clone(DK.s[i]);
+		if (!d->s[i]) { deck_snap_free(d); return NULL; }
+		d->n++;
+	}
 	return d;
 }
 
 void deck_snap_restore(DeckSnap *d)
 {
+	if (!d) return;
 	for (int i = 0; i < DK.n; i++) slide_free(DK.s[i]);
 	free(DK.s);
-	DK.n = DK.cap = d->n; DK.w = d->w; DK.h = d->h; DK.theme = d->theme;
-	DK.s = malloc(d->n * sizeof(Slide *));
-	for (int i = 0; i < d->n; i++) DK.s[i] = slide_clone(d->s[i]);
+	DK.n = 0; DK.cap = d->n; DK.w = d->w; DK.h = d->h; DK.theme = d->theme;
+	DK.s = calloc(d->n ? d->n : 1, sizeof(Slide *));
+	if (!DK.s) { DK.cap = 0; return; }
+	for (int i = 0; i < d->n; i++) {
+		DK.s[i] = slide_clone(d->s[i]);
+		if (DK.s[i]) DK.n++;
+	}
 	deck_modified = 1;
 }
 
@@ -269,7 +298,7 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
 		if (wmax < 10) wmax = 10;
 		float asc = gfx_ascent_em(face) * pt, desc = gfx_descent_em(face) * pt;
 		float lh = (asc + desc) * 1.08f;
-		int len = strlen(p->s), start = 0;
+		int len = p->s ? (int)strlen(p->s) : 0, start = 0;
 		if (pi > 0) y += pt * 0.18f;   /* space before */
 		do {
 			float x = 0, brkx = 0; int brk = -1, i = start, end = -1, hard = 0;

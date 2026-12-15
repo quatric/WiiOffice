@@ -146,7 +146,7 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
 	free(x->text); x->text = NULL; free(x->vs); x->vs = NULL;
 	x->isf = 0; x->gen = 0;
 	double v; int pct;
-	if (txt[0] == '=' && txt[1]) { x->isf = 1; x->type = V_EMPTY; x->text = strdup(txt + 1); }
+	if (txt[0] == '=' && txt[1]) { x->text = strdup(txt + 1); if (x->text) { x->isf = 1; x->type = V_EMPTY; } else { x->type = V_EMPTY; } }
 	else if (txt[0] != '\'' && parse_number(txt, &v, &pct)) {
 		x->type = V_NUM; x->num = v;
 		if (pct && !style_get(x->style).numfmt) { CStyle s = style_get(x->style); s.numfmt = NF_PERCENT0; x->style = style_intern(s); }
@@ -668,10 +668,27 @@ static Val call_fn(const char *name, Val *a, int n)
 	if (!strcasecmp(name, "ISTEXT")) { NEED(1); return vbool(to_scalar(a[0]).t == V_STR); }
 	if (!strcasecmp(name, "AND") || !strcasecmp(name, "OR")) {
 		int isand = !strcasecmp(name, "AND"), r = isand;
-		for (int i = 0; i < n; i++) { Val v = to_scalar(a[i]); int t = v.n != 0; if (isand) r = r && t; else r = r || t; }
+		for (int i = 0; i < n; i++) {
+			if (a[i].t == V_RANGE) {
+				Rng g = rng_stack[(int)a[i].n];
+				for (int rr = g.r1; rr <= g.r2; rr++) for (int cc = g.c1; cc <= g.c2; cc++) {
+					Val v = cell_val_in(B.s[g.sheet], rr, cc);
+					if (v.t == V_ERR) return v;
+					if (v.t == V_NUM || v.t == V_BOOL) {
+						int t = v.n != 0;
+						r = isand ? (r && t) : (r || t);
+					}
+				}
+			} else {
+				Val v = to_scalar(a[i]);
+				if (v.t == V_ERR) return v;
+				int t = v.n != 0;
+				r = isand ? (r && t) : (r || t);
+			}
+		}
 		return vbool(r);
 	}
-	if (!strcasecmp(name, "NOT")) { NEED(1); return vbool(!(to_scalar(a[0]).n != 0)); }
+	if (!strcasecmp(name, "NOT")) { NEED(1); Val v = to_scalar(a[0]); if (v.t == V_ERR) return v; return vbool(!(v.n != 0)); }
 	if (!strcasecmp(name, "ABS")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(fabs(x)); }
 	if (!strcasecmp(name, "SQRT")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : x < 0 ? verr("#NUM!") : vnum(sqrt(x)); }
 	if (!strcasecmp(name, "INT")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(floor(x)); }
@@ -962,7 +979,7 @@ static int ins_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, int
 	if (sn) { target = NULL; for (int i = 0; i < B.n; i++) if ((int)strlen(B.s[i]->name) == sl && !strncasecmp(B.s[i]->name, sn, sl)) target = B.s[i]; }
 	if (target != B.s[x->sheet]) return 0;
 	int *v = x->is_row ? r : c;
-	if (x->delta > 0) { if (*v >= x->at) *v += 1; }
+	if (x->delta > 0) { if (*v >= x->at) { if (*v + 1 >= (x->is_row ? MAXR : MAXC)) return -1; *v += 1; } }
 	else { if (*v == x->at) return -1; if (*v > x->at) *v -= 1; }
 	return 0;
 }
@@ -973,11 +990,11 @@ void adjust_for_insert(int sheet, int is_row, int at, int delta)
 		Sheet *sh = B.s[si];
 		for (int r = 0; r < MAXR; r++) for (int c = 0; c < MAXC; c++) {
 			Cell *x = sh->cells[r][c];
-			if (!x || !x->isf) continue;
+			if (!x || !x->isf || !x->text) continue;
 			char out[512];
 			InsCtx ctx = { sheet, sh, is_row, at, delta };
 			rewrite_refs(x->text, out, sizeof out, ins_fn, &ctx);
-			if (strcmp(out, x->text)) { free(x->text); x->text = strdup(out); }
+			if (strcmp(out, x->text)) { char *nt = strdup(out); if (nt) { free(x->text); x->text = nt; } }
 		}
 	}
 }
@@ -1061,8 +1078,10 @@ struct BookSnap { SnapSheet *s; int n, active; };
 BookSnap *book_snap(void)
 {
 	BookSnap *b = calloc(1, sizeof *b);
+	if (!b) return NULL;
 	b->n = B.n; b->active = B.active;
-	b->s = calloc(B.n, sizeof(SnapSheet));
+	b->s = calloc(B.n ? B.n : 1, sizeof(SnapSheet));
+	if (!b->s) { free(b); return NULL; }
 	for (int i = 0; i < B.n; i++) {
 		Sheet *sh = B.s[i]; SnapSheet *d = &b->s[i];
 		snprintf(d->name, sizeof d->name, "%s", sh->name);
@@ -1071,6 +1090,7 @@ BookSnap *book_snap(void)
 		int cnt = 0;
 		for (int r = 0; r <= sh->maxr; r++) for (int c = 0; c <= sh->maxc; c++) if (sh->cells[r][c]) cnt++;
 		d->cells = malloc((cnt ? cnt : 1) * sizeof(SnapCell));
+		if (!d->cells) continue;
 		for (int r = 0; r <= sh->maxr; r++) for (int c = 0; c <= sh->maxc; c++) {
 			Cell *x = sh->cells[r][c];
 			if (!x) continue;
@@ -1085,16 +1105,19 @@ BookSnap *book_snap(void)
 
 void book_snap_restore(BookSnap *b)
 {
+	if (!b) return;
 	for (int i = 0; i < B.n; i++) sheet_free(B.s[i]);
 	memset(&B, 0, sizeof B);
 	for (int i = 0; i < b->n; i++) {
 		Sheet *sh = book_add_sheet(b->s[i].name);
+		if (!sh) continue;
 		SnapSheet *d = &b->s[i];
 		memcpy(sh->colw, d->colw, sizeof sh->colw); memcpy(sh->rowh, d->rowh, sizeof sh->rowh);
 		memcpy(sh->charts, d->charts, sizeof sh->charts); sh->nchart = d->nchart;
 		for (int k = 0; k < d->ncells; k++) {
 			SnapCell *sc = &d->cells[k];
 			Cell *x = sheet_cell(sh, sc->r, sc->c, 1);
+			if (!x) continue;
 			*x = sc->cell;
 			x->text = sc->cell.text ? strdup(sc->cell.text) : NULL;
 		}

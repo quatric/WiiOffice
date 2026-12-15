@@ -25,6 +25,8 @@ static int prev_held;
 static input_key_event rep_ev; static int rep_on, rep_cnt;
 static input_key_event keyq[16]; static int kq_n;
 
+static int kq_pos;
+
 void ui_begin(void)
 {
 	INPUT_Update();
@@ -42,7 +44,8 @@ void ui_begin(void)
 	ui.shift = m & INPUT_MOD_SHIFT; ui.ctrl = m & INPUT_MOD_CTRL;
 	/* keyboard events + auto-repeat */
 	input_key_event ev;
-	kq_n = 0;
+	kq_n = 0; kq_pos = 0;
+	if (ui_osk_active()) rep_on = 0;
 	while (!ui_osk_active() && INPUT_KeyPop(&ev)) { if (kq_n < 16) keyq[kq_n++] = ev; rep_ev = ev; rep_on = 1; rep_cnt = 0; }
 	if (rep_on) {
 		if (!INPUT_KeyHeld(rep_ev.code)) rep_on = 0;
@@ -55,9 +58,8 @@ void ui_begin(void)
 
 int ui_key(input_key_event *ev)
 {
-	static int pos;
-	if (pos >= kq_n) { pos = 0; kq_n = 0; return 0; }
-	*ev = keyq[pos++];
+	if (kq_pos >= kq_n) { kq_pos = 0; kq_n = 0; return 0; }
+	*ev = keyq[kq_pos++];
 	return 1;
 }
 

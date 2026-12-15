@@ -176,6 +176,7 @@ int gfx_init(const char *fontdir)
 		FILE *f = fopen(p, "rb");
 		if (!f) continue;
 		fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+		if (n <= 0) { fclose(f); continue; }
 		fontbuf[i] = malloc(n);
 		if (fontbuf[i] && fread(fontbuf[i], 1, n, f) == (size_t)n &&
 		    !FT_New_Memory_Face(ft, fontbuf[i], n, 0, &faces[i])) ok++;
