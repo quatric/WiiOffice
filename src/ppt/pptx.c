@@ -223,6 +223,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
 			resolve(p->part, r->target, name, sizeof name);
 			u8 *d = zip_extract(p->z, p->zn, name, &n);
 			if (d && n < 4 * 1024 * 1024) {
+				free(o->img);
 				o->img = d; o->imgn = n; dot = strrchr(name, '.');
 				snprintf(o->imgext, sizeof o->imgext, "%s", dot ? dot + 1 : "png");
 				snprintf(o->label, sizeof o->label, "%.20s", strrchr(name, '/') ? strrchr(name, '/') + 1 : name);

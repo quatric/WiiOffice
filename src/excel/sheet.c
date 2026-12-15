@@ -159,6 +159,7 @@ double date_serial_today(void) { return floor((double)time(NULL) / 86400.0) + 25
 
 static void serial_to_ymd(double serial, int *y, int *m, int *d)
 {
+	if (!isfinite(serial) || serial < -657434.0 || serial > 2958465.0) { *y = 1900; *m = 1; *d = 1; return; }
 	long z = (long)floor(serial) - 25569 + 719468;
 	long era = (z >= 0 ? z : z - 146096) / 146097;
 	long doe = z - era * 146097;
@@ -692,17 +693,17 @@ static Val call_fn(const char *name, Val *a, int n)
 	if (!strcasecmp(name, "ABS")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(fabs(x)); }
 	if (!strcasecmp(name, "SQRT")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : x < 0 ? verr("#NUM!") : vnum(sqrt(x)); }
 	if (!strcasecmp(name, "INT")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(floor(x)); }
-	if (!strcasecmp(name, "SIGN")) { NEED(1); double x = NUM(0); return vnum(x > 0 ? 1 : x < 0 ? -1 : 0); }
-	if (!strcasecmp(name, "EXP")) { NEED(1); return vnum(exp(NUM(0))); }
-	if (!strcasecmp(name, "LN")) { NEED(1); double x = NUM(0); return x <= 0 ? verr("#NUM!") : vnum(log(x)); }
-	if (!strcasecmp(name, "LOG10")) { NEED(1); double x = NUM(0); return x <= 0 ? verr("#NUM!") : vnum(log10(x)); }
-	if (!strcasecmp(name, "LOG")) { NEED(1); double x = NUM(0), b = n > 1 ? NUM(1) : 10; return x <= 0 || b <= 0 || b == 1 ? verr("#NUM!") : vnum(log(x) / log(b)); }
-	if (!strcasecmp(name, "SIN")) { NEED(1); return vnum(sin(NUM(0))); }
-	if (!strcasecmp(name, "COS")) { NEED(1); return vnum(cos(NUM(0))); }
-	if (!strcasecmp(name, "TAN")) { NEED(1); return vnum(tan(NUM(0))); }
+	if (!strcasecmp(name, "SIGN")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(x > 0 ? 1 : x < 0 ? -1 : 0); }
+	if (!strcasecmp(name, "EXP")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(exp(x)); }
+	if (!strcasecmp(name, "LN")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : x <= 0 ? verr("#NUM!") : vnum(log(x)); }
+	if (!strcasecmp(name, "LOG10")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : x <= 0 ? verr("#NUM!") : vnum(log10(x)); }
+	if (!strcasecmp(name, "LOG")) { NEED(1); double x = NUM(0), b = n > 1 ? NUM(1) : 10; return e ? verr("#VALUE!") : x <= 0 || b <= 0 || b == 1 ? verr("#NUM!") : vnum(log(x) / log(b)); }
+	if (!strcasecmp(name, "SIN")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(sin(x)); }
+	if (!strcasecmp(name, "COS")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(cos(x)); }
+	if (!strcasecmp(name, "TAN")) { NEED(1); double x = NUM(0); return e ? verr("#VALUE!") : vnum(tan(x)); }
 	if (!strcasecmp(name, "PI")) return vnum(M_PI);
-	if (!strcasecmp(name, "POWER")) { NEED(2); double x = NUM(0), y = NUM(1); double r = pow(x, y); return isnan(r) ? verr("#NUM!") : vnum(r); }
-	if (!strcasecmp(name, "MOD")) { NEED(2); double x = NUM(0), y = NUM(1); return y == 0 ? verr("#DIV/0!") : vnum(x - y * floor(x / y)); }
+	if (!strcasecmp(name, "POWER")) { NEED(2); double x = NUM(0), y = NUM(1); if (e) return verr("#VALUE!"); double r = pow(x, y); return isnan(r) ? verr("#NUM!") : vnum(r); }
+	if (!strcasecmp(name, "MOD")) { NEED(2); double x = NUM(0), y = NUM(1); return e ? verr("#VALUE!") : y == 0 ? verr("#DIV/0!") : vnum(x - y * floor(x / y)); }
 	if (!strcasecmp(name, "ROUND") || !strcasecmp(name, "ROUNDUP") || !strcasecmp(name, "ROUNDDOWN")) {
 		NEED(1); double x = NUM(0); int d = n > 1 ? (int)NUM(1) : 0;
 		double m = pow(10, d), y = x * m;
@@ -711,8 +712,8 @@ static Val call_fn(const char *name, Val *a, int n)
 		else y = y < 0 ? -floor(-y + 1e-9) : floor(y + 1e-9);
 		return e ? verr("#VALUE!") : vnum(y / m);
 	}
-	if (!strcasecmp(name, "FLOOR")) { NEED(2); double x = NUM(0), s = NUM(1); return s == 0 ? verr("#DIV/0!") : vnum(floor(x / s) * s); }
-	if (!strcasecmp(name, "CEILING")) { NEED(2); double x = NUM(0), s = NUM(1); return s == 0 ? verr("#DIV/0!") : vnum(ceil(x / s) * s); }
+	if (!strcasecmp(name, "FLOOR")) { NEED(2); double x = NUM(0), s = NUM(1); return e ? verr("#VALUE!") : s == 0 ? verr("#DIV/0!") : vnum(floor(x / s) * s); }
+	if (!strcasecmp(name, "CEILING")) { NEED(2); double x = NUM(0), s = NUM(1); return e ? verr("#VALUE!") : s == 0 ? verr("#DIV/0!") : vnum(ceil(x / s) * s); }
 	if (!strcasecmp(name, "LEN")) { NEED(1); char t[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t); return vnum(strlen(t)); }
 	if (!strcasecmp(name, "UPPER") || !strcasecmp(name, "LOWER")) {
 		NEED(1); char t[256]; Val v = to_scalar(a[0]); val_text(&v, 0, t, sizeof t);
@@ -1097,6 +1098,7 @@ BookSnap *book_snap(void)
 			SnapCell *sc = &d->cells[d->ncells++];
 			sc->r = r; sc->c = c; sc->cell = *x;
 			sc->cell.text = x->text ? strdup(x->text) : NULL;
+			if (x->text && !sc->cell.text) { sc->cell.isf = 0; sc->cell.type = V_EMPTY; }
 			sc->cell.vs = NULL; sc->cell.gen = 0; sc->cell.busy = 0;
 		}
 	}
@@ -1120,6 +1122,7 @@ void book_snap_restore(BookSnap *b)
 			if (!x) continue;
 			*x = sc->cell;
 			x->text = sc->cell.text ? strdup(sc->cell.text) : NULL;
+			if (sc->cell.text && !x->text) { x->isf = 0; x->type = V_EMPTY; }
 		}
 	}
 	B.active = b->active < B.n ? b->active : 0;
