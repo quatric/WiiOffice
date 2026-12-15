@@ -781,6 +781,7 @@ static Val call_fn(const char *name, Val *a, int n)
 	if (!strcasecmp(name, "SUMPRODUCT")) {
 		NEED(2); if (a[0].t != V_RANGE || a[1].t != V_RANGE) return verr("#VALUE!");
 		Rng g = rng_stack[(int)a[0].n], h = rng_stack[(int)a[1].n]; double s = 0;
+		if ((g.r2 - g.r1) != (h.r2 - h.r1) || (g.c2 - g.c1) != (h.c2 - h.c1)) return verr("#VALUE!");
 		for (int r = 0; r <= g.r2 - g.r1; r++) for (int c = 0; c <= g.c2 - g.c1; c++) {
 			Val x = cell_val_in(B.s[g.sheet], g.r1 + r, g.c1 + c), y = cell_val_in(B.s[h.sheet], h.r1 + r, h.c1 + c);
 			if (x.t == V_NUM && y.t == V_NUM) s += x.n * y.n;

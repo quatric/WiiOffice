@@ -541,13 +541,14 @@ int txt_load(const char *path)
 
 int txt_save(const char *path)
 {
-	FILE *f = fopen(path, "wb");
-	if (!f) return 0;
 	Buf b = { 0 };
-	for (int i = 0; i < D.n; i++) {
-		for (int k = 0; k < D.p[i].len; k++) buf_u8(&b, D.p[i].t[k]);
+	for (int i = 0; i < D.n && !b.bad; i++) {
+		for (int k = 0; k < D.p[i].len && !b.bad; k++) buf_u8(&b, D.p[i].t[k]);
 		buf_s(&b, "\n");
 	}
+	if (b.bad) { free(b.b); return 0; }
+	FILE *f = fopen(path, "wb");
+	if (!f) { free(b.b); return 0; }
 	int ok = !b.n || fwrite(b.b, 1, b.n, f) == (size_t)b.n;
 	if (fclose(f)) ok = 0;
 	free(b.b);

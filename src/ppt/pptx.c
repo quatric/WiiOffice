@@ -523,8 +523,9 @@ static void ph_shape(Buf *b, int id, const char *name, const char *ph, float x, 
 int pptx_save(const char *path)
 {
 	ZipW *zw = calloc(1, sizeof *zw);
+	if (!zw) return 0;
 	Buf b; int ok = 1;
-	#define FLUSH(name) do { ok &= zipw_add(zw, name, b.b, b.n); b.n = 0; } while (0)
+	#define FLUSH(name) do { ok &= !b.bad && zipw_add(zw, name, b.b, b.n); b.n = 0; } while (0)
 	memset(&b, 0, sizeof b);
 	/* content types */
 	int nimg = 0; int needpng = 0, needjpg = 0, needgif = 0;
@@ -592,7 +593,7 @@ int pptx_save(const char *path)
 		char nm[64]; snprintf(nm, sizeof nm, "ppt/slides/slide%d.xml", i + 1); FLUSH(nm);
 		buf_s(&rl, "</Relationships>");
 		snprintf(nm, sizeof nm, "ppt/slides/_rels/slide%d.xml.rels", i + 1);
-		ok &= zipw_add(zw, nm, rl.b, rl.n); free(rl.b);
+		ok &= !rl.bad && zipw_add(zw, nm, rl.b, rl.n); free(rl.b);
 	}
 	free(b.b);
 	if (!ok) { zipw_free(zw); free(zw); return 0; }

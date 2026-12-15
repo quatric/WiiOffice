@@ -380,20 +380,26 @@ static void raw_insert(Pos at, u32 cp, u16 fid)
 	touch(at.p);
 }
 
-static void raw_split(Pos at)
+static int raw_split(Pos at)
 {
-	if (!doc_ins_para(at.p + 1)) return;
+	if (!doc_ins_para(at.p + 1)) return 0;
 	Para *a = &D.p[at.p], *b = &D.p[at.p + 1];
 	para_copy_props(b, a);
 	if (a->style != ST_NORMAL && at.i == a->len) { b->style = ST_NORMAL; b->before = 0; b->after = 8; }
 	int rest = a->len - at.i;
-	para_reserve(b, rest ? rest : 1);
-	memcpy(b->t, a->t + at.i, rest * 4);
-	memcpy(b->f, a->f + at.i, rest * 2);
+	if (!para_reserve(b, rest ? rest : 1)) {
+		doc_del_para(at.p + 1);
+		return 0;
+	}
+	if (rest > 0) {
+		memcpy(b->t, a->t + at.i, rest * 4);
+		memcpy(b->f, a->f + at.i, rest * 2);
+	}
 	b->len = rest; a->len = at.i;
 	a->dirty = b->dirty = 1;
 	b->pagebreak = 0;
 	doc_modified = 1;
+	return 1;
 }
 
 static void raw_join(int pi)   /* merge paragraph pi+1 into pi */
@@ -419,11 +425,13 @@ static void raw_delete_range(Pos a, Pos b)
 		return;
 	}
 	Para *pa = &D.p[a.p], *pb = &D.p[b.p];
-	pa->len = a.i;
 	int rest = pb->len - b.i;
-	para_reserve(pa, a.i + rest + 1);
-	memcpy(pa->t + a.i, pb->t + b.i, rest * 4);
-	memcpy(pa->f + a.i, pb->f + b.i, rest * 2);
+	if (!para_reserve(pa, a.i + rest + 1)) return;
+	pa->len = a.i;
+	if (rest > 0) {
+		memcpy(pa->t + a.i, pb->t + b.i, rest * 4);
+		memcpy(pa->f + a.i, pb->f + b.i, rest * 2);
+	}
 	pa->len = a.i + rest;
 	pa->dirty = 1;
 	for (int k = b.p; k > a.p; k--) doc_del_para(k);
@@ -466,7 +474,7 @@ void ed_insert_utf8(const char *s)
 void ed_newline(void)
 {
 	ed_delete_sel();
-	raw_split(caret);
+	if (!raw_split(caret)) return;
 	caret.p++; caret.i = 0; anchor = caret;
 }
 
@@ -715,7 +723,7 @@ void ed_paste(void)
 	if (!clip_n) return;
 	ed_delete_sel();
 	for (int k = 0; k < clip_n; k++) {
-		if (k > 0) { raw_split(caret); caret.p++; caret.i = 0; }
+		if (k > 0) { if (!raw_split(caret)) break; caret.p++; caret.i = 0; }
 		for (int i = 0; i < clip_len[k]; i++) { raw_insert(caret, clip_t[k][i], clip_f[k][i]); caret.i++; }
 	}
 	anchor = caret;

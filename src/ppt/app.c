@@ -167,7 +167,7 @@ static void start_edit(int i)
 	if (!text_capable(o)) return;
 	ckpt();
 	edit_obj = i; sel = i;
-	if (!o->np) { SPara base; fmt_default_para(&base, o->ph); if (o->type != OB_TEXT && !o->ph) { base.color = 0xFFFFFF; base.align = AL_C; } SPara *p = obj_add_para(o, ""); char *s = p->s; *p = base; p->s = s; }
+	if (!o->np) { SPara base; fmt_default_para(&base, o->ph); if (o->type != OB_TEXT && !o->ph) { base.color = 0xFFFFFF; base.align = AL_C; } SPara *p = obj_add_para(o, ""); if (!p) { edit_obj = -1; return; } char *s = p->s; *p = base; p->s = s; }
 	ep = o->np - 1; eidx = strlen(o->p[ep].s);
 }
 static void stop_edit(void) { edit_obj = -1; }
@@ -183,8 +183,11 @@ static void split_para(void)
 {
 	Obj *o = &CS()->o[edit_obj];
 	SPara *cp = &o->p[ep]; char *rest = strdup(cp->s + eidx);
-	cp->s[eidx] = 0;
-	SPara *np = obj_add_para(o, ""); free(np->s); (void)np;
+	if (!rest) return;
+	SPara *np = obj_add_para(o, "");
+	if (!np) { free(rest); return; }
+	o->p[ep].s[eidx] = 0;
+	free(np->s);
 	/* obj_add_para appended at end; shift into place */
 	SPara tmp = o->p[o->np - 1];
 	memmove(&o->p[ep + 2], &o->p[ep + 1], (o->np - ep - 2) * sizeof(SPara));
@@ -250,7 +253,7 @@ static void on_osk_text(const char *t)
 	if (osk_slide < 0 || osk_slide >= DK.n || osk_obj < 0 || osk_obj >= DK.s[osk_slide]->n) return;
 	ckpt();
 	Obj *o = &DK.s[osk_slide]->o[osk_obj];
-	if (!o->np && o->type != OB_TEXT && !o->ph) { SPara *p = obj_add_para(o, ""); p->color = 0xFFFFFF; p->align = AL_C; }
+	if (!o->np && o->type != OB_TEXT && !o->ph) { SPara *p = obj_add_para(o, ""); if (p) { p->color = 0xFFFFFF; p->align = AL_C; } }
 	obj_set_text(o, t);
 }
 static void osk_edit(int i)
@@ -315,8 +318,8 @@ static void obj_copy_to(Obj *dst, const Obj *so)
 {
 	Obj keep = *so; keep.p = NULL; keep.np = keep.pcap = 0; keep.img = NULL;
 	*dst = keep;
-	for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(dst, so->p[k].s); char *s = p->s; *p = so->p[k]; p->s = s; }
-	if (so->img) { dst->img = malloc(so->imgn); memcpy(dst->img, so->img, so->imgn); }
+	for (int k = 0; k < so->np; k++) { SPara *p = obj_add_para(dst, so->p[k].s); if (p) { char *s = p->s; *p = so->p[k]; p->s = s; } }
+	if (so->img) { dst->img = malloc(so->imgn); if (dst->img) memcpy(dst->img, so->img, so->imgn); else dst->imgn = 0; }
 }
 static void add_clone(const Obj *so, float dx, float dy)
 {
@@ -343,7 +346,7 @@ static void add_shape(int idx)
 	if (!o) return;
 	sel = s->n - 1;
 	if (t == OB_TEXT) { SPara *p = obj_add_para(o, ""); (void)p; }
-	else if (t != OB_LINE && t != OB_ARROW) { SPara *p = obj_add_para(o, ""); p->color = 0xFFFFFF; p->align = AL_C; }
+	else if (t != OB_LINE && t != OB_ARROW) { SPara *p = obj_add_para(o, ""); if (p) { p->color = 0xFFFFFF; p->align = AL_C; } }
 	if (t == OB_TEXT && INPUT_KeyboardConnected()) start_edit(sel);
 }
 

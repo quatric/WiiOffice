@@ -185,7 +185,7 @@ static int save_to(const char *p)
 static int load_from(const char *p)
 {
 	int ok = !strcasecmp(ext_of(p), ".txt") ? txt_load(p) : docx_load(p);
-	if (ok) { snprintf(path, sizeof path, "%s", p); scroll_y = scroll_x = 0; }
+	if (ok) { snprintf(path, sizeof path, "%s", p); scroll_y = scroll_x = 0; undo_clear(); undo_checkpoint(); doc_modified = 0; }
 	else { set_toast("Could not open that file."); }
 	return ok;
 }

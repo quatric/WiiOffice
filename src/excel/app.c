@@ -274,6 +274,7 @@ static void do_copy(int cut)
 	if (r2 > sh->maxr && sh->maxr >= 0) r2 = sh->maxr < r1 ? r1 : sh->maxr;
 	clip.nr = r2 - r1 + 1; clip.nc = c2 - c1 + 1;
 	clip.c = calloc(clip.nr * clip.nc, sizeof(Cell));
+	if (!clip.c) { clip.valid = 0; return; }
 	for (int r = r1; r <= r2; r++) for (int c = c1; c <= c2; c++) {
 		Cell *x = sheet_cell(sh, r, c, 0), *d = &clip.c[(r - r1) * clip.nc + (c - c1)];
 		if (!x) continue;
@@ -490,7 +491,7 @@ static void do_cmd(int cmd, int arg)
 			/* rebuild book without this sheet via snapshot semantics */
 			int dead_idx = B.active;
 			Sheet *dead = B.s[dead_idx];
-			for (int i = dead_idx; i < B.n - 1; i++) B.s[i] = B.s[i + 1];
+			for (int i = dead_idx; i < B.n - 1; i++) { B.s[i] = B.s[i + 1]; sview[i] = sview[i + 1]; }
 			B.n--; B.s[B.n] = NULL;
 			for (int s = 0; s < B.n; s++) {
 				Sheet *sh = B.s[s];

@@ -1,7 +1,7 @@
 #ifndef ZIPIO_H
 #define ZIPIO_H
 #include <gccore.h>
-typedef struct { u8 *b; long n, cap; } Buf;
+typedef struct { u8 *b; long n, cap; int bad; } Buf;
 int  buf_put(Buf *b, const void *d, long n);
 int  buf_s(Buf *b, const char *s);
 void buf_esc(Buf *b, const char *s, int n);   /* XML-escape */

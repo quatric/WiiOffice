@@ -625,7 +625,7 @@ int xlsx_save(const char *path)
 					else if (v.t == V_NUM || v.t == V_BOOL) buf_f(&sx, "<v>%.15g</v>", v.n);
 					buf_s(&sx, "</c>");
 				} else if (x->type == V_NUM && isfinite(x->num)) buf_f(&sx, "><v>%.17g</v></c>", x->num);
-				else if (x->type == V_STR) { buf_s(&sx, " t=\"inlineStr\"><is><t xml:space=\"preserve\">"); buf_esc(&sx, x->text, strlen(x->text)); buf_s(&sx, "</t></is></c>"); }
+				else if (x->type == V_STR) { const char *t = x->text ? x->text : ""; buf_s(&sx, " t=\"inlineStr\"><is><t xml:space=\"preserve\">"); buf_esc(&sx, t, strlen(t)); buf_s(&sx, "</t></is></c>"); }
 				else buf_s(&sx, "/>");
 			}
 			buf_s(&sx, "</row>");
@@ -633,7 +633,7 @@ int xlsx_save(const char *path)
 		buf_s(&sx, "</sheetData>");
 		if (sh->nchart) { ndrawings++; drawing_of_sheet[si] = ndrawings; buf_s(&sx, "<drawing r:id=\"rId1\"/>"); }
 		buf_s(&sx, "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/></worksheet>");
-		ok = sx.b && zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
+		ok = !sx.bad && sx.b && zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
 		free(sx.b);
 		buf_f(&ct, "<Override PartName=\"/xl/worksheets/sheet%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", si + 1);
 		buf_f(&wbx, "<sheet name=\""); buf_esc(&wbx, sh->name, strlen(sh->name)); buf_f(&wbx, "\" sheetId=\"%d\" r:id=\"rId%d\"/>", si + 1, si + 1);
@@ -655,14 +655,14 @@ int xlsx_save(const char *path)
 				buf_f(&drel, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart%d.xml\"/>", k + 1, nchartfiles);
 				Buf cx = { 0 }; write_chart(&cx, ch);
 				snprintf(nm, sizeof nm, "xl/charts/chart%d.xml", nchartfiles);
-				ok = ok && zipw_add(&zw, nm, cx.b, cx.n); free(cx.b);
+				ok = ok && !cx.bad && zipw_add(&zw, nm, cx.b, cx.n); free(cx.b);
 				buf_f(&ct, "<Override PartName=\"/xl/charts/chart%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>", nchartfiles);
 			}
 			buf_s(&dx, "</xdr:wsDr>"); buf_s(&drel, "</Relationships>");
-			snprintf(nm, sizeof nm, "xl/drawings/drawing%d.xml", d); ok = ok && zipw_add(&zw, nm, dx.b, dx.n);
-			snprintf(nm, sizeof nm, "xl/drawings/_rels/drawing%d.xml.rels", d); ok = ok && zipw_add(&zw, nm, drel.b, drel.n);
+			snprintf(nm, sizeof nm, "xl/drawings/drawing%d.xml", d); ok = ok && !dx.bad && zipw_add(&zw, nm, dx.b, dx.n);
+			snprintf(nm, sizeof nm, "xl/drawings/_rels/drawing%d.xml.rels", d); ok = ok && !drel.bad && zipw_add(&zw, nm, drel.b, drel.n);
 			buf_f(&srel, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing%d.xml\"/></Relationships>", d);
-			snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1); ok = ok && zipw_add(&zw, nm, srel.b, srel.n);
+			snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1); ok = ok && !srel.bad && zipw_add(&zw, nm, srel.b, srel.n);
 			buf_f(&ct, "<Override PartName=\"/xl/drawings/drawing%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>", d);
 			free(dx.b); free(drel.b); free(srel.b);
 		}
@@ -671,7 +671,8 @@ int xlsx_save(const char *path)
 	buf_f(&wbr, "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>", B.n + 1);
 	buf_s(&ct, "</Types>");
 	static const char rels[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
-	ok = ok && zipw_add(&zw, "[Content_Types].xml", ct.b, ct.n) && zipw_add(&zw, "_rels/.rels", rels, sizeof rels - 1) &&
+	ok = ok && !ct.bad && !wbx.bad && !wbr.bad && !stx.bad &&
+	     zipw_add(&zw, "[Content_Types].xml", ct.b, ct.n) && zipw_add(&zw, "_rels/.rels", rels, sizeof rels - 1) &&
 	     zipw_add(&zw, "xl/workbook.xml", wbx.b, wbx.n) && zipw_add(&zw, "xl/_rels/workbook.xml.rels", wbr.b, wbr.n) &&
 	     zipw_add(&zw, "xl/styles.xml", stx.b, stx.n);
 	free(ct.b); free(wbx.b); free(wbr.b); free(stx.b);

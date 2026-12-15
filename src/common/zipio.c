@@ -10,11 +10,12 @@ static u32 rd32(const u8 *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((u32)
 
 int buf_put(Buf *b, const void *d, long n)
 {
+	if (b->bad) return 0;
 	if (b->n + n + 1 > b->cap) {
 		long nc = b->cap ? b->cap : 4096;
 		while (nc < b->n + n + 1) nc *= 2;
 		u8 *p = realloc(b->b, nc);
-		if (!p) return 0;
+		if (!p) { b->bad = 1; return 0; }
 		b->b = p; b->cap = nc;
 	}
 	memcpy(b->b + b->n, d, n); b->n += n; b->b[b->n] = 0;
