@@ -288,7 +288,8 @@ float ui_vscroll(float x, float y, float w, float h, float off, float total, flo
 	if (frac > 1) frac = 1;
 	float th = h * frac; if (th < 24) th = 24;
 	float range = h - th, maxo = total - page; if (maxo < 1) maxo = 1;
-	float ty = y + (range > 0 ? off / maxo * range : 0);
+	float coff = off < 0 ? 0 : off > maxo ? maxo : off;
+	float ty = y + (range > 0 ? coff / maxo * range : 0);
 	int hv = ui_hover(x, y, w, h);
 	gfx_rect(x + 2, ty, w - 4, th, (drag && *drag) || (hv && ui_hover(x, ty, w, th)) ? RGB(120, 120, 120) : RGB(193, 193, 193));
 	if (ui.click && hv && drag) { *drag = 1; ui_consume(); }

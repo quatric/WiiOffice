@@ -484,7 +484,7 @@ static void do_cmd(int cmd, int arg)
 	case CMD_TODAY: start_edit(1, "=TODAY()"); break;
 	case CMD_UPDATE: ui_update_check(UPD_OWNER, UPD_REPO, APP_VERSION); backstage = 0; break;
 	case CMD_ABOUT: bs_page = 0; backstage = 1; break;
-	case CMD_ADDSHEET: if (B.n < MAXSHEETS) { ckpt(); char n[32]; snprintf(n, sizeof n, "Sheet%d", B.n + 1); book_add_sheet(n); sview[B.active].top = top_row; sview[B.active].left = left_col; B.active = B.n - 1; ar = ac = sr = sc = top_row = left_col = 0; book_touch(); } break;
+	case CMD_ADDSHEET: if (B.n < MAXSHEETS) { ckpt(); char n[32]; snprintf(n, sizeof n, "Sheet%d", B.n + 1); book_add_sheet(n); sview[B.active].top = top_row; sview[B.active].left = left_col; B.active = B.n - 1; ar = ac = sr = sc = top_row = left_col = 0; sel_chart = -1; editing = 0; book_touch(); } break;
 	case CMD_SHEETMENU: ui_popup_open(px_, py_); ui_popup_add("Rename", CMD_RENAME, 0, 0xFFFFFFFF, 0); if (B.n > 1) ui_popup_add("Delete Sheet", CMD_DELSHEET, 0, 0xFFFFFFFF, 0); break;
 	case CMD_RENAME: { extern void rename_sheet_osk(void); rename_sheet_osk(); break; }
 	case CMD_DELSHEET:
@@ -510,7 +510,7 @@ static void do_cmd(int cmd, int arg)
 			for (int r = 0; r < MAXR; r++) for (int c = 0; c < MAXC; c++) if (dead->cells[r][c]) { free(dead->cells[r][c]->text); free(dead->cells[r][c]->vs); free(dead->cells[r][c]); }
 			free(dead);
 			if (B.active >= B.n) B.active = B.n - 1;
-			ar = ac = sr = sc = top_row = left_col = 0; book_touch();
+			ar = ac = sr = sc = top_row = left_col = 0; sel_chart = -1; editing = 0; book_touch();
 		}
 		break;
 	}
@@ -711,6 +711,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
 	}
 	for (int s = 0; s < nser; s++) {
 		float lastx = 0, lasty = 0;
+		int has_prev = 0;
 		for (int i = 0; i < nrows; i++) {
 			Val v = cell_value(sh, dr1 + i, first + s);
 			if (v.t != V_NUM) continue;
@@ -720,9 +721,9 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
 				if (hh >= 0) gfx_rect(bx, py1 - hh, bw, hh, series_col[s % 6]); else gfx_rect(bx, py1, bw, -hh, series_col[s % 6]);
 			} else {
 				float cx = px0 + slot * i + slot / 2, cy = py1 - hh;
-				if (i > 0) { gfx_line(lastx, lasty, cx, cy, series_col[s % 6]); gfx_line(lastx, lasty + 1, cx, cy + 1, series_col[s % 6]); }
+				if (has_prev) { gfx_line(lastx, lasty, cx, cy, series_col[s % 6]); gfx_line(lastx, lasty + 1, cx, cy + 1, series_col[s % 6]); }
 				gfx_rect(cx - 2, cy - 2, 5, 5, series_col[s % 6]);
-				lastx = cx; lasty = cy;
+				lastx = cx; lasty = cy; has_prev = 1;
 			}
 		}
 	}
@@ -821,10 +822,12 @@ static void draw_grid(void)
 	if (r1 < top_row) sy1 = gy0 - 4000; if (c1 < left_col) sx1 = gx0 - 4000;
 	if (r1 != r2 || c1 != c2) {
 		gfx_rect(sx1, sy1, sx2 - sx1, sy2 - sy1, COL(33, 115, 70, 36));
-		float ax = cell_sx(ac), ay = cell_sy(ar);
-		gfx_rect(ax, ay, cw(ac), rh(ar), C_WHITE);
-		Cell *act = sheet_cell(sh, ar, ac, 0);
-		if (act && !editing) { char t[128]; Val v = cell_value(sh, ar, ac); val_text(&v, style_get(act->style).numfmt, t, sizeof t); CStyle st = style_get(act->style); int num = v.t == V_NUM; float tw = gfx_text_w(0, fpx, t); gfx_clip(ax, ay, cw(ac), rh(ar)); gfx_text(FACE(0, st.flags & S_B, st.flags & S_I), fpx, t, num ? ax + cw(ac) - 3 - tw : ax + 3, ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1, RGB(0, 0, 0)); gfx_clip(gx0, gy0, gw, gh); }
+		if (ar >= top_row && ac >= left_col) {
+			float ax = cell_sx(ac), ay = cell_sy(ar);
+			gfx_rect(ax, ay, cw(ac), rh(ar), C_WHITE);
+			Cell *act = sheet_cell(sh, ar, ac, 0);
+			if (act && !editing) { char t[128]; Val v = cell_value(sh, ar, ac); val_text(&v, style_get(act->style).numfmt, t, sizeof t); CStyle st = style_get(act->style); int num = v.t == V_NUM; float tw = gfx_text_w(0, fpx, t); gfx_clip(ax, ay, cw(ac), rh(ar)); gfx_text(FACE(0, st.flags & S_B, st.flags & S_I), fpx, t, num ? ax + cw(ac) - 3 - tw : ax + 3, ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1, RGB(0, 0, 0)); gfx_clip(gx0, gy0, gw, gh); }
+		}
 	}
 	if (sel_chart < 0) {
 		gfx_frame(sx1, sy1, sx2 - sx1, sy2 - sy1, C_GREEN); gfx_frame(sx1 + 1, sy1 + 1, sx2 - sx1 - 2, sy2 - sy1 - 2, C_GREEN);
@@ -832,7 +835,7 @@ static void draw_grid(void)
 		gfx_rect(sx2 - 3, sy2 - 3, 6, 6, C_GREEN);
 	}
 	/* in-cell editor */
-	if (editing) {
+	if (editing && ar >= top_row && ac >= left_col) {
 		float ax = cell_sx(ac), ay = cell_sy(ar), w = fmaxf(cw(ac), gfx_text_w(0, fpx, ebuf) + 10);
 		gfx_rect(ax, ay, w, rh(ar), C_WHITE); gfx_frame(ax, ay, w, rh(ar), C_GREEN);
 		float base = ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1;
@@ -1098,7 +1101,7 @@ static void handle_key(const input_key_event *ev)
 	case 0x28: case 0x58: move_active(shift ? -1 : 1, 0, 0); return;
 	case 0x2B: move_active(0, shift ? -1 : 1, 0); return;
 	case 0x4C: case 0x2A:
-		if (sel_chart >= 0) { Sheet *sh = SH(); ckpt(); for (int i = sel_chart; i < sh->nchart - 1; i++) sh->charts[i] = sh->charts[i + 1]; sh->nchart--; sel_chart = -1; book_touch(); }
+		if (sel_chart >= 0 && sel_chart < SH()->nchart) { Sheet *sh = SH(); ckpt(); for (int i = sel_chart; i < sh->nchart - 1; i++) sh->charts[i] = sh->charts[i + 1]; sh->nchart--; sel_chart = -1; book_touch(); }
 		else do_clear();
 		return;
 	case 0x3F: case 0x3B: { char cur[600]; cell_input_text(SH(), ar, ac, cur, sizeof cur); start_edit(0, cur); return; }   /* F2 */
