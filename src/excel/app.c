@@ -298,6 +298,7 @@ static void do_paste(void)
 		if (r >= MAXR || c >= MAXC) continue;
 		if (!s->type && !s->isf && !s->style) { sheet_clear_cell(sh, r, c); continue; }
 		Cell *d = sheet_cell(sh, r, c, 1);
+		if (!d) continue;
 		free(d->text); free(d->vs);
 		*d = *s; d->vs = NULL; d->gen = 0; d->busy = 0;
 		if (s->isf && s->text) { char out[512]; shift_formula(s->text, clip.cut ? 0 : dr, clip.cut ? 0 : dc, out, sizeof out); d->text = strdup(out); }
@@ -320,6 +321,7 @@ static void do_fill(int down)
 		Cell *s = sheet_cell(sh, fr, fc, 0);
 		if (!s) { sheet_clear_cell(sh, r, c); continue; }
 		Cell *d = sheet_cell(sh, r, c, 1);
+		if (!d) continue;
 		free(d->text); free(d->vs);
 		*d = *s; d->vs = NULL; d->gen = 0;
 		if (s->isf) { char out[512]; shift_formula(s->text, r - fr, c - fc, out, sizeof out); d->text = strdup(out); }

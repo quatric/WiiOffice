@@ -29,6 +29,7 @@ static const char *local(const char *n) { const char *c = strrchr(n, ':'); retur
 static int parse_xml(const u8 *d, long n, XML_StartElementHandler s, XML_EndElementHandler e, XML_CharacterDataHandler c, void *ud)
 {
 	XML_Parser p = XML_ParserCreate(NULL);
+	if (!p) return 0;
 	XML_SetUserData(p, ud); XML_SetElementHandler(p, s, e);
 	if (c) XML_SetCharacterDataHandler(p, c);
 	int ok = XML_Parse(p, (const char *)d, n, 1) != XML_STATUS_ERROR;
@@ -185,15 +186,12 @@ static void sl_start(void *ud, const char *el0, const char **a)
 	else if (!strcmp(el, "txBody")) p->in_tx = 1;
 	else if (!strcmp(el, "bodyPr") && p->in_tx) { const char *v = attr(a, "anchor"); if (v) { p->anchor_set = 1; o->valign = !strcmp(v, "ctr") ? VA_MID : !strcmp(v, "b") ? VA_BOT : VA_TOP; } }
 	else if (!strcmp(el, "p") && p->in_tx) {
-		char *keep = strdup("");
 		SPara *s = obj_add_para(o, "");
 		if (s) {
-			free(s->s);
+			char *keep = s->s;
 			fmt_default_para(s, o->ph);
 			if (p->ctr) s->align = AL_C;
 			s->s = keep;
-		} else {
-			free(keep);
 		}
 		p->has_buNone = p->has_buChar = 0; p->in_p = 1; p->p_has_text = 0;
 	}
@@ -309,7 +307,9 @@ static Slide *get_cached(const u8 *z, long zn, LayCache *c, int *nc, const char 
 {
 	for (int i = 0; i < *nc; i++) if (!strcmp(c[i].path, path)) return c[i].s;
 	if (*nc >= 12) return NULL;
-	Slide *s = calloc(1, sizeof *s); s->bg = COLOR_NONE;
+	Slide *s = calloc(1, sizeof *s);
+	if (!s) return NULL;
+	s->bg = COLOR_NONE;
 	int before = deck_dropped;
 	parse_slide(z, zn, path, s, 1);
 	deck_dropped = before;
@@ -352,10 +352,12 @@ int pptx_load(const char *path)
 	PInfo info; memset(&info, 0, sizeof info);
 	{
 		XML_Parser xp = XML_ParserCreate(NULL);
-		XML_SetUserData(xp, &info);
-		XML_SetElementHandler(xp, pinfo_start, noop_end);
-		ok = XML_Parse(xp, (const char *)pr, n, 1) != XML_STATUS_ERROR;
-		XML_ParserFree(xp);
+		if (xp) {
+			XML_SetUserData(xp, &info);
+			XML_SetElementHandler(xp, pinfo_start, noop_end);
+			ok = XML_Parse(xp, (const char *)pr, n, 1) != XML_STATUS_ERROR;
+			XML_ParserFree(xp);
+		} else ok = 0;
 	}
 	free(pr);
 	if (!ok || !info.n) { free(z); return 0; }
@@ -371,9 +373,10 @@ int pptx_load(const char *path)
 		if (!r) continue;
 		char part[300]; resolve("ppt/presentation.xml", r->target, part, sizeof part);
 		Slide *s = slide_new(DK.n);
+		if (!s) break;
 		if (!parse_slide(z, zn, part, s, 0)) { slide_delete(DK.n - 1); continue; }
 		/* background */
-		{ long bn; u8 *sx = zip_extract(z, zn, part, &bn); if (sx) { BgP b = { 0, 0, 0 }; XML_Parser xp = XML_ParserCreate(NULL); XML_SetUserData(xp, &b); XML_SetElementHandler(xp, bg_start, bg_end); XML_Parse(xp, (const char *)sx, bn, 1); XML_ParserFree(xp); if (b.found) s->bg = b.bg; free(sx); } }
+		{ long bn; u8 *sx = zip_extract(z, zn, part, &bn); if (sx) { BgP b = { 0, 0, 0 }; XML_Parser xp = XML_ParserCreate(NULL); if (xp) { XML_SetUserData(xp, &b); XML_SetElementHandler(xp, bg_start, bg_end); XML_Parse(xp, (const char *)sx, bn, 1); XML_ParserFree(xp); } if (b.found) s->bg = b.bg; free(sx); } }
 		/* inherit geometry */
 		Rels sr; load_rels(z, zn, part, &sr);
 		const Rel *lr = rel_type(&sr, "/slideLayout");

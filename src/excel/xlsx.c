@@ -23,6 +23,7 @@ typedef int (*PartFn)(void);
 static int parse_xml(const u8 *data, long n, XML_StartElementHandler s, XML_EndElementHandler e, XML_CharacterDataHandler c, void *ud)
 {
 	XML_Parser p = XML_ParserCreate(NULL);
+	if (!p) return 0;
 	XML_SetUserData(p, ud);
 	XML_SetElementHandler(p, s, e);
 	if (c) XML_SetCharacterDataHandler(p, c);
@@ -95,7 +96,8 @@ static void ss_end(void *ud, const char *el)
 	else if (!strcmp(l, "rPh")) s->in_rph = 0;
 	else if (!strcmp(l, "si")) {
 		if (s->n >= s->cap) { int nc = s->cap ? s->cap * 2 : 256; char **p = realloc(s->s, nc * sizeof(char *)); if (!p) { s->in_si = 0; return; } s->s = p; s->cap = nc; }
-		s->s[s->n++] = strdup(s->cur.b ? (char *)s->cur.b : "");
+		char *copy = strdup(s->cur.b ? (char *)s->cur.b : "");
+		if (copy) s->s[s->n++] = copy;
 		s->in_si = 0;
 	}
 }
@@ -263,7 +265,7 @@ static void sx_end(void *ud, const char *el)
 			} else snprintf(out, sizeof out, "%s", ft);
 			if (out[0]) { c->isf = 1; c->text = strdup(out); return; }
 		}
-		if (!strcmp(x->type, "s")) { int i = atoi(vt); if (i >= 0 && i < x->ss->n) { c->type = V_STR; c->text = strdup(x->ss->s[i]); } }
+		if (!strcmp(x->type, "s")) { int i = atoi(vt); if (i >= 0 && i < x->ss->n && x->ss->s[i]) { c->type = V_STR; c->text = strdup(x->ss->s[i]); } }
 		else if (!strcmp(x->type, "str") || !strcmp(x->type, "e")) { c->type = V_STR; c->text = strdup(vt); }
 		else if (!strcmp(x->type, "inlineStr")) { c->type = V_STR; c->text = strdup(x->t.b ? (char *)x->t.b : ""); }
 		else if (!strcmp(x->type, "b")) { c->type = V_NUM; c->num = atoi(vt) ? 1 : 0; }
@@ -363,6 +365,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
 	u8 *dx = zip_extract(z, zn, dpath, &n);
 	if (!dx) return;
 	DrawX *dw = calloc(1, sizeof *dw);
+	if (!dw) { free(dx); return; }
 	parse_xml(dx, n, dr_start, dr_end, dr_chars, dw); free(dx);
 	/* drawing rels */
 	const char *dsl = strrchr(dpath, '/');
@@ -414,8 +417,10 @@ int xlsx_load(const char *path)
 	u8 *wb = zip_extract(z, zn, "xl/workbook.xml", &n);
 	if (!wb) { free(z); return 0; }
 	WbInfo *info = calloc(1, sizeof *info);
+	if (!info) { free(wb); free(z); return 0; }
 	parse_xml(wb, n, wb_start, noop_end, NULL, info); free(wb);
 	Rels *rels = calloc(1, sizeof *rels);
+	if (!rels) { free(info); free(z); return 0; }
 	u8 *rx = zip_extract(z, zn, "xl/_rels/workbook.xml.rels", &n);
 	if (rx) { parse_xml(rx, n, rel_start, noop_end, NULL, rels); free(rx); }
 
@@ -426,6 +431,11 @@ int xlsx_load(const char *path)
 
 	Styles *st = calloc(1, sizeof *st);
 	u16 *xf2style = calloc(512, sizeof(u16)); int nxf = 0;
+	if (!st || !xf2style) {
+		for (int i = 0; i < ss.n; i++) free(ss.s[i]);
+		free(ss.s); free(st); free(xf2style); free(info); free(rels); free(z);
+		return 0;
+	}
 	u8 *tx = zip_extract(z, zn, "xl/styles.xml", &n);
 	if (tx) {
 		parse_xml(tx, n, st_start, st_end, NULL, st); free(tx);
@@ -453,6 +463,7 @@ int xlsx_load(const char *path)
 		if (!sh) { free(sd); break; }
 		if (!ok) snprintf(sh->name, sizeof sh->name, "%s", info->s[i].name);
 		SX *x = calloc(1, sizeof *x);
+		if (!x) { free(sd); break; }
 		x->sh = sh; x->ss = &ss; x->xf2style = xf2style; x->nxf = nxf;
 		parse_xml(sd, n, sx_start, sx_end, sx_chars, x);
 		free(sd);

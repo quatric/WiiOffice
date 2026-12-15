@@ -831,9 +831,9 @@ static void click_in_doc(void)
 		Pos p = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
 		int dbl = frame - last_click_frame < 25 && p.p == last_pos.p && abs(p.i - last_pos.i) <= 1;
 		last_click_frame = frame; last_pos = p;
-		if (dbl) { Pos e; Pos s = word_bounds(p, &e); anchor = s; caret = e; }
-		else { caret = p; if (!(INPUT_KeyModifiers() & INPUT_MOD_SHIFT)) anchor = p; }
-		dragging = 1; ui_click = 0; click_raw = 0;
+		if (dbl) { Pos e; Pos s = word_bounds(p, &e); anchor = s; caret = e; dragging = 0; }
+		else { caret = p; if (!(INPUT_KeyModifiers() & INPUT_MOD_SHIFT)) anchor = p; dragging = 1; }
+		ui_click = 0; click_raw = 0;
 		if (D.p[caret.p].len) { Para *pp = &D.p[caret.p]; curfmt = fmt_of(pp->f[caret.i > 0 ? caret.i - 1 : 0]); }
 	}
 	if (dragging) {
