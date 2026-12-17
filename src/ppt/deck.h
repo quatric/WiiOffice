@@ -2,8 +2,8 @@
 #define DECK_H
 #include <gccore.h>
 
-#define COLOR_AUTO   0x1000000u   /* theme text color */
-#define COLOR_ACCENT 0x1000001u   /* theme accent fill */
+#define COLOR_AUTO   0x1000000u /* theme text color */
+#define COLOR_ACCENT 0x1000001u /* theme accent fill */
 #define COLOR_NONE   0x2000000u
 
 enum { OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW, OB_PIC };
@@ -12,27 +12,50 @@ enum { AL_L, AL_C, AL_R };
 enum { F_B = 1, F_I = 2, F_U = 4 };
 enum { VA_TOP, VA_MID, VA_BOT };
 
-typedef struct { char *s; u8 flags, align, font, bullet; u16 size2; u32 color; } SPara;   /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
+typedef struct {
+    char *s;
+    u8 flags, align, font, bullet;
+    u16 size2;
+    u32 color;
+} SPara; /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
 
 typedef struct {
-	int type, ph;
-	float x, y, w, h;
-	u32 fill, line; float linew;
-	u8 valign;
-	SPara *p; int np, pcap;
-	u8 *img; long imgn; char imgext[8]; char label[32];
+    int type, ph;
+    float x, y, w, h;
+    u32 fill, line;
+    float linew;
+    u8 valign;
+    SPara *p;
+    int np, pcap;
+    u8 *img;
+    long imgn;
+    char imgext[8];
+    char label[32];
 } Obj;
 
-typedef struct { Obj *o; int n, cap; u32 bg; u8 fade; } Slide;
+typedef struct {
+    Obj *o;
+    int n, cap;
+    u32 bg;
+    u8 fade;
+} Slide;
 
-typedef struct { const char *name; u32 bg, text, title, accent[6]; } Theme;
+typedef struct {
+    const char *name;
+    u32 bg, text, title, accent[6];
+} Theme;
 
-typedef struct { Slide **s; int n, cap; float w, h; int theme; } Deck;
+typedef struct {
+    Slide **s;
+    int n, cap;
+    float w, h;
+    int theme;
+} Deck;
 extern Deck DK;
 extern const Theme THEMES[];
 #define NTHEMES 6
 extern int deck_modified;
-extern int deck_dropped;     /* unsupported objects dropped on load */
+extern int deck_dropped; /* unsupported objects dropped on load */
 
 void deck_reset(void);
 Slide *slide_new(int at);                    /* empty slide */
@@ -46,9 +69,9 @@ void slide_del_obj(Slide *s, int i);
 void slide_to_front(Slide *s, int i);
 void slide_to_back(Slide *s, int i);
 SPara *obj_add_para(Obj *o, const char *text);
-void obj_set_text(Obj *o, const char *text);   /* replaces text; keeps first paragraph format */
-char *obj_get_text(Obj *o);                    /* malloc'd, '\n' separated */
-u32  theme_color(u32 c, int is_fill);          /* resolve AUTO/ACCENT */
+void obj_set_text(Obj *o, const char *text); /* replaces text; keeps first paragraph format */
+char *obj_get_text(Obj *o);                  /* malloc'd, '\n' separated */
+u32 theme_color(u32 c, int is_fill);         /* resolve AUTO/ACCENT */
 void fmt_default_para(SPara *p, int ph);
 
 /* snapshot undo */
@@ -58,11 +81,18 @@ void deck_snap_restore(DeckSnap *s);
 void deck_snap_free(DeckSnap *s);
 
 /* text layout inside an object */
-typedef struct { int para, start, end; float x, y, w, h, asc; } TLine;
-typedef struct { TLine ln[256]; int n; float scale, total_h, top; } TLayout;
+typedef struct {
+    int para, start, end;
+    float x, y, w, h, asc;
+} TLine;
+typedef struct {
+    TLine ln[256];
+    int n;
+    float scale, total_h, top;
+} TLayout;
 void obj_layout(const Obj *o, TLayout *L);
-int  obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx);       /* local point in pts relative to object */
-int  obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h);
+int obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx); /* local point in pts relative to object */
+int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h);
 
 /* rendering. k = pixels per point; (ox,oy) = slide top-left in pixels */
 enum { R_THUMB = 1 };

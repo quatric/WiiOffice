@@ -2,21 +2,21 @@
 #define GFX_H
 #include <gccore.h>
 
-#define COL(r,g,b,a) ((u32)(((r)<<24)|((g)<<16)|((b)<<8)|(a)))
-#define RGB(r,g,b) COL(r,g,b,255)
+#define COL(r, g, b, a) ((u32)(((r) << 24) | ((g) << 16) | ((b) << 8) | (a)))
+#define RGB(r, g, b)    COL(r, g, b, 255)
 
 /* faces: family*4 + (bold?1:0) + (italic?2:0); family 0 = sans, 1 = serif */
-#define FACE(fam,b,i) ((fam)*4 + ((b)?1:0) + ((i)?2:0))
+#define FACE(fam, b, i) ((fam) * 4 + ((b) ? 1 : 0) + ((i) ? 2 : 0))
 
-int  gfx_init(const char *fontdir);   /* 0 on success */
+int gfx_init(const char *fontdir); /* 0 on success */
 void gfx_begin(void);
 void gfx_end(void);
-int  gfx_w(void);
-int  gfx_h(void);
+int gfx_w(void);
+int gfx_h(void);
 void gfx_rect(float x, float y, float w, float h, u32 c);
 void gfx_frame(float x, float y, float w, float h, u32 c);
 void gfx_line(float x1, float y1, float x2, float y2, u32 c);
-void gfx_poly(const float *xy, int n, u32 c);   /* convex, filled */
+void gfx_poly(const float *xy, int n, u32 c); /* convex, filled */
 void gfx_clip(int x, int y, int w, int h);
 void gfx_unclip(void);
 
@@ -30,5 +30,5 @@ float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color);
 /* UI text helpers (UTF-8). */
 float gfx_text(int face, int px, const char *s, float x, float baseline, u32 color);
 float gfx_text_w(int face, int px, const char *s);
-u32   gfx_utf8_next(const char **p);
+u32 gfx_utf8_next(const char **p);
 #endif
