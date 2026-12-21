@@ -21,7 +21,7 @@
 #include "docx.h"
 
 #define APP_NAME    "WiiWord"
-#define APP_VERSION "0.2.0"
+#define APP_VERSION "0.3.0"
 #define UPD_OWNER   "quatric"
 #ifdef SUITE
 #define UPD_REPO "WiiOffice"
