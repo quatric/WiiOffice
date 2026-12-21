@@ -369,6 +369,22 @@ static void on_osk_name(const char *t)
     pending = 0;
     if (save_to(p) && a) perform(a, pending_arg);
 }
+static void on_osk_csv(const char *t)
+{
+    char buf[200], p[300];
+    snprintf(buf, sizeof buf, "%s", t);
+    if (!buf[0]) {
+        pending = 0;
+        return;
+    }
+    for (char *c = buf; *c; c++)
+        if (*c == '/' || *c == '\\' || *c == ':') *c = '_';
+    if (strcasecmp(ext_of(buf), ".csv")) strncat(buf, ".csv", sizeof buf - strlen(buf) - 1);
+    snprintf(p, sizeof p, "%s/%s", DOC_DIR, buf);
+    int a = pending;
+    pending = 0;
+    if (save_to(p) && a) perform(a, pending_arg);
+}
 
 /* ------------------------------------------------------------ editing */
 static void commit_input(const char *txt)
@@ -891,7 +907,7 @@ static void do_cmd(int cmd, int arg)
                on_osk_name);
         break;
     case CMD_EXPORTCSV:
-        ui_osk("CSV file name", "Sheet1.csv", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
+        ui_osk("CSV file name", "Sheet1.csv", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_csv);
         break;
     case CMD_NEW:
         request(A_NEW, 0);
@@ -985,6 +1001,8 @@ static void do_cmd(int cmd, int arg)
             book_add_sheet(n);
             sview[B.active].top = top_row;
             sview[B.active].left = left_col;
+            sview[B.active].ar = ar;
+            sview[B.active].ac = ac;
             B.active = B.n - 1;
             ar = ac = sr = sc = top_row = left_col = 0;
             sel_chart = -1;
@@ -2211,6 +2229,7 @@ static void handle_key(const input_key_event *ev)
                 sh->charts[i] = sh->charts[i + 1];
             sh->nchart--;
             sel_chart = -1;
+            drag = D_NONE;
             book_touch();
         } else
             do_clear();

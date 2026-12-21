@@ -428,9 +428,10 @@ void deck_snap_restore(DeckSnap *d)
         return;
     }
     for (int i = 0; i < d->n; i++) {
-        DK.s[i] = slide_clone(d->s[i]);
-        if (DK.s[i]) DK.n++;
+        Slide *s = slide_clone(d->s[i]);
+        if (s) DK.s[DK.n++] = s;
     }
+    if (!DK.n) slide_new_layout(0, 0);
     deck_modified = 1;
 }
 
