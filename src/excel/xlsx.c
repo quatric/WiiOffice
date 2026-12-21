@@ -44,19 +44,27 @@ typedef struct {
 } SheetRef;
 typedef struct {
     SheetRef s[MAXSHEETS];
-    int n;
+    int n, dropped;
 } WbInfo;
 
 static void wb_start(void *ud, const char *el, const char **a)
 {
     WbInfo *w = ud;
-    if (!strcmp(local(el), "sheet") && w->n < MAXSHEETS) {
+    if (!strcmp(local(el), "sheet") && w->n >= MAXSHEETS)
+        w->dropped++;
+    else if (!strcmp(local(el), "sheet")) {
         const char *nm = attr(a, "name"), *rid = attr(a, "r:id");
         if (!rid) rid = attr(a, "id");
         snprintf(w->s[w->n].name, 32, "%s", nm ? nm : "Sheet");
         snprintf(w->s[w->n].rid, 16, "%s", rid ? rid : "");
         w->n++;
     }
+}
+/* empty a buffer, text included: an element left out must not read the previous one's text */
+static void buf_clear(Buf *b)
+{
+    b->n = 0;
+    if (b->b) b->b[0] = 0;
 }
 static void noop_end(void *ud, const char *el)
 {
@@ -125,8 +133,7 @@ static void ss_start(void *ud, const char *el, const char **a)
     const char *l = local(el);
     if (!strcmp(l, "si")) {
         s->in_si = 1;
-        s->cur.n = 0;
-        if (s->cur.b) s->cur.b[0] = 0;
+        buf_clear(&s->cur);
     } else if (!strcmp(l, "rPh"))
         s->in_rph = 1;
     else if (!strcmp(l, "t") && s->in_si && !s->in_rph)
@@ -392,7 +399,9 @@ static void sx_start(void *ud, const char *el, const char **a)
         x->r = x->c = -1;
         x->type[0] = 0;
         x->style = 0;
-        x->v.n = x->f.n = x->t.n = 0;
+        buf_clear(&x->v);
+        buf_clear(&x->f);
+        buf_clear(&x->t);
         x->ftype[0] = 0;
         x->si = -1;
         if ((v = attr(a, "r"))) ref_parse(v, &x->r, &x->c);
@@ -431,14 +440,18 @@ static void sx_end(void *ud, const char *el)
         x->in_is = 0;
     else if (!strcmp(l, "c")) {
         x->in_c = 0;
-        if (x->r < 0 || x->r >= MAXR || x->c < 0 || x->c >= MAXC) return;
+        if (x->r < 0 || x->r >= MAXR || x->c < 0 || x->c >= MAXC) {
+            if (x->v.n > 0 || x->f.n > 0 || x->t.n > 0) book_dropped++;
+            return;
+        }
+        sheet_clear_cell(x->sh, x->r, x->c); /* a damaged file can list a cell twice */
         Cell *c = sheet_cell(x->sh, x->r, x->c, 1);
         if (!c) return;
         c->style = x->style;
         const char *vt = x->v.b ? (const char *)x->v.b : "";
         const char *ft = x->f.b ? (const char *)x->f.b : "";
         if (x->f.n > 0 || x->ftype[0]) {
-            char out[512] = "";
+            char *out = NULL;
             if (!strcmp(x->ftype, "shared") && x->si >= 0 && x->si < 256) {
                 if (x->f.n > 0) {
                     x->shared[x->si].r = x->r;
@@ -446,17 +459,17 @@ static void sx_end(void *ud, const char *el)
                     free(x->shared[x->si].f);
                     x->shared[x->si].f = strdup(ft);
                     if (x->si >= x->nshared) x->nshared = x->si + 1;
-                    snprintf(out, sizeof out, "%s", ft);
+                    out = strdup(ft);
                 } else if (x->shared[x->si].f)
-                    shift_formula(x->shared[x->si].f, x->r - x->shared[x->si].r, x->c - x->shared[x->si].c, out,
-                                  sizeof out);
+                    out = shift_formula(x->shared[x->si].f, x->r - x->shared[x->si].r, x->c - x->shared[x->si].c);
             } else
-                snprintf(out, sizeof out, "%s", ft);
-            if (out[0]) {
-                c->text = strdup(out);
-                if (c->text) c->isf = 1;
+                out = strdup(ft);
+            if (out && out[0]) {
+                c->text = out;
+                c->isf = 1;
                 return;
             }
+            free(out);
         }
         if (!strcmp(x->type, "s")) {
             int i = atoi(vt);
@@ -512,7 +525,7 @@ static void cx_start(void *ud, const char *el, const char **a)
         c->type = 2;
     else if (!strcmp(l, "f")) {
         c->in_f = 1;
-        c->f.n = 0;
+        buf_clear(&c->f);
     }
 }
 static void cx_end(void *ud, const char *el)
@@ -834,14 +847,21 @@ int xlsx_load(const char *path)
     }
 
     book_reset();
+    book_dropped = info->dropped;
     int ok = 0;
     for (int i = 0; i < info->n; i++) {
         const char *t = rel_find(rels, info->s[i].rid);
-        if (!t) continue;
+        if (!t) {
+            book_dropped++;
+            continue;
+        }
         char sp[160];
         resolve("xl/", t, sp, sizeof sp);
         u8 *sd = zip_extract(z, zn, sp, &n);
-        if (!sd) continue;
+        if (!sd) {
+            book_dropped++;
+            continue;
+        }
         Sheet *sh = ok ? book_add_sheet(info->s[i].name) : B.s[0];
         if (!sh) {
             free(sd);
@@ -857,7 +877,7 @@ int xlsx_load(const char *path)
         x->ss = &ss;
         x->xf2style = xf2style;
         x->nxf = nxf;
-        parse_xml(sd, n, sx_start, sx_end, sx_chars, x);
+        if (!parse_xml(sd, n, sx_start, sx_end, sx_chars, x)) book_dropped++; /* the rest of a damaged sheet */
         free(sd);
         if (x->drawing_rid[0]) load_charts(z, zn, sh, B.n - 1, sp, x->drawing_rid);
         for (int k = 0; k < 256; k++)
@@ -1285,7 +1305,10 @@ int csv_load(const char *path)
         else if (ch != '\r')
             buf_put(&f, &d[i], 1);
         if (end_field || end_row) {
-            if (f.n > 0 && r < MAXR && c < MAXC) sheet_set_input(sh, r, c, (char *)f.b);
+            if (f.n > 0 && r < MAXR && c < MAXC)
+                sheet_set_input(sh, r, c, (char *)f.b);
+            else if (f.n > 0)
+                book_dropped++;
             f.n = 0;
             if (f.b) f.b[0] = 0;
             if (end_row) {
@@ -1313,13 +1336,19 @@ int csv_save(const char *path)
     sheet_extent(sh);
     for (int r = 0; r <= sh->maxr; r++) {
         for (int c = 0; c <= sh->maxc; c++) {
-            char t[256];
-            Val v = cell_value(sh, r, c);
-            val_text(&v, 0, t, sizeof t);
+            char num[256];
+            const Cell *x = sheet_cell(sh, r, c, 0);
+            const char *t = num;
+            if (x && !x->isf && x->type == V_STR)
+                t = x->text ? x->text : ""; /* whole, where a Val holds 255 characters */
+            else {
+                Val v = cell_value(sh, r, c);
+                val_text(&v, 0, num, sizeof num);
+            }
             if (c) fputc(',', f);
-            if (strpbrk(t, ",\"\n")) {
+            if (strpbrk(t, ",\"\r\n")) {
                 fputc('"', f);
-                for (char *p = t; *p; p++) {
+                for (const char *p = t; *p; p++) {
                     if (*p == '"') fputc('"', f);
                     fputc(*p, f);
                 }

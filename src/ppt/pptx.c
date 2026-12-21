@@ -51,15 +51,27 @@ typedef struct {
     char id[24], type[160], target[200];
 } Rel;
 typedef struct {
-    Rel r[64];
-    int n;
-} Rels;
+    Rel *r;
+    int n, cap;
+} Rels; /* freed with rels_free */
+static void rels_free(Rels *r)
+{
+    free(r->r);
+    memset(r, 0, sizeof *r);
+}
 static void rel_start(void *ud, const char *el, const char **a)
 {
     Rels *r = ud;
-    if (strcmp(local(el), "Relationship") || r->n >= 64) return;
+    if (strcmp(local(el), "Relationship")) return;
     const char *i = attr(a, "Id"), *t = attr(a, "Type"), *g = attr(a, "Target");
     if (!i || !g) return;
+    if (r->n >= r->cap) { /* a presentation has one per slide */
+        int nc = r->cap ? r->cap * 2 : 16;
+        Rel *p = nc <= 4096 ? realloc(r->r, nc * sizeof(Rel)) : NULL;
+        if (!p) return;
+        r->r = p;
+        r->cap = nc;
+    }
     Rel *x = &r->r[r->n++];
     snprintf(x->id, sizeof x->id, "%s", i);
     snprintf(x->type, sizeof x->type, "%s", t ? t : "");
@@ -127,7 +139,7 @@ static void load_rels(const u8 *z, long zn, const char *part, Rels *r)
 {
     char rp[300];
     long n;
-    r->n = 0;
+    memset(r, 0, sizeof *r);
     rels_path(part, rp, sizeof rp);
     u8 *x = zip_extract(z, zn, rp, &n);
     if (x) {
@@ -493,6 +505,7 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
     p.cur = -1;
     int ok = parse_xml(x, n, sl_start, sl_end, sl_chars, &p);
     free(x);
+    rels_free(&rl);
     return ok;
 }
 
@@ -565,7 +578,7 @@ static void free_slide_raw(Slide *s)
 typedef struct {
     float w, h;
     char ids[200][24];
-    int n;
+    int n, dropped;
 } PInfo;
 static void pinfo_start(void *ud, const char *el0, const char **a)
 {
@@ -575,7 +588,9 @@ static void pinfo_start(void *ud, const char *el0, const char **a)
         const char *x = attr(a, "cx"), *y = attr(a, "cy");
         if (x) info->w = emu_pt(x);
         if (y) info->h = emu_pt(y);
-    } else if (!strcmp(el, "sldId") && info->n < 200) {
+    } else if (!strcmp(el, "sldId") && info->n >= 200)
+        info->dropped++;
+    else if (!strcmp(el, "sldId")) {
         const char *rid = NULL;
         for (const char **q = a; q[0]; q += 2) {
             const char *c = strrchr(q[0], ':');
@@ -615,6 +630,7 @@ int pptx_load(const char *path)
     }
     free(pr);
     if (!ok || !info.n) {
+        rels_free(&prels);
         free(z);
         return 0;
     }
@@ -626,18 +642,23 @@ int pptx_load(const char *path)
     if (DK.w > 4032) DK.w = 4032; /* PowerPoint's own limits: 1 to 56 inches */
     if (DK.h < 72) DK.h = 72;
     if (DK.h > 4032) DK.h = 4032;
+    deck_dropped += info.dropped;
     LayCache lc[12];
     int nlc = 0;
     int loaded = 0;
     for (int i = 0; i < info.n; i++) {
         const Rel *r = rel_find(&prels, info.ids[i]);
-        if (!r) continue;
+        if (!r) {
+            deck_dropped++;
+            continue;
+        }
         char part[300];
         resolve("ppt/presentation.xml", r->target, part, sizeof part);
         Slide *s = slide_new(DK.n);
         if (!s) break;
         if (!parse_slide(z, zn, part, s, 0)) {
             slide_delete(DK.n - 1);
+            deck_dropped++;
             continue;
         }
         /* background */
@@ -674,7 +695,9 @@ int pptx_load(const char *path)
                 resolve(lp, mr->target, mp, sizeof mp);
                 mas = get_cached(z, zn, lc, &nlc, mp);
             }
+            rels_free(&lrl);
         }
+        rels_free(&sr);
         for (int k = 0; k < s->n; k++) {
             Obj *o = &s->o[k];
             if (o->w < NOXF / 2 || o->h < NOXF / 2) {
@@ -713,6 +736,7 @@ int pptx_load(const char *path)
     }
     for (int i = 0; i < nlc; i++)
         free_slide_raw(lc[i].s);
+    rels_free(&prels);
     free(z);
     if (!loaded) {
         deck_reset();

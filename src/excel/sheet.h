@@ -69,6 +69,7 @@ typedef struct {
 extern Book B;
 extern u32 sheet_gen;
 extern int book_modified;
+extern int book_dropped; /* cells and sheets a loaded file has beyond the limits above */
 
 u16 style_intern(CStyle s);
 CStyle style_get(u16 id);
@@ -95,7 +96,7 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n); /* what the for
 void col_name(int c, char *out);
 int ref_parse(const char *s, int *r, int *c); /* "B12" -> 0 on success */
 void ref_str(int r, int c, char *out);
-void shift_formula(const char *src, int dr, int dc, char *out, int n);
+char *shift_formula(const char *src, int dr, int dc); /* malloc'd; NULL when out of memory */
 void adjust_for_insert(int sheet, int is_row, int at, int delta); /* delta +1 insert, -1 delete */
 void sheet_insert(Sheet *sh, int is_row, int at);
 void sheet_delete(Sheet *sh, int is_row, int at);

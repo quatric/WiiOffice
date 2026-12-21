@@ -191,7 +191,7 @@ static int load_from(const char *p)
         undo_clear();
         if (deck_dropped) {
             static char t[96];
-            snprintf(t, sizeof t, "%d table/chart object(s) can't be shown and are dropped when saving.", deck_dropped);
+            snprintf(t, sizeof t, "%d table, chart or slide item(s) can't be shown and are dropped when saving.", deck_dropped);
             ui_toast(t);
         }
     } else

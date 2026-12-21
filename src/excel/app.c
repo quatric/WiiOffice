@@ -275,6 +275,8 @@ static int load_from(const char *p)
         for (int i = 0; i < nr; i++)
             book_snap_free(rstack[i]);
         nu = nr = 0;
+        if (book_dropped)
+            ui_toast("This file has more cells or sheets than fit. Saving over it would lose them.");
     } else
         ui_toast("Could not open that file.");
     return ok;
@@ -399,6 +401,15 @@ static void commit_input(const char *txt)
     ckpt();
     sheet_set_input(SH(), ar, ac, txt);
 }
+/* The editors hold 500 characters. Opening a longer cell in one would cut it, so it is left alone. */
+static int cell_too_long(int r, int c)
+{
+    Cell *x = sheet_cell(SH(), r, c, 0);
+    if (!x || !x->text || strlen(x->text) < 499) return 0;
+    ui_toast("This cell is too long to edit here.");
+    return 1;
+}
+
 static void start_edit(int enter_mode, const char *initial)
 {
     editing = 1;
@@ -585,9 +596,7 @@ static void do_paste(void)
             d->gen = 0;
             d->busy = 0;
             if (s->isf && s->text) {
-                char out[512];
-                shift_formula(s->text, clip.cut ? 0 : dr, clip.cut ? 0 : dc, out, sizeof out);
-                d->text = strdup(out);
+                d->text = shift_formula(s->text, clip.cut ? 0 : dr, clip.cut ? 0 : dc);
                 if (!d->text) {
                     d->isf = 0;
                     d->type = V_EMPTY;
@@ -628,9 +637,7 @@ static void do_fill(int down)
             d->vs = NULL;
             d->gen = 0;
             if (s->isf && s->text) {
-                char out[512];
-                shift_formula(s->text, r - fr, c - fc, out, sizeof out);
-                d->text = strdup(out);
+                d->text = shift_formula(s->text, r - fr, c - fc);
                 if (!d->text) {
                     d->isf = 0;
                     d->type = V_EMPTY;
@@ -1688,6 +1695,8 @@ static void draw_formula_bar(void)
         char cur[600];
         if (editing)
             snprintf(cur, sizeof cur, "%s", ebuf);
+        else if (cell_too_long(ar, ac))
+            return;
         else
             cell_input_text(SH(), ar, ac, cur, sizeof cur);
         editing = 0;
@@ -1934,7 +1943,7 @@ static void grid_pointer(void)
                             sc = c;
                         }
                         drag = D_CELLS;
-                        if (dbl) {
+                        if (dbl && !cell_too_long(r, c)) {
                             char cur[600];
                             cell_input_text(sh, r, c, cur, sizeof cur);
                             drag = D_NONE;
@@ -2251,6 +2260,7 @@ static void handle_key(const input_key_event *ev)
     case 0x3F:
     case 0x3B: {
         char cur[600];
+        if (cell_too_long(ar, ac)) return;
         cell_input_text(SH(), ar, ac, cur, sizeof cur);
         start_edit(0, cur);
         return;
@@ -2382,7 +2392,7 @@ int main(int argc, char **argv)
             if (rep(4, ui.bheld & WPAD_BUTTON_B)) {
                 if (sel_chart < 0) do_clear();
             }
-            if (ui.down & WPAD_BUTTON_1) {
+            if ((ui.down & WPAD_BUTTON_1) && !cell_too_long(ar, ac)) {
                 char cur[600];
                 cell_input_text(SH(), ar, ac, cur, sizeof cur);
                 ui_osk("Cell contents", cur, 0, 500, on_osk_cell);

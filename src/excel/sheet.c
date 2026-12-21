@@ -9,7 +9,7 @@
 
 Book B;
 u32 sheet_gen = 1;
-int book_modified;
+int book_modified, book_dropped;
 
 /* ---------------------------------------------------------- styles */
 #define MAXSTY 1024
@@ -115,7 +115,7 @@ void book_reset(void)
         sheet_free(B.s[i]);
     memset(&B, 0, sizeof B);
     book_add_sheet("Sheet1");
-    book_modified = 0;
+    book_modified = book_dropped = 0;
     sheet_gen++;
 }
 
@@ -1669,10 +1669,21 @@ static int shift_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, i
     return (*r < 0 || *c < 0 || *r >= MAXR || *c >= MAXC) ? -1 : 0;
 }
 
-void shift_formula(const char *src, int dr, int dc, char *out, int n)
+/* rewrite_refs into a buffer that always fits: "A1" can grow to a reference of at most 12 characters */
+static char *rewrite_dup(const char *src, int (*fn)(void *, int *, int *, int, int, const char *, int), void *ctx)
+{
+    size_t n = strlen(src) * 6 + 64;
+    char *out = malloc(n);
+    if (!out) return NULL;
+    rewrite_refs(src, out, (int)n, fn, ctx);
+    char *fit = realloc(out, strlen(out) + 1);
+    return fit ? fit : out;
+}
+
+char *shift_formula(const char *src, int dr, int dc)
 {
     ShiftCtx s = {dr, dc};
-    rewrite_refs(src, out, n, shift_fn, &s);
+    return rewrite_dup(src, shift_fn, &s);
 }
 
 typedef struct {
@@ -1713,15 +1724,11 @@ void adjust_for_insert(int sheet, int is_row, int at, int delta)
             for (int c = 0; c < MAXC; c++) {
                 Cell *x = sh->cells[r][c];
                 if (!x || !x->isf || !x->text) continue;
-                char out[512];
                 InsCtx ctx = {sheet, sh, is_row, at, delta};
-                rewrite_refs(x->text, out, sizeof out, ins_fn, &ctx);
-                if (strcmp(out, x->text)) {
-                    char *nt = strdup(out);
-                    if (nt) {
-                        free(x->text);
-                        x->text = nt;
-                    }
+                char *nt = rewrite_dup(x->text, ins_fn, &ctx);
+                if (nt) {
+                    free(x->text);
+                    x->text = nt;
                 }
             }
     }
