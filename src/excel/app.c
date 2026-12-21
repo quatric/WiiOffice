@@ -275,8 +275,7 @@ static int load_from(const char *p)
         for (int i = 0; i < nr; i++)
             book_snap_free(rstack[i]);
         nu = nr = 0;
-        if (book_dropped)
-            ui_toast("This file has more cells or sheets than fit. Saving over it would lose them.");
+        if (book_dropped) ui_toast("This file has more cells or sheets than fit. Saving over it would lose them.");
     } else
         ui_toast("Could not open that file.");
     return ok;
