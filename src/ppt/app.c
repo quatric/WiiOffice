@@ -1580,8 +1580,10 @@ static void handle_key(const input_key_event *ev)
     }
     if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_ALT | INPUT_MOD_GUI)) && SO() && text_capable(SO())) {
         start_edit(sel);
-        char s[2] = {ev->ch, 0};
-        ins_str(s);
+        if (edit_obj >= 0) {
+            char s[2] = {ev->ch, 0};
+            ins_str(s);
+        }
     }
 }
 
@@ -1744,8 +1746,10 @@ int main(int argc, char **argv)
                 if (rep(1, ui.bheld & WPAD_BUTTON_DOWN)) nudge(0, 4);
                 if (rep(2, ui.bheld & WPAD_BUTTON_LEFT)) nudge(-4, 0);
                 if (rep(3, ui.bheld & WPAD_BUTTON_RIGHT)) nudge(4, 0);
-                if (ui.down & WPAD_BUTTON_B) sel = -1;
-                if (ui.down & WPAD_BUTTON_1) osk_edit(sel);
+                if (ui.down & WPAD_BUTTON_B)
+                    sel = -1;
+                else if (ui.down & WPAD_BUTTON_1)
+                    osk_edit(sel);
             } else {
                 if (ui.down & (WPAD_BUTTON_LEFT | WPAD_BUTTON_UP)) goto_slide(cur - 1);
                 if (ui.down & (WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN)) goto_slide(cur + 1);

@@ -45,6 +45,7 @@ static u8 *file_read(const char *path, long *n)
 /* Extract one entry; returns malloc'd buffer (NUL-terminated) or NULL. */
 static u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 {
+    if (!z || zn < 22) return NULL;
     long e = zn - 22;
     while (e >= 0 && e > zn - 22 - 65536 && rd32(z + e) != 0x06054b50)
         e--;
@@ -643,7 +644,7 @@ int docx_load(const char *path)
         D.p[i].dirty = 1;
     caret.p = caret.i = anchor.p = anchor.i = 0;
     curfmt = fmt_default();
-    if (D.p[0].len) curfmt = fmt_of(D.p[0].f[0]);
+    if (D.n && D.p[0].len) curfmt = fmt_of(D.p[0].f[0]);
     doc_modified = 0;
     doc_layout();
     return ok;
@@ -801,6 +802,7 @@ int docx_save(const char *path)
         zip_finish(&out, ents, ne);
         ok = !out.bad;
     }
+    if (ok && strlen(path) + 5 > 300) ok = 0;
     if (ok) {
         char tmp[300];
         snprintf(tmp, sizeof tmp, "%s.tmp", path);

@@ -250,6 +250,10 @@ int gfx_init(const char *fontdir)
         if (fontbuf[i] && fread(fontbuf[i], 1, n, f) == (size_t)n &&
             !FT_New_Memory_Face(ft, fontbuf[i], n, 0, &faces[i]))
             ok++;
+        else {
+            free(fontbuf[i]);
+            fontbuf[i] = NULL;
+        }
         fclose(f);
     }
     /* fall back to any loaded face for missing styles */

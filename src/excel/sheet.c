@@ -636,6 +636,11 @@ static Val range_val(int sheet, int r1, int c1, int r2, int c2)
 
 static Val parse_primary(Parser *p)
 {
+    if (++p->depth > 64) {
+        p->depth--;
+        p->err = 1;
+        return verr("#ERROR!");
+    }
     skip_ws(p);
     const char *s = p->p;
     if (*s == '(') {
@@ -646,6 +651,7 @@ static Val parse_primary(Parser *p)
             p->p++;
         else
             p->err = 1;
+        p->depth--;
         return v;
     }
     if (*s == '"') {
@@ -767,6 +773,7 @@ static Val parse_primary(Parser *p)
         return verr("#NAME?");
     }
     p->err = 1;
+    p->depth--;
     return verr("#ERROR!");
 }
 
@@ -788,19 +795,29 @@ static Val parse_postfix(Parser *p)
 
 static Val parse_unary(Parser *p)
 {
+    if (++p->depth > 64) {
+        p->depth--;
+        p->err = 1;
+        return verr("#ERROR!");
+    }
     skip_ws(p);
     if (*p->p == '-') {
         p->p++;
         Val v = parse_unary(p);
         int e = 0;
         double d = as_num(v, &e);
+        p->depth--;
         return e ? verr("#VALUE!") : vnum(-d);
     }
     if (*p->p == '+') {
         p->p++;
-        return parse_unary(p);
+        Val v = parse_unary(p);
+        p->depth--;
+        return v;
     }
-    return parse_postfix(p);
+    Val v = parse_postfix(p);
+    p->depth--;
+    return v;
 }
 
 #define PROPAGATE(v)                                                                                                   \
@@ -1211,6 +1228,8 @@ static Val call_fn(const char *name, Val *a, int n)
         NEED(1);
         double x = NUM(0);
         int d = n > 1 ? (int)NUM(1) : 0;
+        if (e) return verr("#VALUE!");
+        if (d < -30 || d > 30) return vnum(d < 0 ? 0.0 : x);
         double m = pow(10, d), y = x * m;
         if (!strcasecmp(name, "ROUND"))
             y = y < 0 ? -floor(-y + 0.5 + 1e-9) : floor(y + 0.5 + 1e-9);
@@ -1218,7 +1237,7 @@ static Val call_fn(const char *name, Val *a, int n)
             y = y < 0 ? -ceil(-y - 1e-9) : ceil(y - 1e-9);
         else
             y = y < 0 ? -floor(-y + 1e-9) : floor(y + 1e-9);
-        return e ? verr("#VALUE!") : vnum(y / m);
+        return vnum(y / m);
     }
     if (!strcasecmp(name, "FLOOR")) {
         NEED(2);
@@ -1260,7 +1279,7 @@ static Val call_fn(const char *name, Val *a, int n)
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
         int k = n > 1 ? (int)NUM(1) : 1, L = strlen(t);
-        if (k < 0) return verr("#VALUE!");
+        if (e || k < 0) return verr("#VALUE!");
         if (k > L) k = L;
         return !strcasecmp(name, "LEFT") ? (t[k] = 0, vstr(t)) : vstr(t + L - k);
     }
@@ -1270,7 +1289,7 @@ static Val call_fn(const char *name, Val *a, int n)
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
         int st = (int)NUM(1), k = (int)NUM(2), L = strlen(t);
-        if (st < 1 || k < 0) return verr("#VALUE!");
+        if (e || st < 1 || k < 0) return verr("#VALUE!");
         if (st > L) return vstr("");
         char o[256];
         snprintf(o, sizeof o, "%.*s", k, t + st - 1);

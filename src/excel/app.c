@@ -519,6 +519,10 @@ static void do_copy(int cut)
             if (!x) continue;
             *d = *x;
             d->text = x->text ? strdup(x->text) : NULL;
+            if (x->text && !d->text) {
+                d->isf = 0;
+                d->type = V_EMPTY;
+            }
             d->vs = NULL;
             d->gen = 0;
         }

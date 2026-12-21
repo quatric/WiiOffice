@@ -675,6 +675,8 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
     /* drawing rels */
     const char *dsl = strrchr(dpath, '/');
     if (!dsl) {
+        for (int i = 0; i < dw->n; i++)
+            free(dw->d[i].t.b);
         free(dw);
         return;
     }

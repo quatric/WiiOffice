@@ -130,6 +130,7 @@ u8 *zip_file_read(const char *path, long *n)
 
 u8 *zip_extract(const u8 *z, long zn, const char *name, long *outn)
 {
+    if (!z || zn < 22) return NULL;
     long e = zn - 22;
     while (e >= 0 && e > zn - 22 - 65536 && rd32(z + e) != 0x06054b50)
         e--;
@@ -273,7 +274,7 @@ int zipw_save(ZipW *w, const char *path)
     u32 cdn = o->n - cd;
     ok = ok && w32(o, 0x06054b50) && w16(o, 0) && w16(o, 0) && w16(o, w->ne) && w16(o, w->ne) && w32(o, cdn) &&
          w32(o, cd) && w16(o, 0);
-    if (!ok) {
+    if (!ok || strlen(path) + 5 > sizeof(char[300])) {
         zipw_free(w);
         return 0;
     }
