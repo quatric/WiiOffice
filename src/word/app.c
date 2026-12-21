@@ -221,7 +221,7 @@ static void popup_draw(void)
             if (click_raw) hit = i;
         }
         if (pitems[i].sw != 0xFFFFFFFF) {
-            gfx_rect(px_ + 6, y + 4, 12, 12, pitems[i].sw);
+            gfx_rect(px_ + 6, y + 4, 12, 12, (pitems[i].sw << 8) | 255);
             gfx_frame(px_ + 6, y + 4, 12, 12, RGB(120, 120, 120));
         }
         gfx_text(pitems[i].face, 12, pitems[i].label, px_ + (pitems[i].sw != 0xFFFFFFFF ? 24 : 8), y + 14, C_TEXT);

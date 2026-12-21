@@ -221,6 +221,7 @@ static void do_undo(void)
     book_snap_restore(s);
     book_snap_free(s);
     sel_chart = -1;
+    drag = D_NONE;
     want_visible = 1;
 }
 static void do_redo(void)
@@ -236,6 +237,7 @@ static void do_redo(void)
     book_snap_restore(s);
     book_snap_free(s);
     sel_chart = -1;
+    drag = D_NONE;
     want_visible = 1;
 }
 
@@ -262,6 +264,7 @@ static int load_from(const char *p)
         if (p != path) snprintf(path, sizeof path, "%s", p);
         ar = ac = sr = sc = top_row = left_col = 0;
         sel_chart = -1;
+        drag = D_NONE;
         editing = 0;
         memset(sview, 0, sizeof sview);
         for (int i = 0; i < nu; i++)
@@ -297,6 +300,7 @@ static void perform(int act, int arg)
         path[0] = 0;
         ar = ac = sr = sc = top_row = left_col = 0;
         sel_chart = -1;
+        drag = D_NONE;
         editing = 0;
         backstage = 0;
         memset(sview, 0, sizeof sview);
@@ -1056,6 +1060,7 @@ static void do_cmd(int cmd, int arg)
             if (B.active >= B.n) B.active = B.n - 1;
             ar = ac = sr = sc = top_row = left_col = 0;
             sel_chart = -1;
+            drag = D_NONE;
             editing = 0;
             book_touch();
         }
@@ -1990,6 +1995,10 @@ static void grid_pointer(void)
                 break;
             }
             case D_CHART_MOVE: {
+                if (drag_idx < 0 || drag_idx >= sh->nchart) {
+                    drag = D_NONE;
+                    break;
+                }
                 Chart *ch = &sh->charts[drag_idx];
                 ch->x = (int)((mx - drag_ox - gx0) / zoom + abs_x(left_col));
                 ch->y = (int)((my - drag_oy - gy0) / zoom + abs_y(top_row));
@@ -1999,6 +2008,10 @@ static void grid_pointer(void)
                 break;
             }
             case D_CHART_SIZE: {
+                if (drag_idx < 0 || drag_idx >= sh->nchart) {
+                    drag = D_NONE;
+                    break;
+                }
                 Chart *ch = &sh->charts[drag_idx];
                 float cx = gx0 + (ch->x - abs_x(left_col)) * zoom, cy = gy0 + (ch->y - abs_y(top_row)) * zoom;
                 ch->w = (int)((mx - cx) / zoom);

@@ -634,13 +634,8 @@ static Val range_val(int sheet, int r1, int c1, int r2, int c2)
     return v;
 }
 
-static Val parse_primary(Parser *p)
+static Val parse_primary_inner(Parser *p)
 {
-    if (++p->depth > 64) {
-        p->depth--;
-        p->err = 1;
-        return verr("#ERROR!");
-    }
     skip_ws(p);
     const char *s = p->p;
     if (*s == '(') {
@@ -651,7 +646,6 @@ static Val parse_primary(Parser *p)
             p->p++;
         else
             p->err = 1;
-        p->depth--;
         return v;
     }
     if (*s == '"') {
@@ -773,8 +767,19 @@ static Val parse_primary(Parser *p)
         return verr("#NAME?");
     }
     p->err = 1;
-    p->depth--;
     return verr("#ERROR!");
+}
+
+static Val parse_primary(Parser *p)
+{
+    if (++p->depth > 64) {
+        p->depth--;
+        p->err = 1;
+        return verr("#ERROR!");
+    }
+    Val v = parse_primary_inner(p);
+    p->depth--;
+    return v;
 }
 
 static Val parse_postfix(Parser *p)
