@@ -1,4 +1,5 @@
 /* .docx (Office Open XML) reader and writer: zip container via zlib, XML via expat. */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,11 +105,24 @@ typedef struct {
 } Buf;
 static int buf_put(Buf *b, const void *d, long n)
 {
-    if (b->bad) return 0;
-    if (b->n + n + 1 > b->cap) {
+    if (b->bad || n < 0 || b->n > LONG_MAX - n - 1) {
+        b->bad = 1;
+        return 0;
+    }
+    long need = b->n + n + 1;
+    if (need > b->cap) {
         long nc = b->cap ? b->cap : 4096;
-        while (nc < b->n + n + 1)
+        while (nc < need) {
+            if (nc > LONG_MAX / 2) {
+                nc = LONG_MAX;
+                break;
+            }
             nc *= 2;
+        }
+        if (nc < need) {
+            b->bad = 1;
+            return 0;
+        }
         u8 *p = realloc(b->b, nc);
         if (!p) {
             b->bad = 1;
@@ -458,7 +472,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->rf.flags &= ~F_S;
         } else if (!strcmp(el, "w:sz")) {
             const char *v = attr(a, "w:val");
-            if (v) s->rf.size2 = atoi(v) > 0 ? atoi(v) : s->rf.size2;
+            if (v) {
+                int sz = atoi(v);
+                if (sz > 0) s->rf.size2 = sz > 400 ? 400 : (sz < 2 ? 2 : sz);
+            }
         } else if (!strcmp(el, "w:color")) {
             const char *v = attr(a, "w:val");
             if (v && strlen(v) == 6) s->rf.color = strtoul(v, NULL, 16);

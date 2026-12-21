@@ -645,12 +645,10 @@ static void new_slide(int layout)
 {
     ckpt();
     edit_obj = -1;
-    slide_new_layout(cur + 1, layout);
-    cur++;
-    sel = -1;
-    want_thumb = 1;
-    if (DK.s[cur]->n && layout != 3) {
+    if (slide_new_layout(cur + 1, layout)) {
+        cur++;
         sel = -1;
+        want_thumb = 1;
     }
 }
 static void add_shape(int idx)
@@ -795,10 +793,11 @@ static void do_cmd(int cmd, int arg)
     case CMD_DUPSLIDE:
         ckpt();
         edit_obj = -1;
-        slide_dup(cur);
-        cur++;
-        sel = -1;
-        want_thumb = 1;
+        if (slide_dup(cur)) {
+            cur++;
+            sel = -1;
+            want_thumb = 1;
+        }
         break;
     case CMD_DELSLIDE:
         if (DK.n > 1) {

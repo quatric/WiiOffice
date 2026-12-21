@@ -322,6 +322,7 @@ static osk_keyboard *osk;
 static void (*osk_done)(const char *);
 void ui_osk(const char *title, const char *initial, unsigned flags, int maxc, void (*done)(const char *))
 {
+    ui_osk_cancel();
     osk_config cfg;
     OSK_DefaultConfig(&cfg);
     cfg.title = title;

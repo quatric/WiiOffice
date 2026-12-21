@@ -453,8 +453,8 @@ static void sx_end(void *ud, const char *el)
             } else
                 snprintf(out, sizeof out, "%s", ft);
             if (out[0]) {
-                c->isf = 1;
                 c->text = strdup(out);
+                if (c->text) c->isf = 1;
                 return;
             }
         }
@@ -574,12 +574,17 @@ static void dr_start(void *ud, const char *el, const char **a)
 {
     DrawX *x = ud;
     const char *l = local(el);
-    if (!strcmp(l, "twoCellAnchor") && x->n < 8) {
-        x->cur = x->n++;
-        memset(&x->d[x->cur], 0, sizeof(DX));
-        x->d[x->cur].tc = 8;
-        x->d[x->cur].tr = 15;
-    } else if (x->n == 0)
+    if (!strcmp(l, "twoCellAnchor")) {
+        if (x->n < 8) {
+            x->cur = x->n++;
+            memset(&x->d[x->cur], 0, sizeof(DX));
+            x->d[x->cur].tc = 8;
+            x->d[x->cur].tr = 15;
+        } else {
+            x->cur = -1;
+            x->in = 0;
+        }
+    } else if (x->n == 0 || x->cur < 0)
         return;
     else if (!strcmp(l, "from"))
         x->in = 1;
@@ -598,7 +603,7 @@ static void dr_end(void *ud, const char *el)
 {
     DrawX *x = ud;
     const char *l = local(el);
-    if (x->n == 0) return;
+    if (x->n == 0 || x->cur < 0) return;
     DX *d = &x->d[x->cur];
     if (!strcmp(l, "col") || !strcmp(l, "row")) {
         int v = d->t.b && d->t.n ? atoi((char *)d->t.b) : 0; /* an empty element must not reuse the last text */
@@ -622,7 +627,7 @@ static void dr_end(void *ud, const char *el)
 static void dr_chars(void *ud, const char *t, int n)
 {
     DrawX *x = ud;
-    if (x->n && (x->d[x->cur].in_col || x->d[x->cur].in_row)) buf_put(&x->d[x->cur].t, t, n);
+    if (x->n && x->cur >= 0 && (x->d[x->cur].in_col || x->d[x->cur].in_row)) buf_put(&x->d[x->cur].t, t, n);
 }
 
 static float col_x(Sheet *sh, int c)

@@ -88,7 +88,10 @@ static int deck_insert(Slide *s, int at)
 Slide *slide_new(int at)
 {
     Slide *s = slide_alloc();
-    deck_insert(s, at);
+    if (!s || !deck_insert(s, at)) {
+        free(s);
+        return NULL;
+    }
     return s;
 }
 
@@ -578,7 +581,7 @@ int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h)
 {
     TLayout L;
     obj_layout(o, &L);
-    if (para >= o->np) return 0;
+    if (para < 0 || para >= o->np) return 0;
     const SPara *p = &o->p[para];
     float pt = p->size2 / 2.0f * L.scale;
     int face = pface(p);

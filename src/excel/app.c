@@ -561,8 +561,14 @@ static void do_paste(void)
                 char out[512];
                 shift_formula(s->text, clip.cut ? 0 : dr, clip.cut ? 0 : dc, out, sizeof out);
                 d->text = strdup(out);
-            } else
+                if (!d->text) {
+                    d->isf = 0;
+                    d->type = V_EMPTY;
+                }
+            } else {
                 d->text = s->text ? strdup(s->text) : NULL;
+                if (s->text && !d->text) d->type = V_EMPTY;
+            }
         }
     sr = ar + clip.nr - 1;
     if (sr >= MAXR) sr = MAXR - 1;
@@ -594,12 +600,19 @@ static void do_fill(int down)
             *d = *s;
             d->vs = NULL;
             d->gen = 0;
-            if (s->isf) {
+            if (s->isf && s->text) {
                 char out[512];
                 shift_formula(s->text, r - fr, c - fc, out, sizeof out);
                 d->text = strdup(out);
-            } else
+                if (!d->text) {
+                    d->isf = 0;
+                    d->type = V_EMPTY;
+                }
+            } else {
+                d->isf = 0;
                 d->text = s->text ? strdup(s->text) : NULL;
+                if (s->text && !d->text) d->type = V_EMPTY;
+            }
         }
     book_touch();
 }
