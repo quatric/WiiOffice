@@ -104,6 +104,9 @@ static int editing, edit_enter;
 static char ebuf[600];
 static int ecur;
 static int sel_chart = -1;
+/* what the pointer is dragging on the grid */
+static int drag;
+enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH };
 static struct {
     int top, left, ar, ac;
 } sview[MAXSHEETS];
@@ -1777,8 +1780,6 @@ static void status_draw(void)
 }
 
 /* ------------------------------------------------------------ pointer on grid */
-static int drag;
-enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH };
 static int drag_idx;
 static float drag_ox, drag_oy;
 static int drag_chart_x, drag_chart_y;
