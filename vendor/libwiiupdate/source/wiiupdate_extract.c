@@ -94,7 +94,7 @@ static int make_parents(char *path)
 typedef struct {
     FILE *f;
     unsigned long long done, total;
-    void (*progress)(void *, unsigned long long, unsigned long long);
+    int (*progress)(void *, unsigned long long, unsigned long long);
     void *ctx;
 } writer_t;
 
@@ -104,12 +104,12 @@ static size_t write_cb(void *opaque, mz_uint64 ofs, const void *buf, size_t n)
     writer_t *w = opaque;
     size_t put = fwrite(buf, 1, n, w->f);
     w->done += put;
-    if (w->progress) w->progress(w->ctx, w->done, w->total);
+    if (w->progress && w->progress(w->ctx, w->done, w->total)) return 0; /* cancelled */
     return put;
 }
 
 int wiiupdate_extract(const char *zip_path, const char *app_dir,
-                      void (*progress)(void *, unsigned long long, unsigned long long), void *ctx, char *err,
+                      int (*progress)(void *, unsigned long long, unsigned long long), void *ctx, char *err,
                       size_t err_len)
 {
     mz_zip_archive zip;

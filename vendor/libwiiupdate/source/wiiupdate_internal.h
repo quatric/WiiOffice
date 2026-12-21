@@ -27,7 +27,7 @@ int wiiupdate_release_asset(const char *json, const char *tag, char *out, size_t
  * and only renamed over the old one once all of them were written, so a
  * failure leaves the installed app untouched. progress gets bytes written so
  * far and the total. Returns 0 on success; err gets a short reason. */
-int wiiupdate_extract(const char *zip_path, const char *app_dir, void (*progress)(void *, unsigned long long,
+int wiiupdate_extract(const char *zip_path, const char *app_dir, int (*progress)(void *, unsigned long long,
                       unsigned long long), void *ctx, char *err, size_t err_len);
 
 /* The "apps/<Name>" folder name inside an HBC zip, or "" if none. */
