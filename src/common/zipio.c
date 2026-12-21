@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <zlib.h>
 #include "zipio.h"
+#include "filesave.h"
 
 static u32 rd16(const u8 *p)
 {
@@ -274,34 +275,7 @@ int zipw_save(ZipW *w, const char *path)
     u32 cdn = o->n - cd;
     ok = ok && w32(o, 0x06054b50) && w16(o, 0) && w16(o, 0) && w16(o, w->ne) && w16(o, w->ne) && w32(o, cdn) &&
          w32(o, cd) && w16(o, 0);
-    if (!ok || strlen(path) + 5 > sizeof(char[300])) {
-        zipw_free(w);
-        return 0;
-    }
-    char tmp[300];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "wb");
-    ok = f && fwrite(o->b, 1, o->n, f) == (size_t)o->n;
-    if (f && fclose(f)) ok = 0;
-    if (ok) {
-        ok = rename(tmp, path) == 0;
-        if (!ok) {
-            char bak[308];
-            snprintf(bak, sizeof bak, "%s.bak", path);
-            remove(bak);
-            if (rename(path, bak) == 0) {
-                ok = rename(tmp, path) == 0;
-                if (ok)
-                    remove(bak);
-                else
-                    rename(bak, path);
-            } else {
-                ok = rename(tmp, path) == 0;
-            }
-        }
-        if (!ok) remove(tmp);
-    } else if (f)
-        remove(tmp);
+    ok = ok && file_save(path, o->b, o->n);
     zipw_free(w);
     return ok;
 }

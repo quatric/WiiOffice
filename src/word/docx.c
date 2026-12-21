@@ -8,6 +8,7 @@
 #include <expat.h>
 #include "doc.h"
 #include "docx.h"
+#include "filesave.h"
 #include "gfx.h"
 
 const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
@@ -802,33 +803,7 @@ int docx_save(const char *path)
         zip_finish(&out, ents, ne);
         ok = !out.bad;
     }
-    if (ok && strlen(path) + 5 > 300) ok = 0;
-    if (ok) {
-        char tmp[300];
-        snprintf(tmp, sizeof tmp, "%s.tmp", path);
-        FILE *f = fopen(tmp, "wb");
-        ok = f && fwrite(out.b, 1, out.n, f) == (size_t)out.n;
-        if (f && fclose(f)) ok = 0;
-        if (ok) {
-            ok = rename(tmp, path) == 0;
-            if (!ok) {
-                char bak[308];
-                snprintf(bak, sizeof bak, "%s.bak", path);
-                remove(bak);
-                if (rename(path, bak) == 0) {
-                    ok = rename(tmp, path) == 0;
-                    if (ok)
-                        remove(bak);
-                    else
-                        rename(bak, path);
-                } else {
-                    ok = rename(tmp, path) == 0;
-                }
-            }
-            if (!ok) remove(tmp);
-        } else if (f)
-            remove(tmp);
-    }
+    ok = ok && file_save(path, out.b, out.n);
     free(doc.b);
     free(out.b);
     if (ok) doc_modified = 0;
@@ -867,17 +842,7 @@ int txt_save(const char *path)
             buf_u8(&b, D.p[i].t[k]);
         buf_s(&b, "\n");
     }
-    if (b.bad) {
-        free(b.b);
-        return 0;
-    }
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        free(b.b);
-        return 0;
-    }
-    int ok = !b.n || fwrite(b.b, 1, b.n, f) == (size_t)b.n;
-    if (fclose(f)) ok = 0;
+    int ok = !b.bad && file_save(path, b.b, b.n);
     free(b.b);
     if (ok) doc_modified = 0;
     return ok;

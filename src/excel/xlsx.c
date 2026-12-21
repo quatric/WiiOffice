@@ -7,6 +7,7 @@
 #include <math.h>
 #include <expat.h>
 #include "zipio.h"
+#include "filesave.h"
 #include "sheet.h"
 #include "xlsx.h"
 
@@ -1330,8 +1331,7 @@ int csv_load(const char *path)
 
 int csv_save(const char *path)
 {
-    FILE *f = fopen(path, "wb");
-    if (!f) return 0;
+    Buf b = {0};
     Sheet *sh = B.s[B.active];
     sheet_extent(sh);
     for (int r = 0; r <= sh->maxr; r++) {
@@ -1345,21 +1345,21 @@ int csv_save(const char *path)
                 Val v = cell_value(sh, r, c);
                 val_text(&v, 0, num, sizeof num);
             }
-            if (c) fputc(',', f);
+            if (c) buf_s(&b, ",");
             if (strpbrk(t, ",\"\r\n")) {
-                fputc('"', f);
+                buf_s(&b, "\"");
                 for (const char *p = t; *p; p++) {
-                    if (*p == '"') fputc('"', f);
-                    fputc(*p, f);
+                    if (*p == '"') buf_s(&b, "\"");
+                    buf_put(&b, p, 1);
                 }
-                fputc('"', f);
+                buf_s(&b, "\"");
             } else
-                fputs(t, f);
+                buf_s(&b, t);
         }
-        fputc('\n', f);
+        buf_s(&b, "\n");
     }
-    int ok = !ferror(f);
-    if (fclose(f)) ok = 0;
+    int ok = !b.bad && file_save(path, b.b, b.n);
+    free(b.b);
     if (ok) book_modified = 0;
     return ok;
 }
