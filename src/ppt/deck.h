@@ -6,7 +6,21 @@
 #define COLOR_ACCENT 0x1000001u /* theme accent fill */
 #define COLOR_NONE   0x2000000u
 
-enum { OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW, OB_PIC, OB_DIAMOND, OB_PENTA, OB_HEXA, OB_STAR };
+enum {
+    OB_TEXT,
+    OB_RECT,
+    OB_RRECT,
+    OB_OVAL,
+    OB_TRI,
+    OB_LINE,
+    OB_ARROW,
+    OB_PIC,
+    OB_DIAMOND,
+    OB_PENTA,
+    OB_HEXA,
+    OB_STAR,
+    OB_TABLE
+};
 enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
 enum { AL_L, AL_C, AL_R };
 enum { F_B = 1, F_I = 2, F_U = 4 };
@@ -26,8 +40,9 @@ typedef struct {
     u32 fill, line;
     float linew;
     u8 valign;
-    u8 anim; /* in the show it appears on a click */
-    u16 xid; /* its id in the file that was loaded */
+    u8 rows, cols; /* a table: one paragraph per cell, row by row */
+    u8 anim;       /* in the show it appears on a click */
+    u16 xid;       /* its id in the file that was loaded */
     SPara *p;
     int np, pcap;
     u8 *img;

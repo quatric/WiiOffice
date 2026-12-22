@@ -670,6 +670,34 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         if (hasline) poly_outline(pts, n / 2, lw, lc, 1);
         break;
     }
+    case OB_TABLE: {
+        float cw = w / (o->cols ? o->cols : 1), rh = h / (o->rows ? o->rows : 1);
+        u32 head = rgba(theme_color(COLOR_ACCENT, 1));
+        gfx_rect(x, y, w, h, RGB(255, 255, 255));
+        gfx_rect(x, y, w, rh, head);
+        for (int r = 2; r < o->rows; r += 2)
+            gfx_rect(x, y + r * rh, w, rh, RGB(235, 238, 245));
+        for (int r = 0; r <= o->rows; r++)
+            gfx_rect(x, y + r * rh, w, 2, RGB(140, 140, 140));
+        for (int c = 0; c <= o->cols; c++)
+            gfx_rect(x + c * cw, y, 2, h, RGB(140, 140, 140));
+        for (int i = 0; i < o->np && i < o->rows * o->cols; i++) {
+            const SPara *p = &o->p[i];
+            int px = (int)(p->size2 / 2.0f * k + 0.5f), r = i / o->cols, c = i % o->cols;
+            if (px < 2) continue;
+            gfx_clip((int)(x + c * cw) + 2, (int)(y + r * rh) + 1, (int)cw - 3, (int)rh - 1);
+            float ly = y + r * rh + px + 4 * k;
+            for (const char *t = p->s; t; ly += px * 1.15f) {
+                const char *e = strchr(t, '\n');
+                char line[200];
+                snprintf(line, sizeof line, "%.*s", e ? (int)(e - t) : (int)strlen(t), t);
+                gfx_text(0, px, line, x + c * cw + 6 * k, ly, r == 0 ? RGB(255, 255, 255) : RGB(30, 30, 30));
+                t = e ? e + 1 : NULL;
+            }
+            gfx_unclip();
+        }
+        return; /* its paragraphs are cells, not a text box */
+    }
     case OB_OVAL: {
         float pts[2 * 40];
         for (int i = 0; i < 40; i++) {

@@ -65,6 +65,9 @@ enum {
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_NOTES,
+    CMD_TABLEMENU,
+    CMD_TABLE,
+    CMD_TABLEOP,
     CMD_HIDESLIDE,
     CMD_ANIM,
     CMD_CENTERH,
@@ -130,6 +133,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+F / H", "Find, replace all"},
     {"Ctrl+Shift+S / F7", "Slide sorter"},
     {"Tab", "Next object"},
+    {"In a table: type, Tab", "Fill cells, next cell"},
     {"Enter / F2", "Edit text"},
     {"Arrows (+Shift)", "Nudge object"},
     {"PgUp / PgDn", "Previous, next slide"},
@@ -524,6 +528,62 @@ static void show_prev_step(void)
     show_step = steps_of(i);
 }
 
+static int tcell; /* the cell of the selected table that typing goes to */
+
+static Obj *table_sel(void)
+{
+    Obj *o = SO();
+    return o && o->type == OB_TABLE && o->np >= o->rows * o->cols ? o : NULL;
+}
+
+static void cell_set(Obj *o, int i, const char *text)
+{
+    char *d = strdup(text);
+    if (!d) return;
+    free(o->p[i].s);
+    o->p[i].s = d;
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
+static void on_osk_tcell(const char *t)
+{
+    Obj *o = table_sel();
+    if (!o || tcell >= o->rows * o->cols) return;
+    ckpt();
+    o = table_sel();
+    cell_set(o, tcell, t);
+    tcell = (tcell + 1) % (o->rows * o->cols);
+}
+
+/* a table of another size, keeping what still fits */
+static void table_resize(Obj *o, int rows, int cols)
+{
+    if (rows < 1 || cols < 1 || rows > 30 || cols > 12) return;
+    SPara *np = calloc(rows * cols, sizeof *np);
+    if (!np) return;
+    SPara model = o->p[0];
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            int old = r * o->cols + c;
+            if (r < o->rows && c < o->cols)
+                np[r * cols + c] = o->p[old], o->p[old].s = NULL;
+            else
+                np[r * cols + c] = model, np[r * cols + c].s = strdup("");
+        }
+    for (int i = 0; i < o->np; i++)
+        free(o->p[i].s);
+    free(o->p);
+    o->h = o->h / o->rows * rows;
+    o->p = np;
+    o->np = o->pcap = rows * cols;
+    o->rows = rows;
+    o->cols = cols;
+    tcell = 0;
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -620,7 +680,7 @@ static void ob_bounds(const Obj *o, float *x, float *y, float *w, float *h)
 }
 static int text_capable(const Obj *o)
 {
-    return o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC;
+    return o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC && o->type != OB_TABLE;
 }
 
 static void start_edit(int i)
@@ -1221,7 +1281,46 @@ static void do_cmd(int cmd, int arg)
         } else
             ui_toast("Select an object first.");
         break;
+    case CMD_TABLEMENU: {
+        static const char *sizes[4] = {"2 x 2", "3 columns, 4 rows", "4 columns, 5 rows", "6 columns, 6 rows"};
+        static const int code[4] = {202, 403, 504, 606};
+        static const char *ops[4] = {"Add row", "Delete row", "Add column", "Delete column"};
+        ui_popup_open(px_, py_);
+        if (table_sel())
+            for (int i = 0; i < 4; i++)
+                ui_popup_add(ops[i], CMD_TABLEOP, i, 0xFFFFFFFF, 0);
+        else
+            for (int i = 0; i < 4; i++)
+                ui_popup_add(sizes[i], CMD_TABLE, code[i], 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_TABLE: {
+        int rows = arg / 100, cols = arg % 100;
+        ckpt();
+        stop_edit();
+        Obj *t = slide_add(CS(), OB_TABLE, DK.w * 0.1f, DK.h * 0.28f, DK.w * 0.8f, rows * 36.0f);
+        if (!t) break;
+        t->rows = rows;
+        t->cols = cols;
+        for (int i = 0; i < rows * cols; i++) {
+            SPara *p = obj_add_para(t, "");
+            if (p) p->size2 = 36;
+        }
+        sel = CS()->n - 1;
+        tcell = 0;
+        deck_modified = 1;
+        want_thumb = 1;
+        break;
+    }
+    case CMD_TABLEOP:
+        if (table_sel()) {
+            ckpt();
+            Obj *t = table_sel();
+            table_resize(t, t->rows + (arg == 0) - (arg == 1), t->cols + (arg == 2) - (arg == 3));
+        }
+        break;
     case CMD_CENTERH:
+
 
     case CMD_CENTERV:
         if (o) {
@@ -1499,12 +1598,17 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHAPEMENU, 0);
         }
         x += 48;
+        if (ui_btn(x + 52, y, 50, 52, "Table", 0, 11, 0, 1)) {
+            px_ = x + 52;
+            py_ = y + 52;
+            do_cmd(CMD_TABLEMENU, 0);
+        }
         if (ui_btn(x, y, 50, 52, "Picture", 0, 11, 0, 1)) {
             px_ = x;
             py_ = y + 52;
             do_cmd(CMD_PICMENU, 0);
         }
-        x += 52;
+        x += 104;
         ui_group_label(x0, x - x0, "Shapes");
         ui_vsep(x, y, 62);
         x += 4;
@@ -1696,6 +1800,16 @@ static void canvas_draw_and_point(void)
     slide_render(s, sx, sy, k, 0, edit_obj >= 0 && blink ? &s->o[edit_obj] : NULL, ep, eidx);
     gfx_clip((int)ax, (int)ay, (int)aw, (int)ah);
     /* placeholder prompts and guides */
+    if (table_sel()) {
+        Obj *t = table_sel();
+        float tx = sx + t->x * k, ty = sy + t->y * k, cw = t->w * k / t->cols, rh = t->h * k / t->rows;
+        if (ui.click && ui_hover(tx, ty, t->w * k, t->h * k))
+            tcell = (int)((ui.my - ty) / rh) * t->cols + (int)((ui.mx - tx) / cw);
+        if (tcell >= t->rows * t->cols) tcell = 0;
+        float bx = tx + (tcell % t->cols) * cw, by = ty + (tcell / t->cols) * rh;
+        gfx_frame(bx + 1, by + 1, cw - 1, rh - 1, C_ORANGE);
+        gfx_frame(bx + 2, by + 2, cw - 3, rh - 3, C_ORANGE);
+    }
     for (int i = 0; i < s->n; i++) {
         Obj *o = &s->o[i];
         if (!o->ph && o->type != OB_TEXT) continue;
@@ -1929,6 +2043,34 @@ static void handle_key(const input_key_event *ev)
         } else if (ev->code == 0x29 || ev->code == 0x28 || ev->code == 0x58 || ev->code == 0x40)
             sorter = 0;
         return;
+    }
+    if (table_sel() && edit_obj < 0 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
+        Obj *t = table_sel();
+        int cells = t->rows * t->cols;
+        if (tcell >= cells) tcell = 0;
+        if (ev->code == 0x2B) {
+            tcell = (tcell + ((ev->mods & INPUT_MOD_SHIFT) ? cells - 1 : 1)) % cells;
+            return;
+        }
+        if (ev->code == 0x28 || ev->code == 0x58) {
+            ui_osk("Cell text", t->p[tcell].s, 0, 190, on_osk_tcell);
+            return;
+        }
+        int len = (int)strlen(t->p[tcell].s);
+        if (ev->code == 0x2A || (ev->ch >= 32 && ev->ch < 127 && len < 190)) {
+            char buf[200];
+            static int last_cell = -1;
+            if (last_cell != tcell + 1000 * cur) ckpt(), last_cell = tcell + 1000 * cur;
+            t = table_sel();
+            snprintf(buf, sizeof buf, "%s", t->p[tcell].s);
+            len = (int)strlen(buf);
+            if (ev->code == 0x2A) {
+                if (len) buf[len - 1] = 0;
+            } else
+                buf[len] = ev->ch, buf[len + 1] = 0;
+            cell_set(t, tcell, buf);
+            return;
+        }
     }
     if (edit_obj >= 0 && !(ev->mods & INPUT_MOD_CTRL)) {
         edit_key(ev);

@@ -621,6 +621,77 @@ static const char *find_in(const char *s, const char *end, const char *what)
     return NULL;
 }
 
+static long num_after(const char *at, const char *end, const char *key)
+{
+    const char *v = find_in(at, end, key);
+    return v ? atol(v + strlen(key)) : 0;
+}
+
+/* tables are read from the text of the part: the element parser skips graphic frames */
+static void read_tables(Slide *s, const char *sx, long n)
+{
+    const char *end = sx + n, *g = sx;
+    while ((g = find_in(g, end, "<p:graphicFrame"))) {
+        const char *stop = find_in(g, end, "</p:graphicFrame>");
+        if (!stop) return;
+        const char *tbl = find_in(g, stop, "<a:tbl>");
+        if (!tbl) tbl = find_in(g, stop, "<a:tbl ");
+        if (!tbl) {
+            g = stop;
+            continue;
+        }
+        int cols = 0, rows = 0;
+        for (const char *c = tbl; (c = find_in(c, stop, "<a:gridCol")); c++)
+            cols++;
+        for (const char *c = tbl; (c = find_in(c, stop, "<a:tr ")); c++)
+            rows++;
+        if (cols < 1 || rows < 1 || cols > 12 || rows > 30) {
+            g = stop;
+            continue;
+        }
+        Obj *o =
+            slide_add(s, OB_TABLE, num_after(g, tbl, "<a:off x=\"") / (float)EMU,
+                      num_after(find_in(g, tbl, "<a:off ") ? find_in(g, tbl, "<a:off ") : g, tbl, " y=\"") / (float)EMU,
+                      num_after(g, tbl, "<a:ext cx=\"") / (float)EMU, num_after(g, tbl, " cy=\"") / (float)EMU);
+        if (!o) return;
+        o->rows = rows;
+        o->cols = cols;
+        o->xid = (u16)num_after(g, tbl, "<p:cNvPr id=\"");
+        const char *c = tbl;
+        for (int i = 0; i < rows * cols; i++) {
+            char text[200];
+            int len = 0;
+            const char *tc = c ? find_in(c, stop, "<a:tc") : NULL;
+            const char *te = tc ? find_in(tc, stop, "</a:tc>") : NULL;
+            for (const char *q = tc; te && q < te && len < (int)sizeof text - 1;) {
+                if (!strncmp(q, "<a:t>", 5)) {
+                    for (q += 5; q < te && *q != '<' && len < (int)sizeof text - 1;) {
+                        if (!strncmp(q, "&amp;", 5))
+                            text[len++] = '&', q += 5;
+                        else if (!strncmp(q, "&lt;", 4))
+                            text[len++] = '<', q += 4;
+                        else if (!strncmp(q, "&gt;", 4))
+                            text[len++] = '>', q += 4;
+                        else
+                            text[len++] = *q++;
+                    }
+                } else if (!strncmp(q, "</a:p>", 6))
+                    text[len++] = '\n', q += 6;
+                else
+                    q++;
+            }
+            while (len && text[len - 1] == '\n')
+                len--;
+            text[len] = 0;
+            SPara *p = obj_add_para(o, text);
+            if (p) p->size2 = tc && te && num_after(tc, te, " sz=\"") ? num_after(tc, te, " sz=\"") / 50 : 36;
+            c = te;
+        }
+        if (deck_dropped) deck_dropped--;
+        g = stop;
+    }
+}
+
 /* hidden slides and appear-on-click objects */
 static void read_extras(Slide *s, const char *sx, long n)
 {
@@ -772,6 +843,7 @@ int pptx_load(const char *path)
                                 if (!memcmp(sx + k, tr[t], 7)) s->trans = t + 1;
                         break;
                     }
+                read_tables(s, (const char *)sx, bn);
                 read_extras(s, (const char *)sx, bn);
                 free(sx);
             }
@@ -960,8 +1032,52 @@ static const char *NS =
 #define GRPHDR                                                                                                         \
     "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
 
+static void put_table(Buf *b, const Obj *o, int id)
+{
+    long cw = (long)(o->w * EMU / o->cols), rh = (long)(o->h * EMU / o->rows);
+    buf_f(
+        b,
+        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"%d\" name=\"Table %d\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>",
+        id, id);
+    buf_f(b, "<p:xfrm><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></p:xfrm>", (long)(o->x * EMU),
+          (long)(o->y * EMU), (long)(o->w * EMU), (long)(o->h * EMU));
+    buf_s(
+        b,
+        "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl>"
+        "<a:tblPr firstRow=\"1\" bandRow=\"1\"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tblGrid>");
+    for (int c = 0; c < o->cols; c++)
+        buf_f(b, "<a:gridCol w=\"%ld\"/>", cw);
+    buf_s(b, "</a:tblGrid>");
+    for (int r = 0; r < o->rows; r++) {
+        buf_f(b, "<a:tr h=\"%ld\">", rh);
+        for (int c = 0; c < o->cols; c++) {
+            int i = r * o->cols + c;
+            int sz = i < o->np ? o->p[i].size2 * 50 : 1800;
+            buf_s(b, "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>");
+            for (const char *t = i < o->np ? o->p[i].s : ""; t;) {
+                const char *e = strchr(t, '\n');
+                int n = e ? (int)(e - t) : (int)strlen(t);
+                buf_f(b, "<a:p><a:r><a:rPr lang=\"en-US\" sz=\"%d\"/><a:t>", sz);
+                for (int k = 0; k < n; k++) {
+                    char one[2] = {t[k], 0};
+                    buf_s(b, t[k] == '&' ? "&amp;" : t[k] == '<' ? "&lt;" : t[k] == '>' ? "&gt;" : one);
+                }
+                buf_s(b, "</a:t></a:r></a:p>");
+                t = e ? e + 1 : NULL;
+            }
+            buf_s(b, "</a:txBody><a:tcPr/></a:tc>");
+        }
+        buf_s(b, "</a:tr>");
+    }
+    buf_s(b, "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
+}
+
 static void put_obj(Buf *b, const Obj *o, int id, int rid)
 {
+    if (o->type == OB_TABLE) {
+        put_table(b, o, id);
+        return;
+    }
     static const char *geoms[] = {"rect", "rect",    "roundRect", "ellipse", "triangle", "line", "straightConnector1",
                                   "rect", "diamond", "pentagon",  "hexagon", "star5"};
     if (o->type == OB_PIC) {
