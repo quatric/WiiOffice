@@ -224,6 +224,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->in_bg = 1;
         return;
     }
+    if (!strcmp(el, "cNvPr") && !p->skip && p->sl && p->cur >= 0 && p->cur < p->sl->n && !p->sl->o[p->cur].xid) {
+        const char *id = attr(a, "id");
+        if (id) p->sl->o[p->cur].xid = (u16)atoi(id);
+    }
     if (!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) {
         int t = el[0] == 's' ? OB_TEXT : el[0] == 'c' ? OB_LINE : OB_PIC;
         o = slide_add(p->sl, t, 0, 0, NOXF, NOXF);
@@ -232,6 +236,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
             return;
         }
         p->cur = p->sl->n - 1;
+        o->xid = 0;
         p->kind = t == OB_TEXT ? 1 : t == OB_LINE ? 2 : 3;
         p->flipH = p->flipV = p->istx = p->arrow = p->geom_line = p->ctr = p->anchor_set = p->drop_obj = 0;
         o->fill = COLOR_NONE;
@@ -608,6 +613,69 @@ static void pinfo_start(void *ud, const char *el0, const char **a)
     }
 }
 
+static const char *find_in(const char *s, const char *end, const char *what)
+{
+    size_t n = strlen(what);
+    for (; s + n <= end; s++)
+        if (!memcmp(s, what, n)) return s;
+    return NULL;
+}
+
+/* hidden slides and appear-on-click objects */
+static void read_extras(Slide *s, const char *sx, long n)
+{
+    const char *end = sx + n, *root = find_in(sx, end, "<p:sld ");
+    if (root) {
+        const char *close = find_in(root, end, ">");
+        if (close && find_in(root, close, " show=\"0\"")) s->hidden = 1;
+    }
+    const char *tm = find_in(sx, end, "<p:timing");
+    for (const char *t = tm; t && (t = find_in(t, end, "<p:spTgt spid=\""));) {
+        t += 15;
+        int id = atoi(t);
+        for (int i = 0; i < s->n; i++)
+            if (s->o[i].xid == id) s->o[i].anim = 1;
+    }
+}
+
+/* the text of the body placeholder of a notes page */
+static char *read_notes(const char *sx, long n)
+{
+    const char *end = sx + n, *c = find_in(sx, end, "type=\"body\"");
+    if (!c) return NULL;
+    const char *stop = find_in(c, end, "</p:sp>");
+    if (!stop) return NULL;
+    char *out = malloc(1024);
+    int len = 0;
+    if (!out) return NULL;
+    while (c < stop && len < 1000) {
+        if (!strncmp(c, "<a:t>", 5)) {
+            for (c += 5; c < stop && *c != '<' && len < 1000;) {
+                if (!strncmp(c, "&amp;", 5))
+                    out[len++] = '&', c += 5;
+                else if (!strncmp(c, "&lt;", 4))
+                    out[len++] = '<', c += 4;
+                else if (!strncmp(c, "&gt;", 4))
+                    out[len++] = '>', c += 4;
+                else
+                    out[len++] = *c++;
+            }
+        } else if (!strncmp(c, "</a:p>", 6)) {
+            out[len++] = '\n';
+            c += 6;
+        } else
+            c++;
+    }
+    while (len && out[len - 1] == '\n')
+        len--;
+    out[len] = 0;
+    if (!len) {
+        free(out);
+        return NULL;
+    }
+    return out;
+}
+
 int pptx_load(const char *path)
 {
     long zn;
@@ -644,6 +712,18 @@ int pptx_load(const char *path)
     }
 
     deck_reset(); /* leaves one starter slide at index 0, removed once real slides are loaded */
+    {             /* a theme of ours is recognised by its name */
+        long tn = 0;
+        u8 *th = zip_extract(z, zn, "ppt/theme/theme1.xml", &tn);
+        const char *at = th ? strstr((const char *)th, "<a:theme ") : NULL;
+        at = at ? strstr(at, " name=\"") : NULL;
+        DK.theme = 0;
+        for (int i = 0; at && i < NTHEMES; i++) {
+            size_t k = strlen(THEMES[i].name);
+            if (!strncmp(at + 7, THEMES[i].name, k) && at[7 + k] == '"') DK.theme = i;
+        }
+        free(th);
+    }
     DK.w = info.w > 0 ? info.w : 960;
     DK.h = info.h > 0 ? info.h : 540;
     if (DK.w < 72) DK.w = 72;
@@ -692,12 +772,27 @@ int pptx_load(const char *path)
                                 if (!memcmp(sx + k, tr[t], 7)) s->trans = t + 1;
                         break;
                     }
+                read_extras(s, (const char *)sx, bn);
                 free(sx);
             }
         }
         /* inherit geometry */
         Rels sr;
         load_rels(z, zn, part, &sr);
+        {
+            const Rel *nr = rel_type(&sr, "/notesSlide");
+            if (nr) {
+                char np[256];
+                long nn = 0;
+                resolve(part, nr->target, np, sizeof np);
+                u8 *nx = zip_extract(z, zn, np, &nn);
+                if (nx) {
+                    free(s->notes);
+                    s->notes = read_notes((const char *)nx, nn);
+                    free(nx);
+                }
+            }
+        }
         const Rel *lr = rel_type(&sr, "/slideLayout");
         Slide *lay = NULL, *mas = NULL;
         if (lr) {
@@ -920,9 +1015,9 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
 static void put_theme(Buf *b)
 {
     const Theme *t = &THEMES[DK.theme];
-    buf_s(
-        b, XMLHDR
-        "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"Office Theme\"><a:themeElements><a:clrScheme name=\"Office\">");
+    buf_s(b, XMLHDR "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"");
+    buf_s(b, t->name);
+    buf_s(b, "\"><a:themeElements><a:clrScheme name=\"Office\">");
     buf_f(
         b,
         "<a:dk1><a:srgbClr val=\"%06X\"/></a:dk1><a:lt1><a:srgbClr val=\"%06X\"/></a:lt1><a:dk2><a:srgbClr val=\"%06X\"/></a:dk2><a:lt2><a:srgbClr val=\"%06X\"/></a:lt2>",
@@ -955,6 +1050,51 @@ static void ph_shape(Buf *b, int id, const char *name, const char *ph, float x, 
         b,
         "<p:txBody><a:bodyPr anchor=\"%s\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Click to edit</a:t></a:r></a:p></p:txBody></p:sp>",
         anchor);
+}
+
+static void put_timing(Buf *b, const Slide *s)
+{
+    int any = 0, id = 3;
+    for (int k = 0; k < s->n; k++)
+        any |= s->o[k].anim;
+    if (!any) return;
+    buf_s(
+        b,
+        "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\"><p:childTnLst>"
+        "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\"><p:childTnLst>");
+    for (int k = 0; k < s->n; k++) {
+        if (!s->o[k].anim) continue;
+        buf_f(
+            b,
+            "<p:par><p:cTn id=\"%d\" fill=\"hold\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst><p:childTnLst>"
+            "<p:par><p:cTn id=\"%d\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>",
+            id, id + 1);
+        buf_f(
+            b,
+            "<p:par><p:cTn id=\"%d\" presetID=\"1\" presetClass=\"entr\" presetSubtype=\"0\" fill=\"hold\" nodeType=\"clickEffect\">"
+            "<p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id=\"%d\" dur=\"1\" fill=\"hold\">"
+            "<p:stCondLst><p:cond delay=\"0\"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"%d\"/></p:tgtEl>",
+            id + 2, id + 3, k + 2);
+        buf_s(
+            b,
+            "<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>"
+            "<p:to><p:strVal val=\"visible\"/></p:to></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"
+            "</p:childTnLst></p:cTn></p:par>");
+        id += 4;
+    }
+    buf_s(
+        b,
+        "</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>"
+        "<p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>"
+        "</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>");
+}
+
+static void put_escaped(Buf *b, const char *t, int n)
+{
+    for (int i = 0; i < n; i++) {
+        char one[2] = {t[i], 0};
+        buf_s(b, t[i] == '&' ? "&amp;" : t[i] == '<' ? "&lt;" : t[i] == '>' ? "&gt;" : one);
+    }
 }
 
 int pptx_save(const char *path)
@@ -1005,6 +1145,20 @@ int pptx_save(const char *path)
             &b,
             "<Override PartName=\"/ppt/slides/slide%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>",
             i + 1);
+    int nnotes = 0;
+    for (int i = 0; i < DK.n; i++)
+        if (DK.s[i]->notes) {
+            nnotes++;
+            buf_f(
+                &b,
+                "<Override PartName=\"/ppt/notesSlides/notesSlide%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml\"/>",
+                i + 1);
+        }
+    if (nnotes)
+        buf_s(
+            &b,
+            "<Override PartName=\"/ppt/notesMasters/notesMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml\"/>"
+            "<Override PartName=\"/ppt/theme/theme2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>");
     buf_s(&b, "</Types>");
     FLUSH("[Content_Types].xml");
     buf_s(
@@ -1012,11 +1166,12 @@ int pptx_save(const char *path)
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>");
     FLUSH("_rels/.rels");
     /* presentation */
-    buf_f(
-        &b,
-        XMLHDR
-        "<p:presentation %s><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>",
-        NS);
+    buf_f(&b,
+          XMLHDR
+          "<p:presentation %s><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>",
+          NS);
+    if (nnotes) buf_f(&b, "<p:notesMasterIdLst><p:notesMasterId r:id=\"rId%d\"/></p:notesMasterIdLst>", DK.n + 3);
+    buf_s(&b, "<p:sldIdLst>");
     for (int i = 0; i < DK.n; i++)
         buf_f(&b, "<p:sldId id=\"%d\" r:id=\"rId%d\"/>", 256 + i, i + 3);
     buf_f(&b,
@@ -1031,8 +1186,31 @@ int pptx_save(const char *path)
             &b,
             "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide%d.xml\"/>",
             i + 3, i + 1);
+    if (nnotes)
+        buf_f(
+            &b,
+            "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"notesMasters/notesMaster1.xml\"/>",
+            DK.n + 3);
     buf_s(&b, "</Relationships>");
     FLUSH("ppt/_rels/presentation.xml.rels");
+    if (nnotes) {
+        put_theme(&b);
+        FLUSH("ppt/theme/theme2.xml");
+        buf_f(
+            &b,
+            XMLHDR
+            "<p:notesMaster %s><p:cSld><p:spTree>" GRPHDR "</p:spTree></p:cSld>"
+            "<p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" "
+            "accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/></p:notesMaster>",
+            NS);
+        FLUSH("ppt/notesMasters/notesMaster1.xml");
+        buf_s(
+            &b, XMLHDR
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"../theme/theme2.xml\"/>"
+            "</Relationships>");
+        FLUSH("ppt/notesMasters/_rels/notesMaster1.xml.rels");
+    }
     /* theme, master, layout */
     put_theme(&b);
     FLUSH("ppt/theme/theme1.xml");
@@ -1072,7 +1250,7 @@ int pptx_save(const char *path)
         buf_s(
             &rl, XMLHDR
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>");
-        buf_f(&b, XMLHDR "<p:sld %s><p:cSld>", NS);
+        buf_f(&b, XMLHDR "<p:sld %s%s><p:cSld>", NS, s->hidden ? " show=\"0\"" : "");
         if (s->bg != COLOR_NONE)
             buf_f(&b,
                   "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"%06X\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>",
@@ -1100,7 +1278,13 @@ int pptx_save(const char *path)
             buf_s(&b, s->trans == TR_FADE   ? "<p:transition><p:fade/></p:transition>"
                       : s->trans == TR_PUSH ? "<p:transition><p:push/></p:transition>"
                                             : "<p:transition><p:wipe/></p:transition>");
+        put_timing(&b, s);
         buf_s(&b, "</p:sld>");
+        if (s->notes)
+            buf_f(
+                &rl,
+                "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide%d.xml\"/>",
+                rid, i + 1);
         char nm[64];
         snprintf(nm, sizeof nm, "ppt/slides/slide%d.xml", i + 1);
         FLUSH(nm);
@@ -1108,6 +1292,34 @@ int pptx_save(const char *path)
         snprintf(nm, sizeof nm, "ppt/slides/_rels/slide%d.xml.rels", i + 1);
         ok &= !rl.bad && zipw_add(zw, nm, rl.b, rl.n);
         free(rl.b);
+        if (!s->notes) continue;
+        buf_f(
+            &b,
+            XMLHDR
+            "<p:notes %s><p:cSld><p:spTree>" GRPHDR
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Notes\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr>"
+            "<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>",
+            NS);
+        for (const char *t = s->notes; t;) {
+            const char *e = strchr(t, '\n');
+            buf_s(&b, "<a:p><a:r><a:t>");
+            put_escaped(&b, t, e ? (int)(e - t) : (int)strlen(t));
+            buf_s(&b, "</a:t></a:r></a:p>");
+            t = e ? e + 1 : NULL;
+        }
+        buf_s(&b, "</p:txBody></p:sp></p:spTree></p:cSld></p:notes>");
+        snprintf(nm, sizeof nm, "ppt/notesSlides/notesSlide%d.xml", i + 1);
+        FLUSH(nm);
+        buf_f(
+            &b,
+            XMLHDR
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"../notesMasters/notesMaster1.xml\"/>"
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"../slides/slide%d.xml\"/>"
+            "</Relationships>",
+            i + 1);
+        snprintf(nm, sizeof nm, "ppt/notesSlides/_rels/notesSlide%d.xml.rels", i + 1);
+        FLUSH(nm);
     }
     free(b.b);
     if (!ok) {

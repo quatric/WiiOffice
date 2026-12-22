@@ -64,6 +64,9 @@ enum {
     CMD_BG,
     CMD_PICMENU,
     CMD_PICTURE,
+    CMD_NOTES,
+    CMD_HIDESLIDE,
+    CMD_ANIM,
     CMD_CENTERH,
     CMD_CENTERV,
     CMD_CUTOBJ,
@@ -105,6 +108,7 @@ static struct {
 } ink[INK_MAX];
 static int ink_n, ink_slide = -1, pen_on, pen_down, auto_on, auto_t;
 
+static int show_step, step_slide = -1, notes_on;
 static int sorter, help_open, help_page, help_frame;
 
 static const HelpRow help_rows[] = {
@@ -114,6 +118,9 @@ static const HelpRow help_rows[] = {
     {"Ctrl+X / C / V", "Cut, copy, paste object"},
     {"Ctrl+D", "Duplicate object"},
     {"Ctrl+M", "New slide"},
+    {"Ctrl+Shift+N", "Speaker notes"},
+    {"Ctrl+Shift+H", "Hide slide"},
+    {"Ctrl+Shift+A", "Appear on click"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
@@ -133,6 +140,7 @@ static const HelpRow help_rows[] = {
     {"Space, N / P", "Next, previous"},
     {"number then Enter", "Go to that slide"},
     {"B / W", "Black, white screen"},
+    {"S", "Show speaker notes"},
     {"D or remote 2", "Draw with the pen"},
     {"E", "Erase the drawing"},
     {"A", "Advance by itself"},
@@ -465,6 +473,55 @@ static void add_picture(int i)
     edit_obj = -1;
     deck_modified = 1;
     want_thumb = 1;
+}
+
+static void on_osk_notes(const char *t)
+{
+    ckpt();
+    free(DK.s[cur]->notes);
+    DK.s[cur]->notes = t[0] ? strdup(t) : NULL;
+    deck_modified = 1;
+}
+
+/* the objects of a slide that wait for a click */
+static int steps_of(int i)
+{
+    int n = 0;
+    for (int k = 0; k < DK.s[i]->n; k++)
+        n += DK.s[i]->o[k].anim;
+    return n;
+}
+
+/* one click forward or back in the show; hidden slides are passed over */
+static void show_next(void)
+{
+    if (show_step < steps_of(show_idx)) {
+        show_step++;
+        return;
+    }
+    int i = show_idx + 1;
+    while (i < DK.n && DK.s[i]->hidden)
+        i++;
+    if (i >= DK.n) {
+        showing = 0;
+        return;
+    }
+    show_idx = step_slide = i;
+    show_step = 0;
+}
+
+static void show_prev_step(void)
+{
+    if (show_step > 0) {
+        show_step--;
+        return;
+    }
+    int i = show_idx - 1;
+    while (i >= 0 && DK.s[i]->hidden)
+        i--;
+    if (i < 0) return;
+    show_idx = step_slide = i;
+    show_step = steps_of(i);
 }
 
 static void perform(int act, int arg)
@@ -953,6 +1010,8 @@ static void start_show(int from_start)
     pen_on = auto_on = ink_n = 0;
     ink_slide = -1;
     show_t = 0;
+    step_slide = -1;
+    notes_on = 0;
     show_start = ui.frame;
     edit_obj = -1;
 }
@@ -1145,7 +1204,25 @@ static void do_cmd(int cmd, int arg)
     case CMD_PICTURE:
         add_picture(arg);
         break;
+    case CMD_NOTES:
+        ui_osk("Speaker notes", DK.s[cur]->notes ? DK.s[cur]->notes : "", OSK_FLAG_MULTILINE, 1000, on_osk_notes);
+        break;
+    case CMD_HIDESLIDE:
+        ckpt();
+        DK.s[cur]->hidden = !DK.s[cur]->hidden;
+        deck_modified = 1;
+        break;
+    case CMD_ANIM:
+        if (o) {
+            ckpt();
+            o->anim = !o->anim;
+            deck_modified = 1;
+            ui_toast(o->anim ? "Appears on a click in the show." : "Shown with the slide.");
+        } else
+            ui_toast("Select an object first.");
+        break;
     case CMD_CENTERH:
+
     case CMD_CENTERV:
         if (o) {
             ckpt();
@@ -1479,6 +1556,14 @@ static void ribbon_draw(void)
         x += 186;
         ui_group_label(x0, x - x0, "Start Slide Show");
         ui_vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        if (ui_btn(x, y, 110, 18, "Speaker Notes", 0, 10, DK.s[cur]->notes != NULL, 1)) do_cmd(CMD_NOTES, 0);
+        if (ui_btn(x, y + 19, 110, 18, "Hide Slide", 0, 10, DK.s[cur]->hidden, 1)) do_cmd(CMD_HIDESLIDE, 0);
+        if (ui_btn(x, y + 38, 110, 18, "Appear on Click", 0, 10, SO() && SO()->anim, 1)) do_cmd(CMD_ANIM, 0);
+        x += 114;
+        ui_group_label(x0, x - x0, "Set Up");
+        ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
         if (ui_btn(x, y, 110, 52, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
@@ -1520,6 +1605,10 @@ static void thumbs_draw(void)
             gfx_rect(x - 3, y - 3, 110, th + 6, C_ORANGE);
         }
         slide_render(DK.s[i], x, y, 104.0f / DK.w, R_THUMB, NULL, 0, 0);
+        if (DK.s[i]->hidden) {
+            gfx_rect(x, y, 104, DK.h * 104.0f / DK.w, COL(230, 230, 230, 170));
+            gfx_text(0, 10, "hidden", x + 34, y + 30, RGB(80, 80, 80));
+        }
         gfx_clip(0, (int)y0, PANE_W - 1, (int)ph);
         gfx_frame(x, y, 104, th, i == cur ? C_ORANGE : RGB(170, 170, 170));
         char t[8];
@@ -1859,6 +1948,15 @@ static void handle_key(const input_key_event *ev)
             case 'm':
                 do_cmd(CMD_CENTERV, 0);
                 return;
+            case 'h':
+                do_cmd(CMD_HIDESLIDE, 0);
+                return;
+            case 'a':
+                do_cmd(CMD_ANIM, 0);
+                return;
+            case 'n':
+                do_cmd(CMD_NOTES, 0);
+                return;
             case '>':
             case '.':
                 do_cmd(CMD_SIZE, 1);
@@ -2054,6 +2152,11 @@ static void show_run(void)
 {
     float W = gfx_w(), H = gfx_h();
     gfx_rect(0, 0, W, H, RGB(0, 0, 0));
+    if (step_slide != show_idx) { /* arrived some other way than by a click */
+        step_slide = show_idx;
+        show_step = 0;
+    }
+    deck_reveal = show_step;
     int tr = DK.s[show_idx]->trans;
     if (show_t < TR_FRAMES && tr) {
         float t = (float)++show_t / TR_FRAMES, e = t * t * (3 - 2 * t);
@@ -2077,11 +2180,39 @@ static void show_run(void)
         }
     } else
         show_slide(show_idx, 0);
+    deck_reveal = -1;
+    if (notes_on) {
+        const char *t = DK.s[show_idx]->notes ? DK.s[show_idx]->notes : "(no notes for this slide)";
+        gfx_rect(0, H - 110, W, 110, COL(0, 0, 0, 210));
+        float y = H - 90;
+        while (*t && y < H - 24) {
+            char line[120];
+            int n = 0, cut;
+            while (t[n] && t[n] != '\n' && n < 90)
+                n++;
+            cut = n;
+            if (t[n] && t[n] != '\n') {
+                while (cut > 40 && t[cut] != ' ')
+                    cut--;
+                n = cut;
+            }
+            snprintf(line, sizeof line, "%.*s", n, t);
+            gfx_text(0, 14, line, 20, y, RGB(255, 255, 255));
+            y += 18;
+            t += n;
+            while (*t == ' ' || *t == '\n')
+                t++;
+        }
+    }
     ink_draw();
     if (auto_on && !pen_on && ++auto_t >= AUTO_FRAMES) { /* round and round */
         auto_t = 0;
         show_prev = show_idx;
-        show_idx = (show_idx + 1) % DK.n;
+        show_next();
+        if (!showing) { /* round again */
+            showing = 1;
+            show_idx = 0;
+        }
         show_t = 0;
     }
     if (pen_on || auto_on) {
@@ -2118,6 +2249,10 @@ static void show_input(void)
                 show_blank = 0;
                 continue;
             }
+            if (ev.ch == 's' || ev.ch == 'S') {
+                notes_on = !notes_on;
+                continue;
+            }
             if (ev.ch == 'd' || ev.ch == 'D') {
                 pen_on = !pen_on;
                 continue;
@@ -2145,12 +2280,9 @@ static void show_input(void)
             showing = 0;
         else if (ev.code == 0x4F || ev.code == 0x51 || ev.code == 0x4E || ev.code == 0x2C || ev.code == 0x28 ||
                  ev.ch == 'n') {
-            if (show_idx + 1 < DK.n)
-                show_idx++;
-            else
-                showing = 0;
+            show_next();
         } else if (ev.code == 0x50 || ev.code == 0x52 || ev.code == 0x4B || ev.code == 0x2A || ev.ch == 'p') {
-            if (show_idx > 0) show_idx--;
+            show_prev_step();
         } else if (ev.code == 0x4A)
             show_idx = 0;
         else if (ev.code == 0x4D)
@@ -2159,13 +2291,10 @@ static void show_input(void)
     if (ui.down & WPAD_BUTTON_2) pen_on = !pen_on;
     if (pen_on) ui.down &= ~WPAD_BUTTON_A; /* A draws */
     if (ui.down & (WPAD_BUTTON_A | WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN | WPAD_BUTTON_PLUS)) {
-        if (show_idx + 1 < DK.n)
-            show_idx++;
-        else
-            showing = 0;
+        show_next();
     }
     if (ui.down & (WPAD_BUTTON_B | WPAD_BUTTON_LEFT | WPAD_BUTTON_UP | WPAD_BUTTON_MINUS)) {
-        if (show_idx > 0) show_idx--;
+        show_prev_step();
     }
     if (ui.down & (WPAD_BUTTON_HOME | WPAD_BUTTON_1)) showing = 0;
     if (ui.click) ui_consume();

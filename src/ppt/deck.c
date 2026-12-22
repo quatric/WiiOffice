@@ -15,6 +15,10 @@ const Theme THEMES[NTHEMES] = {
     {"Facet", 0xF2F7EE, 0x2B3A2B, 0x3B7D23, {0x90C226, 0x54A021, 0xE6B91E, 0xE76618, 0xC42F1A, 0x918655}},
     {"Retro", 0xFAF3E8, 0x3B2F2F, 0xA5300F, {0xA5300F, 0xD55816, 0xE19825, 0xB19C7D, 0x7F5F52, 0xB27D49}},
     {"Slate", 0x37474F, 0xECEFF1, 0xFFFFFF, {0x26A69A, 0xFFA726, 0x90A4AE, 0xEF5350, 0x66BB6A, 0xAB47BC}},
+    {"Berlin", 0x7B1F3A, 0xFFF4F4, 0xFFC9A3, {0xF09415, 0xF5C9A0, 0xE56A54, 0xB6C8D6, 0x9BBB59, 0xD9B3FF}},
+    {"Forest", 0x14332A, 0xE8F5E9, 0xA5D6A7, {0x43A047, 0xC0CA33, 0x26A69A, 0xFFB300, 0x8D6E63, 0x66BB6A}},
+    {"Sunset", 0xFFF3E0, 0x4E342E, 0xD84315, {0xF4511E, 0xFB8C00, 0x8E24AA, 0xFDD835, 0x6D4C41, 0xE91E63}},
+    {"Midnight", 0x0B1026, 0xDDE3FF, 0x8C9EFF, {0x536DFE, 0x00BCD4, 0x7C4DFF, 0xFF4081, 0x64FFDA, 0xFFD740}},
 };
 
 u32 theme_color(u32 c, int is_fill)
@@ -32,8 +36,11 @@ float font_adv(int face, u32 cp, float pt)
 }
 
 /* ------------------------------------------------------------- model */
+int deck_reveal = -1;
+
 static void slide_free(Slide *s)
 {
+    free(s->notes);
     for (int i = 0; i < s->n; i++)
         obj_free(&s->o[i]);
     free(s->o);
@@ -286,6 +293,8 @@ Slide *slide_dup(int at)
     if (!d) return NULL;
     d->bg = src->bg;
     d->trans = src->trans;
+    d->hidden = src->hidden;
+    d->notes = src->notes ? strdup(src->notes) : NULL;
     for (int i = 0; i < src->n; i++) {
         Obj *so = &src->o[i];
         Obj *o = slide_add(d, so->type, so->x, so->y, so->w, so->h);
@@ -353,6 +362,8 @@ static Slide *slide_clone(const Slide *src)
     if (!d) return NULL;
     d->bg = src->bg;
     d->trans = src->trans;
+    d->hidden = src->hidden;
+    d->notes = src->notes ? strdup(src->notes) : NULL;
     d->o = malloc((src->n ? src->n : 1) * sizeof(Obj));
     if (!d->o) {
         free(d);
@@ -785,6 +796,8 @@ void slide_render(const Slide *s, float ox, float oy, float k, int flags, const 
 {
     u32 bg = s->bg != COLOR_NONE ? s->bg : THEMES[DK.theme].bg;
     gfx_rect(ox, oy, DK.w * k, DK.h * k, rgba(bg));
-    for (int i = 0; i < s->n; i++)
+    for (int i = 0, shown = 0; i < s->n; i++) {
+        if (s->o[i].anim && deck_reveal >= 0 && shown++ >= deck_reveal) continue;
         obj_render(&s->o[i], ox, oy, k, flags, &s->o[i] == editing, cp, ci);
+    }
 }

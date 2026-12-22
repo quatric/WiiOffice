@@ -26,6 +26,8 @@ typedef struct {
     u32 fill, line;
     float linew;
     u8 valign;
+    u8 anim; /* in the show it appears on a click */
+    u16 xid; /* its id in the file that was loaded */
     SPara *p;
     int np, pcap;
     u8 *img;
@@ -38,7 +40,9 @@ typedef struct {
     Obj *o;
     int n, cap;
     u32 bg;
-    u8 trans; /* slide show transition into this slide: TR_* */
+    u8 trans;  /* slide show transition into this slide: TR_* */
+    u8 hidden; /* left out of the show */
+    char *notes;
 } Slide;
 
 typedef struct {
@@ -54,7 +58,9 @@ typedef struct {
 } Deck;
 extern Deck DK;
 extern const Theme THEMES[];
-#define NTHEMES 6
+#define NTHEMES 10
+/* how many of a slide's appearing objects are drawn; -1 for all */
+extern int deck_reveal;
 extern int deck_modified;
 extern int deck_dropped; /* unsupported objects dropped on load */
 
