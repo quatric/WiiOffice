@@ -216,6 +216,10 @@ void gfx_unclip(void)
 {
     gfx_clip(0, 0, sw, sh);
 }
+void gfx_unclip_screen(void)
+{
+    GRRLIB_ClipReset();
+}
 int gfx_w(void)
 {
     return sw;

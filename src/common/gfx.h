@@ -19,6 +19,7 @@ void gfx_line(float x1, float y1, float x2, float y2, u32 c);
 void gfx_poly(const float *xy, int n, u32 c); /* convex, filled */
 void gfx_clip(int x, int y, int w, int h);
 void gfx_unclip(void);
+void gfx_unclip_screen(void);     /* the whole screen, margin included: for the on-screen keyboard */
 void gfx_pointer(int *x, int *y); /* screen pointer position to canvas position */
 
 /* Layout-side metrics: advance in em units, independent of zoom */
