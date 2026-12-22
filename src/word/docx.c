@@ -610,6 +610,15 @@ int docx_load(const char *path)
         char *e = sect ? strstr(sect, "</w:sectPr>") : NULL;
         if (e) {
             *e = 0;
+            PG.pagenum = 0;
+            if (strstr(sect, "footerReference")) {
+                long fn = 0;
+                u8 *ft = zip_extract(z, zn, "word/footer1.xml", &fn);
+                for (long i = 0; ft && i + 4 <= fn; i++)
+                    if (!memcmp(ft + i, "PAGE", 4)) PG.pagenum = 1;
+                free(ft);
+            }
+
             const char *pz = strstr(sect, "<w:pgSz");
             const char *pm = strstr(sect, "<w:pgMar");
 #define TW(str, key, dst)                                                                                              \
@@ -745,7 +754,8 @@ static void write_para(Buf *b, const Para *p)
     buf_s(b, "</w:p>");
 }
 
-static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
+                        "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 
 int docx_save(const char *path)
 {
@@ -760,8 +770,9 @@ int docx_save(const char *path)
         write_para(&doc, &D.p[i]);
     snprintf(
         t, sizeof t,
-        "<w:sectPr><w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
-        (int)(PG.w * 20), (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
+        "<w:sectPr>%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        PG.pagenum ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20), (int)(PG.h * 20),
+        (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
     buf_s(&doc, t);
     buf_s(&doc, "</w:body></w:document>");
 
@@ -773,6 +784,7 @@ int docx_save(const char *path)
         "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
         "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
         "<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>"
+        "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"
         "</Types>";
     static const char rels[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -784,7 +796,13 @@ int docx_save(const char *path)
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
+        "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
         "</Relationships>";
+    static const char footer[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"
+        "</w:ftr>";
     static const char styles[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
@@ -808,7 +826,8 @@ int docx_save(const char *path)
              zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
              zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", drels, sizeof drels - 1) &&
              zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
-             zip_add(&out, ents, &ne, "word/numbering.xml", numbering, sizeof numbering - 1);
+             zip_add(&out, ents, &ne, "word/numbering.xml", numbering, sizeof numbering - 1) &&
+             zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1);
     if (ok) {
         zip_finish(&out, ents, ne);
         ok = !out.bad;

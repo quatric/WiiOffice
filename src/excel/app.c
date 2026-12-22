@@ -101,6 +101,7 @@ enum {
     CMD_SHEETSTEP,
     CMD_SELCOL,
     CMD_SELROW,
+    CMD_FREEZE,
     CMD_SERIES,
     CMD_DEDUPE,
     CMD_TRANSPOSE,
@@ -181,6 +182,35 @@ static float rh(int r)
 {
     return SH()->rowh[r] * zoom;
 }
+/* frozen panes: rows and columns above and left of these stay put */
+static u8 frzr[MAXSHEETS], frzc[MAXSHEETS];
+#define FR (frzr[B.active])
+#define FC (frzc[B.active])
+static int first_row(void)
+{
+    return FR ? 0 : top_row;
+}
+static int first_col(void)
+{
+    return FC ? 0 : left_col;
+}
+static int next_row(int r)
+{
+    return r + 1 == FR && top_row > FR ? top_row : r + 1;
+}
+static int next_col(int c)
+{
+    return c + 1 == FC && left_col > FC ? left_col : c + 1;
+}
+static int row_shown(int r)
+{
+    return r < FR || r >= top_row;
+}
+static int col_shown(int c)
+{
+    return c < FC || c >= left_col;
+}
+
 static float abs_x(int c)
 {
     float x = 0;
@@ -198,14 +228,14 @@ static float abs_y(int r)
 static float cell_sx(int c)
 {
     float x = grid_x0();
-    for (int i = left_col; i < c; i++)
+    for (int i = first_col(); i < c; i = next_col(i))
         x += cw(i);
     return x;
 }
 static float cell_sy(int r)
 {
     float y = grid_y0();
-    for (int i = top_row; i < r; i++)
+    for (int i = first_row(); i < r; i = next_row(i))
         y += rh(i);
     return y;
 }
@@ -281,6 +311,7 @@ static int load_from(const char *p)
     if (ok) {
         if (p != path) snprintf(path, sizeof path, "%s", p);
         ar = ac = sr = sc = top_row = left_col = 0;
+        memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
         sel_chart = -1;
         drag = D_NONE;
         editing = 0;
@@ -676,6 +707,7 @@ static void perform(int act, int arg)
         book_reset();
         path[0] = 0;
         ar = ac = sr = sc = top_row = left_col = 0;
+        memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
         sel_chart = -1;
         drag = D_NONE;
         editing = 0;
@@ -1449,6 +1481,17 @@ static void do_cmd(int cmd, int arg)
         sc = 0;
         ac = MAXC - 1;
         break;
+    case CMD_FREEZE:
+        if (FR || FC)
+            FR = FC = 0;
+        else if ((ar || ac) && ar < 12 && ac < 8) {
+            FR = ar;
+            FC = ac;
+            top_row = ar;
+            left_col = ac;
+        } else
+            ui_toast("Pick a cell near the top left; what is above and left of it stays.");
+        break;
     case CMD_SERIES:
         fill_series();
         break;
@@ -1484,6 +1527,7 @@ static void do_cmd(int cmd, int arg)
             sview[B.active].ac = ac;
             B.active = B.n - 1;
             ar = ac = sr = sc = top_row = left_col = 0;
+            memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
             sel_chart = -1;
             editing = 0;
             book_touch();
@@ -1504,6 +1548,7 @@ static void do_cmd(int cmd, int arg)
             ckpt();
             /* rebuild book without this sheet via snapshot semantics */
             int dead_idx = B.active;
+            memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
             Sheet *dead = B.s[dead_idx];
             for (int i = dead_idx; i < B.n - 1; i++) {
                 B.s[i] = B.s[i + 1];
@@ -1534,6 +1579,7 @@ static void do_cmd(int cmd, int arg)
             free(dead);
             if (B.active >= B.n) B.active = B.n - 1;
             ar = ac = sr = sc = top_row = left_col = 0;
+            memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
             sel_chart = -1;
             drag = D_NONE;
             editing = 0;
@@ -1783,8 +1829,9 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 90, 24, "Gridlines", 0, 11, show_grid, 1)) do_cmd(CMD_GRID, 0);
-        if (ui_btn(x, y + 28, 90, 24, "Headings", 0, 11, show_head, 1)) do_cmd(CMD_HEAD, 0);
+        if (ui_btn(x, y, 90, 18, "Gridlines", 0, 10, show_grid, 1)) do_cmd(CMD_GRID, 0);
+        if (ui_btn(x, y + 19, 90, 18, "Headings", 0, 10, show_head, 1)) do_cmd(CMD_HEAD, 0);
+        if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, FR || FC, 1)) do_cmd(CMD_FREEZE, 0);
         x += 94;
         ui_group_label(x0, x - x0, "Show");
         ui_vsep(x, y, 62);
@@ -1956,22 +2003,22 @@ static void draw_grid(void)
     /* visible extents */
     int lastc = left_col;
     float x = gx0;
-    for (int c = left_col; c < MAXC && x < gx0 + gw; c++) {
+    for (int c = first_col(); c < MAXC && x < gx0 + gw; c = next_col(c)) {
         x += cw(c);
         lastc = c;
     }
     int lastr = top_row;
     float y = gy0;
-    for (int r = top_row; r < MAXR && y < gy0 + gh; r++) {
+    for (int r = first_row(); r < MAXR && y < gy0 + gh; r = next_row(r)) {
         y += rh(r);
         lastr = r;
     }
     /* fills and text */
     y = gy0;
-    for (int r = top_row; r <= lastr; r++) {
+    for (int r = first_row(); r <= lastr; r = next_row(r)) {
         float h = rh(r);
         x = gx0;
-        for (int c = left_col; c <= lastc; c++) {
+        for (int c = first_col(); c <= lastc; c = next_col(c)) {
             float w = cw(c);
             Cell *cell = sh->cells[r][c];
             if (cell) {
@@ -1985,21 +2032,23 @@ static void draw_grid(void)
     /* gridlines */
     if (show_grid) {
         x = gx0;
-        for (int c = left_col; c <= lastc + 1; c++) {
+        gfx_line(x, gy0, x, gy0 + gh, C_GRID);
+        for (int c = first_col(); c <= lastc; c = next_col(c)) {
+            x += cw(c);
             gfx_line(x, gy0, x, gy0 + gh, C_GRID);
-            if (c <= lastc) x += cw(c);
         }
         y = gy0;
-        for (int r = top_row; r <= lastr + 1; r++) {
+        gfx_line(gx0, y, gx0 + gw, y, C_GRID);
+        for (int r = first_row(); r <= lastr; r = next_row(r)) {
+            y += rh(r);
             gfx_line(gx0, y, gx0 + gw, y, C_GRID);
-            if (r <= lastr) y += rh(r);
         }
     }
     y = gy0;
-    for (int r = top_row; r <= lastr; r++) {
+    for (int r = first_row(); r <= lastr; r = next_row(r)) {
         float h = rh(r);
         x = gx0;
-        for (int c = left_col; c <= lastc; c++) {
+        for (int c = first_col(); c <= lastc; c = next_col(c)) {
             float w = cw(c);
             Cell *cell = sh->cells[r][c];
             if (cell && !(editing && r == ar && c == ac)) {
@@ -2060,20 +2109,23 @@ static void draw_grid(void)
         }
         y += h;
     }
+    if (FR) gfx_rect(gx0, cell_sy(FR - 1) + rh(FR - 1) - 1, gw, 2, RGB(90, 90, 90));
+    if (FC) gfx_rect(cell_sx(FC - 1) + cw(FC - 1) - 1, gy0, 2, gh, RGB(90, 90, 90));
     /* charts */
     for (int i = 0; i < sh->nchart; i++) {
         Chart *ch = &sh->charts[i];
-        float cx = gx0 + (ch->x - abs_x(left_col)) * zoom, cy = gy0 + (ch->y - abs_y(top_row)) * zoom;
+        float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
+              cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom;
         draw_chart(ch, cx, cy, ch->w * zoom, ch->h * zoom, i == sel_chart);
     }
     /* selection */
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     float sx1 = cell_sx(c1), sy1 = cell_sy(r1), sx2 = cell_sx(c2) + cw(c2), sy2 = cell_sy(r2) + rh(r2);
-    if (r1 < top_row) sy1 = gy0 - 4000;
-    if (c1 < left_col) sx1 = gx0 - 4000;
+    if (!row_shown(r1)) sy1 = gy0 - 4000;
+    if (!col_shown(c1)) sx1 = gx0 - 4000;
     if (r1 != r2 || c1 != c2) {
         gfx_rect(sx1, sy1, sx2 - sx1, sy2 - sy1, COL(33, 115, 70, 36));
-        if (ar >= top_row && ac >= left_col) {
+        if (row_shown(ar) && col_shown(ac)) {
             float ax = cell_sx(ac), ay = cell_sy(ar);
             gfx_rect(ax, ay, cw(ac), rh(ar), C_WHITE);
             Cell *act = sheet_cell(sh, ar, ac, 0);
@@ -2098,7 +2150,7 @@ static void draw_grid(void)
         gfx_rect(sx2 - 3, sy2 - 3, 6, 6, C_GREEN);
     }
     /* in-cell editor */
-    if (editing && ar >= top_row && ac >= left_col) {
+    if (editing && row_shown(ar) && col_shown(ac)) {
         float ax = cell_sx(ac), ay = cell_sy(ar), w = fmaxf(cw(ac), gfx_text_w(0, fpx, ebuf) + 10);
         gfx_rect(ax, ay, w, rh(ar), C_WHITE);
         gfx_frame(ax, ay, w, rh(ar), C_GREEN);
@@ -2115,7 +2167,7 @@ static void draw_grid(void)
         gfx_rect(0, gy0, gx0, gh, C_HDR);
         x = gx0;
         gfx_clip(gx0, gy0 - HDR_H, gw, HDR_H);
-        for (int c = left_col; c <= lastc; c++) {
+        for (int c = first_col(); c <= lastc; c = next_col(c)) {
             float w = cw(c);
             char t[4];
             col_header_label(c, t);
@@ -2128,7 +2180,7 @@ static void draw_grid(void)
         }
         gfx_clip(0, gy0, gx0, gh);
         y = gy0;
-        for (int r = top_row; r <= lastr; r++) {
+        for (int r = first_row(); r <= lastr; r = next_row(r)) {
             float h = rh(r);
             char t[8];
             snprintf(t, sizeof t, "%d", r + 1);
@@ -2283,7 +2335,7 @@ static int vscroll_drag;
 static int hit_col(float mx_)
 {
     float x = grid_x0();
-    for (int c = left_col; c < MAXC; c++) {
+    for (int c = first_col(); c < MAXC; c = next_col(c)) {
         float w = cw(c);
         if (mx_ >= x && mx_ < x + w) return c;
         x += w;
@@ -2294,7 +2346,7 @@ static int hit_col(float mx_)
 static int hit_row(float my_)
 {
     float y = grid_y0();
-    for (int r = top_row; r < MAXR; r++) {
+    for (int r = first_row(); r < MAXR; r = next_row(r)) {
         float h = rh(r);
         if (my_ >= y && my_ < y + h) return r;
         y += h;
@@ -2340,7 +2392,7 @@ static void grid_pointer(void)
             /* near a boundary -> resize */
             float x = gx0;
             int hit = -1, resize = -1;
-            for (int c = left_col; c < MAXC; c++) {
+            for (int c = first_col(); c < MAXC; c = next_col(c)) {
                 float w = cw(c);
                 if (fabsf(mx - (x + w)) < 4) resize = c;
                 if (mx >= x && mx < x + w) hit = c;
@@ -2364,7 +2416,7 @@ static void grid_pointer(void)
         } else if (in_rowh) {
             float y = gy0;
             int hit = -1, resize = -1;
-            for (int r = top_row; r < MAXR; r++) {
+            for (int r = first_row(); r < MAXR; r = next_row(r)) {
                 float h = rh(r);
                 if (fabsf(my - (y + h)) < 4) resize = r;
                 if (my >= y && my < y + h) hit = r;
@@ -2391,8 +2443,8 @@ static void grid_pointer(void)
             int hitc = -1, resz = 0;
             for (int i = sh->nchart - 1; i >= 0; i--) {
                 Chart *ch = &sh->charts[i];
-                float cx = gx0 + (ch->x - abs_x(left_col)) * zoom, cy = gy0 + (ch->y - abs_y(top_row)) * zoom,
-                      w = ch->w * zoom, h = ch->h * zoom;
+                float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
+                      cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom, w = ch->w * zoom, h = ch->h * zoom;
                 if (mx >= cx && mx < cx + w && my >= cy && my < cy + h) {
                     hitc = i;
                     resz = mx > cx + w - 12 && my > cy + h - 12;
@@ -2495,8 +2547,8 @@ static void grid_pointer(void)
                     break;
                 }
                 Chart *ch = &sh->charts[drag_idx];
-                ch->x = (int)((mx - drag_ox - gx0) / zoom + abs_x(left_col));
-                ch->y = (int)((my - drag_oy - gy0) / zoom + abs_y(top_row));
+                ch->x = (int)((mx - drag_ox - gx0) / zoom + (abs_x(left_col) - abs_x(FC)));
+                ch->y = (int)((my - drag_oy - gy0) / zoom + (abs_y(top_row) - abs_y(FR)));
                 if (ch->x < 0) ch->x = 0;
                 if (ch->y < 0) ch->y = 0;
                 book_modified = 1;
@@ -2508,7 +2560,8 @@ static void grid_pointer(void)
                     break;
                 }
                 Chart *ch = &sh->charts[drag_idx];
-                float cx = gx0 + (ch->x - abs_x(left_col)) * zoom, cy = gy0 + (ch->y - abs_y(top_row)) * zoom;
+                float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
+                      cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom;
                 ch->w = (int)((mx - cx) / zoom);
                 ch->h = (int)((my - cy) / zoom);
                 if (ch->w < 100) ch->w = 100;
@@ -2852,27 +2905,19 @@ static void handle_key(const input_key_event *ev)
 
 static void ensure_visible(void)
 {
-    if (ar < top_row) top_row = ar;
-    if (ac < left_col) left_col = ac;
-    float h = 0;
-    for (;;) {
-        h = 0;
-        for (int r = top_row; r <= ar; r++)
+    if (ar < top_row && ar >= FR) top_row = ar;
+    if (ac < left_col && ac >= FC) left_col = ac;
+    for (; ar >= FR && top_row < ar; top_row++) {
+        float h = 0;
+        for (int r = first_row(); r <= ar; r = next_row(r))
             h += rh(r);
-        if (h > grid_h() && top_row < ar)
-            top_row++;
-        else
-            break;
+        if (h <= grid_h()) break;
     }
-    float w;
-    for (;;) {
-        w = 0;
-        for (int c = left_col; c <= ac; c++)
+    for (; ac >= FC && left_col < ac; left_col++) {
+        float w = 0;
+        for (int c = first_col(); c <= ac; c = next_col(c))
             w += cw(c);
-        if (w > grid_w() && left_col < ac)
-            left_col++;
-        else
-            break;
+        if (w <= grid_w()) break;
     }
 }
 
@@ -3014,6 +3059,8 @@ int main(int argc, char **argv)
             if (top_row < 0) top_row = 0;
             if (top_row > MAXR - 2) top_row = MAXR - 2;
         }
+        if (top_row < FR) top_row = FR;
+        if (left_col < FC) left_col = FC;
         if (want_visible) {
             ensure_visible();
             want_visible = 0;

@@ -99,6 +99,7 @@ enum {
     CMD_PAGEBREAK,
     CMD_DATE,
     CMD_MARGIN,
+    CMD_PAGENUM,
     CMD_PAGESIZE,
     CMD_ORIENT,
     CMD_ZOOM,
@@ -820,6 +821,9 @@ static void do_cmd(int cmd, int arg)
         ed_insert_utf8(b);
         break;
     }
+    case CMD_PAGENUM:
+        ed_set_pagenum(!PG.pagenum);
+        break;
     case CMD_MARGIN:
         ck(0);
         if (arg == 0)
@@ -1075,6 +1079,8 @@ static void ribbon_draw(void)
             if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, mn[i], 0, 11, 0, 1)) do_cmd(CMD_MARGIN, i);
         x += 144;
         group_label(x0, x - x0, "Margins");
+        if (btn(x + 4, y, 70, 52, "Page No.", 0, 11, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
+        x += 78;
         vsep(x, y, 62);
         x += 6;
         x0 = x;
@@ -1318,6 +1324,13 @@ static void doc_draw(void)
         if (top > vy + vh || top + PG.h * zoom < vy) continue;
         gfx_rect(pl + 3, top + 3, PG.w * zoom, PG.h * zoom, COL(0, 0, 0, 40));
         gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, C_WHITE);
+        if (PG.pagenum) {
+            char num[8];
+            snprintf(num, sizeof num, "%d", k + 1);
+            gfx_text(0, (int)(11 * zoom + 0.5f), num,
+                     pl + PG.w * zoom / 2 - gfx_text_w(0, (int)(11 * zoom + 0.5f), num) / 2, top + (PG.h - 30) * zoom,
+                     RGB(89, 89, 89));
+        }
     }
     Pos sa, sb;
     int has_sel = ed_has_sel();

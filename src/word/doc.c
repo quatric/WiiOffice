@@ -1096,6 +1096,12 @@ void ed_pagebreak(void)
     touch(caret.p);
 }
 
+void ed_set_pagenum(int on)
+{
+    PG.pagenum = on;
+    doc_modified = 1;
+}
+
 void ed_set_margins(float t, float b, float l, float r)
 {
     PG.mt = t;

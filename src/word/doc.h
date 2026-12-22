@@ -44,6 +44,7 @@ typedef struct {
 
 typedef struct {
     float w, h, mt, mb, ml, mr;
+    int pagenum; /* a number centred at the foot of every page */
 } Page;
 
 #define PAGE_GAP  14.0f
@@ -105,6 +106,7 @@ void ed_pagebreak(void);
 void ed_copy(void);
 void ed_cut(void);
 void ed_paste(void);
+void ed_set_pagenum(int on);
 void ed_set_margins(float t, float b, float l, float r);
 void ed_set_page(float w, float h);
 
