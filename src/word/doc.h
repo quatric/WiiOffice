@@ -33,6 +33,9 @@ typedef struct {
     u8 align, style, list, pagebreak;
     u8 pic; /* 1 + picture number when the paragraph is a picture */
     float pw, ph;
+    u8 spread; /* line spacing in tenths; 0 is single */
+    u8 indent; /* steps of half an inch */
+
     u8 tbl;     /* a table row of this many cells, separated by tabs */
     float rowh; /* its height, set by layout */
                 /* its size in points */
@@ -109,6 +112,8 @@ void ed_size_set(int half_pts);
 void ed_font(int fam);
 void ed_color(u32 rgb);
 void ed_align(int a);
+void ed_line_spacing(int tenths);
+void ed_indent(int by);
 void ed_spacing(int s); /* space around paragraphs: 0 none, 1 normal, 2 open */
 void ed_style(int st);
 void ed_list(int l);

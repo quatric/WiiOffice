@@ -294,6 +294,7 @@ typedef struct {
     int in_body, in_ppr, in_rpr, in_r, in_t, in_tbl;
     int first_para, cell_idx;
     int row_new, cell_pars;
+    u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
     int style, align, list, pbbefore;
     int depth_skip;     /* inside w:instrText / drawing etc. */
@@ -457,6 +458,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->after = 8;
             np->pagebreak = 0;
             np->tbl = 0;
+            np->spread = np->indent = 0;
         }
         if (s->in_tbl && s->row_new) {
             s->row_new = 0;
@@ -499,6 +501,15 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                            : (!strcmp(v, "right") || !strcmp(v, "end")) ? AL_RIGHT
                            : !strcmp(v, "both")                         ? AL_JUSTIFY
                                                                         : AL_LEFT;
+        } else if (!strcmp(el, "w:ind")) {
+            const char *v = attr(a, "w:left");
+            if (!v) v = attr(a, "w:start");
+            int tw = v ? atoi(v) : 0;
+            if (s->list) tw -= 720;
+            D.p[caret.p].indent = tw >= 360 ? (tw + 360) / 720 > 8 ? 8 : (tw + 360) / 720 : 0;
+        } else if (!strcmp(el, "w:spacing") && attr(a, "w:line")) {
+            int tenths = (atoi(attr(a, "w:line")) + 12) / 24;
+            if (tenths > 11 && tenths <= 40) D.p[caret.p].spread = tenths;
         } else if (!strcmp(el, "w:numPr")) {
             if (!s->list) s->list = 1;
         } else if (!strcmp(el, "w:numId")) {
@@ -618,7 +629,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         Para *p = &D.p[caret.p];
         /* paragraph properties apply to the paragraph the caret is in */
         ed_style(s->style);
-        if (s->style == ST_H1 || s->style == ST_H2 || s->style == ST_H3) curfmt.flags |= F_B;
+        if (s->style >= ST_H1 && s->style <= ST_H3 && s->bold_head[s->style - ST_H1]) curfmt.flags |= F_B;
         s->base = curfmt;
         p->align = s->align;
         p->list = s->list;
@@ -667,6 +678,18 @@ int docx_load(const char *path)
     s.rels = (const char *)rels;
     s.zip = z;
     s.zipn = zn;
+    {
+        long sn = 0;
+        u8 *st = zip_extract(z, zn, "word/styles.xml", &sn);
+        for (int i = 0; st && i < 3; i++) {
+            char id[32];
+            snprintf(id, sizeof id, "w:styleId=\"Heading%d\"", i + 1);
+            const char *at = strstr((const char *)st, id), *end = at ? strstr(at, "</w:style>") : NULL;
+            const char *b = at ? strstr(at, "<w:b/>") : NULL;
+            s.bold_head[i] = b && end && b < end;
+        }
+        free(st);
+    }
     XML_Parser p = XML_ParserCreate(NULL);
     if (!p) {
         free(numxml);
@@ -845,8 +868,17 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"%d\"/></w:numPr>", p->list);
         buf_s(b, t);
     }
-    snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"/>", (int)(p->before * 20), (int)(p->after * 20));
+    snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);
+    if (p->spread) {
+        snprintf(t, sizeof t, " w:line=\"%d\" w:lineRule=\"auto\"", p->spread * 24);
+        buf_s(b, t);
+    }
+    buf_s(b, "/>");
+    if (p->indent) {
+        snprintf(t, sizeof t, "<w:ind w:left=\"%d\"/>", p->indent * 720 + (p->list ? 720 : 0));
+        buf_s(b, t);
+    }
     if (p->align) {
         snprintf(t, sizeof t, "<w:jc w:val=\"%s\"/>",
                  p->align == AL_CENTER  ? "center"
@@ -1016,9 +1048,9 @@ int docx_save(const char *path)
         "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault></w:docDefaults>"
         "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
         "<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:sz w:val=\"56\"/></w:rPr></w:style>"
-        "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style>"
-        "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"26\"/></w:rPr></w:style>"
-        "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"1F3763\"/><w:sz w:val=\"24\"/></w:rPr></w:style>"
+        "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style>"
+        "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:color w:val=\"2F5496\"/><w:sz w:val=\"26\"/></w:rPr></w:style>"
+        "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:color w:val=\"1F3763\"/><w:sz w:val=\"24\"/></w:rPr></w:style>"
         "</w:styles>";
     static const char numbering[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"

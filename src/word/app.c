@@ -107,6 +107,10 @@ enum {
     CMD_HEADER,
     CMD_AUTOCORR,
     CMD_TABLEMENU,
+    CMD_LINESP,
+    CMD_INDENT,
+    CMD_HEADINGS,
+    CMD_JUMP,
     CMD_TABLE,
     CMD_ROWADD,
     CMD_ROWDEL,
@@ -526,6 +530,9 @@ static const HelpRow help_rows[] = {
     {"Shift+arrows", "Select"},
     {"F5", "Go to page"},
     {"F7", "Word count"},
+    {"F6", "Jump to a heading"},
+    {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
+    {"Ctrl+M / Shift+M", "Indent, outdent"},
     {"Ctrl++ / -", "Zoom in, out"},
     {"Ctrl+Q", "Exit"},
     {"Insert > Picture", "PNG or JPEG from /WiiWord"},
@@ -816,6 +823,43 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_COUNT:
         show_word_count();
+        break;
+    case CMD_LINESP:
+        ck(0);
+        ed_line_spacing(arg);
+        break;
+    case CMD_INDENT:
+        ck(0);
+        ed_indent(arg);
+        break;
+    case CMD_HEADINGS: {
+        px_ = 200; /* where the key opens it; the button moves it */
+        py_ = TITLE_H + TAB_H + 2;
+        popup_close();
+        int n = 0;
+        for (int i = 0; i < D.n && n < 16; i++) {
+            const Para *p = &D.p[i];
+            if (p->style == ST_NORMAL || !p->len || p->tbl) continue;
+            char name[48];
+            int len = 0;
+            for (int k = 0; k < (p->style >= ST_H2 ? 3 * (p->style - ST_H1) : 0); k++)
+                name[len++] = ' ';
+            for (int k = 0; k < p->len && len < 40; k++)
+                name[len++] = p->t[k] >= 32 && p->t[k] < 127 ? (char)p->t[k] : '?';
+            name[len] = 0;
+            popup_add(name, CMD_JUMP, i, 0xFFFFFFFF, 0);
+            n++;
+        }
+        if (!n) set_toast("Give a line a Title or Heading style to list it here.");
+        break;
+    }
+    case CMD_JUMP:
+        if (arg < D.n) {
+            caret.p = arg;
+            caret.i = 0;
+            anchor = caret;
+            want_scroll = 1;
+        }
         break;
     case CMD_SPACING:
         ck(0);
@@ -1235,6 +1279,19 @@ static void ribbon_draw(void)
             if (btn(x, y + i * 19, 70, 18, sp[i], 0, 10, 0, 1)) do_cmd(CMD_SPACING, i);
         x += 74;
         group_label(x0, x - x0, "Spacing");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        static const char *ln[3] = {"Single", "1.5 lines", "Double"};
+        static const int lv[3] = {10, 15, 20};
+        for (int i = 0; i < 3; i++)
+            if (btn(x, y + i * 19, 70, 18, ln[i], 0, 10, (D.p[caret.p].spread ? D.p[caret.p].spread : 10) == lv[i], 1))
+                do_cmd(CMD_LINESP, lv[i]);
+        x += 74;
+        if (btn(x, y, 70, 26, "Indent", 0, 10, 0, 1)) do_cmd(CMD_INDENT, 1);
+        if (btn(x, y + 28, 70, 26, "Outdent", 0, 10, 0, 1)) do_cmd(CMD_INDENT, -1);
+        x += 74;
+        group_label(x0, x - x0, "Lines");
     } else if (cur_tab == TAB_REVIEW) {
         float x0 = x;
         if (btn(x, y, 72, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_COUNT, 0);
@@ -1260,6 +1317,14 @@ static void ribbon_draw(void)
         }
         x += 188;
         group_label(x0, x - x0, "Editing");
+        vsep(x, y, 62);
+        x += 6;
+        if (btn(x, y, 70, 56, "Headings", 0, 11, 0, 1)) {
+            do_cmd(CMD_HEADINGS, 0);
+            px_ = x;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+        x += 74;
         vsep(x, y, 62);
         x += 6;
         if (btn(x, y, 90, 56, "AutoCorrect", 0, 11, autocorrect, 1)) do_cmd(CMD_AUTOCORR, 0);
@@ -1816,6 +1881,14 @@ static void handle_key(const input_key_event *ev)
         case '0':
             do_cmd(CMD_STYLE, ST_NORMAL);
             return;
+        case '4':
+        case '5':
+        case '6':
+            do_cmd(CMD_LINESP, c == '4' ? 10 : c == '5' ? 15 : 20);
+            return;
+        case 'm':
+            do_cmd(CMD_INDENT, shift ? -1 : 1);
+            return;
         case '1':
             do_cmd(CMD_STYLE, ST_H1);
             return;
@@ -1973,6 +2046,9 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x3E:
         do_cmd(CMD_GOTO, 0);
+        return;
+    case 0x3F:
+        do_cmd(CMD_HEADINGS, 0);
         return;
     case 0x40:
         do_cmd(CMD_COUNT, 0);

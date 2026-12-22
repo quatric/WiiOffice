@@ -102,6 +102,9 @@ static int para_reserve(Para *p, int need)
 static void para_copy_props(Para *d, const Para *s)
 {
     d->align = s->align;
+    d->spread = s->spread;
+    d->indent = s->indent;
+
     d->tbl = s->tbl;
 
     d->style = s->style;
@@ -186,7 +189,7 @@ static void style_props(int st, float *before, float *after, int *size2, int *bo
 /* ---------------------------------------------------------------- layout */
 float para_indent(const Para *p)
 {
-    return p->list ? 36.f : 0.f;
+    return (p->list ? 36.f : 0.f) + p->indent * 36.f;
 }
 
 static float adv_at(const Para *p, int i, float xcur)
@@ -375,7 +378,7 @@ static void para_break(Para *p)
         l->end = end;
         l->w = wvis;
         l->asc = asc * LINE_MULT;
-        l->h = (asc + desc) * LINE_MULT;
+        l->h = (asc + desc) * LINE_MULT * (p->spread ? p->spread / 10.0f : 1);
         l->x = p->align == AL_CENTER ? (avail - wvis) / 2 : p->align == AL_RIGHT ? avail - wvis : 0;
         if (l->x < 0) l->x = 0;
         l->absy = 0;
@@ -1217,6 +1220,24 @@ static void fn_spacing(Para *p, int s)
 void ed_spacing(int s)
 {
     for_sel_paras(fn_spacing, s);
+}
+
+static void fn_spread(Para *p, int tenths)
+{
+    p->spread = tenths == 10 ? 0 : tenths;
+}
+static void fn_indent(Para *p, int by)
+{
+    int v = p->indent + by;
+    if (!p->tbl) p->indent = v < 0 ? 0 : v > 8 ? 8 : v;
+}
+void ed_line_spacing(int tenths)
+{
+    for_sel_paras(fn_spread, tenths);
+}
+void ed_indent(int by)
+{
+    for_sel_paras(fn_indent, by);
 }
 
 void ed_align(int a)
