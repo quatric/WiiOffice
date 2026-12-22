@@ -19,7 +19,7 @@ jobs:
         run: |
           apt-get update && apt-get install -y --no-install-recommends zip make
           export PATH="$DEVKITPRO/tools/bin:$PATH"
-          for p in ppc-freetype ppc-expat ppc-zlib ppc-libpng ppc-bzip2 ppc-brotli; do
+          for p in ppc-freetype ppc-expat ppc-zlib ppc-libpng ppc-libjpeg-turbo ppc-bzip2 ppc-brotli; do
             dkp-pacman -S --noconfirm --needed "$p" || true
           done
       - name: Build libraries

@@ -2,6 +2,7 @@
 #include <string.h>
 #include <math.h>
 #include "deck.h"
+#include "image.h"
 #include "gfx.h"
 
 Deck DK;
@@ -731,6 +732,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         return;
     }
     case OB_PIC:
+        if (image_draw(o->img, o->imgn, x, y, w, h)) return;
         gfx_rect(x, y, w, h, RGB(217, 217, 217));
         poly_outline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, 1, RGB(150, 150, 150), 1);
         if (!(flags & R_THUMB)) {

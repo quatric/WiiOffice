@@ -37,7 +37,7 @@ CFLAGS := -g -O2 -Wall $(MACHDEP) -Isrc/common $(APPINC) \
           -I$(LIBOGC_INC) -I$(PORTLIBS)/include -I$(PORTLIBS)/include/freetype2
 LDFLAGS := -g $(MACHDEP) -Wl,-Map,$(BUILD)/$(TARGET).map
 LIBS := -L$(V)/libwiiupdate/lib -L$(V)/libwiiosk/lib -L$(V)/libwiiinput/lib -L$(LIBOGC_LIB) -L$(PORTLIBS)/lib \
-        -lwiiupdate -lwiiosk -linput-wii -lgrrlib -lfreetype -lbrotlidec -lbrotlicommon -lexpat -lpng -lz -lbz2 \
+        -lwiiupdate -lwiiosk -linput-wii -lgrrlib -lpngu -lfreetype -lbrotlidec -lbrotlicommon -lexpat -ljpeg -lpng -lz -lbz2 \
         -lfat -lwiikeyboard -lwiiuse -lbte -logc -lm
 SRCS   := $(foreach d,$(SRCDIRS),$(wildcard src/$(d)/*.c))
 OFILES := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))

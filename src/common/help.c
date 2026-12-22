@@ -23,7 +23,8 @@ void help_draw(const char *title, u32 accent, const HelpRow *rows, int n, int pa
         gfx_text(0, 12, r->what, cx + 130, cy, RGB(60, 60, 60));
     }
     char t[80];
-    snprintf(t, sizeof t, help_pages(n) > 1 ? "Page %d of %d  -  Left/Right: more   Esc or click: close" : "Esc or click: close",
+    snprintf(t, sizeof t,
+             help_pages(n) > 1 ? "Page %d of %d  -  Left/Right: more   Esc or click: close" : "Esc or click: close",
              page + 1, help_pages(n));
     gfx_text(0, 11, t, x + 14, y + h - 10, RGB(120, 120, 120));
 }

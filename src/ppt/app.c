@@ -13,6 +13,7 @@
 #include <wiiupdate.h>
 #include "ui.h"
 #include "help.h"
+#include "image.h"
 #include <strings.h>
 #include "deck.h"
 
@@ -61,6 +62,8 @@ enum {
     CMD_THEME,
     CMD_BGMENU,
     CMD_BG,
+    CMD_PICMENU,
+    CMD_PICTURE,
     CMD_CENTERH,
     CMD_CENTERV,
     CMD_CUTOBJ,
@@ -95,6 +98,13 @@ static int showing, show_idx;
 static int show_prev, show_t = 1000; /* the slide leaving, and frames into the transition */
 static u32 show_start;               /* ui.frame when the show began */
 static int show_num, show_blank;     /* slide number being typed; 1 black, 2 white screen */
+#define INK_MAX 1500
+static struct {
+    s16 x, y;
+    u8 start;
+} ink[INK_MAX];
+static int ink_n, ink_slide = -1, pen_on, pen_down, auto_on, auto_t;
+
 static int sorter, help_open, help_page, help_frame;
 
 static const HelpRow help_rows[] = {
@@ -123,6 +133,9 @@ static const HelpRow help_rows[] = {
     {"Space, N / P", "Next, previous"},
     {"number then Enter", "Go to that slide"},
     {"B / W", "Black, white screen"},
+    {"D or remote 2", "Draw with the pen"},
+    {"E", "Erase the drawing"},
+    {"A", "Advance by itself"},
     {"Home / End", "First, last slide"},
     {"Esc", "End the show"},
     {"Ctrl+Q", "Exit"},
@@ -400,6 +413,58 @@ static void sorter_draw(void)
             want_thumb = 1;
         }
     }
+}
+
+static void autorecover(void)
+{
+    static int since;
+    if (!deck_modified) {
+        since = 0;
+        return;
+    }
+    if (++since < 120 * 60) return;
+    since = 0;
+    mkdir(DOC_DIR, 0777);
+    int ok = pptx_save(DOC_DIR "/AutoRecover.pptx");
+    deck_modified = 1;
+    if (ok) ui_toast("AutoRecover copy saved.");
+}
+
+static char pics_list[12][64];
+static int npics;
+
+static void add_picture(int i)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", DOC_DIR, pics_list[i]);
+    FILE *f = fopen(p, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *data = n > 8 && n < 6 * 1024 * 1024 ? malloc(n) : NULL;
+    int ok = data && fread(data, 1, n, f) == (size_t)n, w = 0, h = 0;
+    fclose(f);
+    if (!ok || !image_size(data, n, &w, &h)) {
+        free(data);
+        ui_toast("Could not read that picture.");
+        return;
+    }
+    ckpt();
+    float k = fminf(DK.w * 0.6f / w, DK.h * 0.6f / h);
+    Obj *o = slide_add(CS(), OB_PIC, (DK.w - w * k) / 2, (DK.h - h * k) / 2, w * k, h * k);
+    if (!o) {
+        free(data);
+        return;
+    }
+    o->img = data;
+    o->imgn = n;
+    snprintf(o->imgext, sizeof o->imgext, "%s", data[0] == 0x89 ? "png" : "jpg");
+    snprintf(o->label, sizeof o->label, "%.31s", pics_list[i]);
+    sel = CS()->n - 1;
+    edit_obj = -1;
+    deck_modified = 1;
+    want_thumb = 1;
 }
 
 static void perform(int act, int arg)
@@ -885,6 +950,8 @@ static void start_show(int from_start)
     show_idx = from_start ? 0 : cur;
     show_prev = -1;
     show_num = show_blank = 0;
+    pen_on = auto_on = ink_n = 0;
+    ink_slide = -1;
     show_t = 0;
     show_start = ui.frame;
     edit_obj = -1;
@@ -1064,6 +1131,19 @@ static void do_cmd(int cmd, int arg)
             DK.s[i]->trans = DK.s[cur]->trans;
         deck_modified = 1;
         ui_toast("Transition applied to every slide.");
+        break;
+    case CMD_PICMENU:
+        npics = ui_scan(DOC_DIR, ".png", ".jpg", pics_list, 12);
+        if (!npics) {
+            ui_toast("Put .png or .jpg pictures in the /WiiPoint folder.");
+            break;
+        }
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < npics; i++)
+            ui_popup_add(pics_list[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
+        break;
+    case CMD_PICTURE:
+        add_picture(arg);
         break;
     case CMD_CENTERH:
     case CMD_CENTERV:
@@ -1342,6 +1422,12 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHAPEMENU, 0);
         }
         x += 48;
+        if (ui_btn(x, y, 50, 52, "Picture", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_PICMENU, 0);
+        }
+        x += 52;
         ui_group_label(x0, x - x0, "Shapes");
         ui_vsep(x, y, 62);
         x += 4;
@@ -1937,7 +2023,26 @@ static void handle_key(const input_key_event *ev)
 }
 
 /* ------------------------------------------------------------ slide show */
-#define TR_FRAMES 30
+#define TR_FRAMES   30
+#define AUTO_FRAMES (6 * 60)
+static void ink_draw(void)
+{
+    if (ink_slide != show_idx) ink_n = 0, ink_slide = show_idx, auto_t = 0;
+    if (pen_on && ui.held && ui.cursor_on && ink_n < INK_MAX) {
+        int x = (int)ui.mx, y = (int)ui.my;
+        if (!pen_down || x != ink[ink_n - 1].x || y != ink[ink_n - 1].y) {
+            ink[ink_n].x = x, ink[ink_n].y = y, ink[ink_n].start = !pen_down;
+            ink_n++;
+        }
+        pen_down = 1;
+    } else
+        pen_down = 0;
+    for (int i = 1; i < ink_n; i++)
+        if (!ink[i].start)
+            for (int k = 0; k < 9; k++)
+                gfx_line(ink[i - 1].x + k % 3 - 1, ink[i - 1].y + k / 3 - 1, ink[i].x + k % 3 - 1, ink[i].y + k / 3 - 1,
+                         RGB(230, 30, 30));
+}
 
 static void show_slide(int i, float dx)
 {
@@ -1972,6 +2077,17 @@ static void show_run(void)
         }
     } else
         show_slide(show_idx, 0);
+    ink_draw();
+    if (auto_on && !pen_on && ++auto_t >= AUTO_FRAMES) { /* round and round */
+        auto_t = 0;
+        show_prev = show_idx;
+        show_idx = (show_idx + 1) % DK.n;
+        show_t = 0;
+    }
+    if (pen_on || auto_on) {
+        const char *m = pen_on ? "Pen: hold A to draw, E erases" : "Auto";
+        gfx_text(0, 11, m, 10, 16, RGB(230, 60, 60));
+    }
     if (show_blank) gfx_rect(0, 0, W, H, show_blank == 1 ? RGB(0, 0, 0) : RGB(255, 255, 255));
     if (ui.cursor_on) { /* a laser pointer */
         gfx_rect(ui.mx - 7, ui.my - 3, 14, 6, COL(255, 0, 0, 60));
@@ -2002,6 +2118,19 @@ static void show_input(void)
                 show_blank = 0;
                 continue;
             }
+            if (ev.ch == 'd' || ev.ch == 'D') {
+                pen_on = !pen_on;
+                continue;
+            }
+            if (ev.ch == 'e' || ev.ch == 'E') {
+                ink_n = 0;
+                continue;
+            }
+            if (ev.ch == 'a' || ev.ch == 'A') {
+                auto_on = !auto_on;
+                auto_t = 0;
+                continue;
+            }
             if (ev.ch >= '0' && ev.ch <= '9') {
                 show_num = (show_num * 10 + ev.ch - '0') % 10000;
                 continue;
@@ -2027,6 +2156,8 @@ static void show_input(void)
         else if (ev.code == 0x4D)
             show_idx = DK.n - 1;
     }
+    if (ui.down & WPAD_BUTTON_2) pen_on = !pen_on;
+    if (pen_on) ui.down &= ~WPAD_BUTTON_A; /* A draws */
     if (ui.down & (WPAD_BUTTON_A | WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN | WPAD_BUTTON_PLUS)) {
         if (show_idx + 1 < DK.n)
             show_idx++;
@@ -2165,6 +2296,7 @@ int main(int argc, char **argv)
 
     while (!quit_req) {
         ui_begin();
+        autorecover();
         if (showing) {
             show_input();
             show_run();

@@ -382,6 +382,22 @@ static void request(int act, int arg)
     modal_open("WiiWord", "Do you want to save changes to this document?", "Save", "Don't Save", "Cancel", act);
 }
 
+/* a copy of unsaved work every two minutes, for after a crash or a power cut */
+static void autorecover(void)
+{
+    static int since;
+    if (!doc_modified) {
+        since = 0;
+        return;
+    }
+    if (++since < 120 * 60) return;
+    since = 0;
+    mkdir(DOC_DIR, 0777);
+    int ok = docx_save(DOC_DIR "/AutoRecover.docx");
+    doc_modified = 1;
+    if (ok) set_toast("AutoRecover copy saved.");
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -1899,6 +1915,7 @@ int main(int argc, char **argv)
     while (!quit_req) {
         INPUT_Update();
         frame++;
+        autorecover();
         u32 bd = INPUT_ButtonsDown(), bh = INPUT_ButtonsHeld();
         int mb = INPUT_MouseButtonsHeld();
         int held = (bh & WPAD_BUTTON_A) || (mb & INPUT_MOUSE_LEFT);

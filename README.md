@@ -13,14 +13,16 @@ Input: Wii Remote pointer, USB keyboard/mouse, and an on-screen keyboard
 
 ## Features
 
-- **All apps:** ribbon tabs, templates under File > New, save/open on the SD card, in-app updates.
-- **Word:** styles, lists, margins and paragraph spacing, symbols, find and replace (Ctrl+F/G/H), word count.
-- **Excel:** about 60 functions, charts, sorting, find (Ctrl+F), selection totals in the status bar.
-- **PowerPoint:** themes, shapes, fade/push/wipe transitions, slide show with laser pointer and timer.
+- **All apps:** ribbon tabs, templates under File > New, save/open on the SD card, AutoRecover, keyboard shortcuts (F1 or the ? button lists them), in-app updates.
+- **Word:** styles, lists, margins and paragraph spacing, symbols, highlight, superscript and subscript, format painter, change case, find and replace, go to page, word count.
+- **Excel:** about 125 functions, charts, sorting, find and replace, go to cell, fill series, remove duplicates, paste values and transposed, fit column width, selection totals in the status bar.
+- **PowerPoint:** themes, shapes, PNG and JPEG pictures, slide sorter, find and replace, fade/push/wipe transitions, slide show with laser pointer, pen, auto advance, blank screen and timer.
+
+To insert a picture, put the `.png` or `.jpg` file in `/WiiPoint` on the SD card, then Insert > Picture. AutoRecover copies are written every two minutes to `AutoRecover.docx`, `.xlsx` or `.pptx` in the app's folder.
 
 ## Build
 
-Needs devkitPPC, libogc2 and the portlibs freetype, expat, zlib, png, bz2, brotli.
+Needs devkitPPC, libogc2 and the portlibs freetype, expat, zlib, png, jpeg, bz2, brotli.
 
 ```
 export DEVKITPRO=/opt/devkitpro DEVKITPPC=/opt/devkitpro/devkitPPC
@@ -35,5 +37,5 @@ Copy a folder from `dist/apps/` to `/apps/` on the SD card.
 ## Limitations
 
 - Tested in Dolphin only; not checked against real Office.
-- PowerPoint: one text format per paragraph; tables, charts and animations are dropped (slide transitions are kept); pictures are kept but drawn as placeholders.
-- Excel: about 60 functions; others evaluate to an error.
+- PowerPoint: one text format per paragraph; tables, charts and animations are dropped (slide transitions are kept); PNG and JPEG pictures are drawn, other kinds are kept but shown as placeholders.
+- Excel: about 125 functions; others evaluate to an error.

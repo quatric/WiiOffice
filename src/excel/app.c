@@ -101,6 +101,9 @@ enum {
     CMD_SHEETSTEP,
     CMD_SELCOL,
     CMD_SELROW,
+    CMD_SERIES,
+    CMD_DEDUPE,
+    CMD_TRANSPOSE,
     CMD_TODAY,
     CMD_FORMAT_MENU
 };
@@ -420,6 +423,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Shift+V", "Paste values"},
+    {"Ctrl+Shift+T", "Paste transposed"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / H", "Find, replace all"},
     {"Ctrl+G / F5", "Go to cell"},
@@ -581,6 +585,88 @@ static void select_sheet(int i)
     ac = sc = sview[i].ac;
     sel_chart = -1;
     editing = 0;
+}
+
+static void autorecover(void)
+{
+    static int since;
+    if (!book_modified) {
+        since = 0;
+        return;
+    }
+    if (++since < 120 * 60) return;
+    since = 0;
+    mkdir(DOC_DIR, 0777);
+    int ok = xlsx_save(DOC_DIR "/AutoRecover.xlsx");
+    book_modified = 1;
+    if (ok) ui_toast("AutoRecover copy saved.");
+}
+
+/* numbers carry on down each column of the selection, by the step of the first two */
+static void fill_series(void)
+{
+    Sheet *sh = SH();
+    int done = 0;
+    for (int c = cmin(); c <= cmax(); c++) {
+        Val a = cell_value(sh, rmin(), c), b = rmin() < rmax() ? cell_value(sh, rmin() + 1, c) : a;
+        if (a.t != V_NUM) continue;
+        double step = b.t == V_NUM && rmin() < rmax() ? b.n - a.n : 1;
+        u16 st = sh->cells[rmin()][c] ? sh->cells[rmin()][c]->style : 0;
+        if (!done++) ckpt();
+        for (int r = rmin() + 1; r <= rmax(); r++) {
+            char t[40];
+            snprintf(t, sizeof t, "%.15g", a.n + step * (r - rmin()));
+            sheet_set_input(sh, r, c, t);
+            sheet_set_style(sh, r, c, st);
+        }
+    }
+    if (done)
+        book_touch();
+    else
+        ui_toast("Select a number and the cells below it.");
+}
+
+/* rows of the selection that repeat an earlier one are dropped, the rest move up */
+static void remove_duplicates(void)
+{
+    Sheet *sh = SH();
+    int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax(), kept = r1;
+    if (r2 > sh->maxr) r2 = sh->maxr;
+    if (r2 <= r1) {
+        ui_toast("Select the rows to check first.");
+        return;
+    }
+    ckpt();
+    for (int r = r1; r <= r2; r++) {
+        int dup = 0;
+        for (int k = r1; k < kept && !dup; k++) {
+            dup = 1;
+            for (int c = c1; c <= c2; c++) {
+                char x[600], y[600];
+                cell_input_text(sh, r, c, x, sizeof x);
+                cell_input_text(sh, k, c, y, sizeof y);
+                if (strcasecmp(x, y)) dup = 0;
+            }
+        }
+        if (dup) continue;
+        if (kept != r)
+            for (int c = c1; c <= c2; c++) {
+                char x[600];
+                u16 st = sh->cells[r][c] ? sh->cells[r][c]->style : 0;
+                cell_input_text(sh, r, c, x, sizeof x);
+                sheet_clear_cell(sh, kept, c);
+                if (x[0]) sheet_set_input(sh, kept, c, x);
+                if (st) sheet_set_style(sh, kept, c, st);
+            }
+        kept++;
+    }
+    static char msg[48];
+    snprintf(msg, sizeof msg, "Removed %d duplicate row%s.", r2 - kept + 1, r2 - kept + 1 == 1 ? "" : "s");
+    for (int r = kept; r <= r2; r++)
+        for (int c = c1; c <= c2; c++)
+            sheet_clear_cell(sh, r, c);
+    book_touch();
+    ui_toast(msg);
 }
 
 static void perform(int act, int arg)
@@ -899,6 +985,35 @@ static void do_paste(void)
     sc = ac + clip.nc - 1;
     if (sc >= MAXC) sc = MAXC - 1;
     if (clip.cut) clip_free();
+    book_touch();
+}
+
+/* the clipboard's values with rows and columns swapped */
+static void paste_transposed(void)
+{
+    if (!clip.valid) {
+        ui_toast("Copy some cells first.");
+        return;
+    }
+    Sheet *sh = SH();
+    ckpt();
+    for (int i = 0; i < clip.nr; i++)
+        for (int j = 0; j < clip.nc; j++) {
+            Cell *s = &clip.c[i * clip.nc + j];
+            char t[600] = "";
+            if (ar + j >= MAXR || ac + i >= MAXC) continue;
+            if (s->isf && s->vt == V_STR && s->vs)
+                snprintf(t, sizeof t, "%s", s->vs);
+            else if (s->isf)
+                snprintf(t, sizeof t, "%.15g", s->vn);
+            else if (s->type == V_STR && s->text)
+                snprintf(t, sizeof t, "%s", s->text);
+            else if (s->type == V_NUM)
+                snprintf(t, sizeof t, "%.15g", s->num);
+            sheet_clear_cell(sh, ar + j, ac + i);
+            if (t[0]) sheet_set_input(sh, ar + j, ac + i, t);
+            if (s->style) sheet_set_style(sh, ar + j, ac + i, s->style);
+        }
     book_touch();
 }
 
@@ -1334,6 +1449,15 @@ static void do_cmd(int cmd, int arg)
         sc = 0;
         ac = MAXC - 1;
         break;
+    case CMD_SERIES:
+        fill_series();
+        break;
+    case CMD_DEDUPE:
+        remove_duplicates();
+        break;
+    case CMD_TRANSPOSE:
+        paste_transposed();
+        break;
     case CMD_FIND:
         ui_osk("Find", find_s, 0, 63, on_osk_find);
         break;
@@ -1626,6 +1750,14 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 80, 24, "Clear Cells", 0, 11, 0, 1)) do_cmd(CMD_CLEAR, 0);
         x += 84;
         ui_group_label(x0, x - x0, "Clear");
+        ui_vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        if (ui_btn(x, y, 118, 18, "Fill Series", 0, 10, 0, 1)) do_cmd(CMD_SERIES, 0);
+        if (ui_btn(x, y + 19, 118, 18, "Remove Duplicates", 0, 10, 0, 1)) do_cmd(CMD_DEDUPE, 0);
+        if (ui_btn(x, y + 38, 118, 18, "Paste Transposed", 0, 10, 0, 1)) do_cmd(CMD_TRANSPOSE, 0);
+        x += 122;
+        ui_group_label(x0, x - x0, "Data Tools");
         ui_vsep(x, y, 62);
         x += 6;
         x0 = x;
@@ -2507,8 +2639,10 @@ static void handle_key(const input_key_event *ev)
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
-        if (shift && (c == 'v' || c == 'l' || c == 'e' || c == 'r' || c == 'w')) {
-            if (c == 'v')
+        if (shift && (c == 't' || c == 'v' || c == 'l' || c == 'e' || c == 'r' || c == 'w')) {
+            if (c == 't')
+                do_cmd(CMD_TRANSPOSE, 0);
+            else if (c == 'v')
                 do_cmd(CMD_PASTEVAL, 0);
             else if (c == 'w')
                 do_cmd(CMD_AUTOFIT, 0);
@@ -2837,6 +2971,7 @@ int main(int argc, char **argv)
 
     while (!quit_req) {
         ui_begin();
+        autorecover();
         /* keyboard */
         input_key_event ev;
         while (ui_key(&ev))
