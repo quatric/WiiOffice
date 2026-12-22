@@ -7,7 +7,7 @@ ifeq ($(strip $(DEVKITPPC)),)
 $(error "Please set DEVKITPPC in your environment. export DEVKITPPC=<path to>devkitPro/devkitPPC")
 endif
 
-include $(DEVKITPPC)/wii_rules
+include $(DEVKITPRO)/libogc2/wii_rules
 
 # plain ar: gcc-ar needs the LTO plugin, which is not needed here
 AR		:=	$(PREFIX)ar
@@ -21,7 +21,9 @@ LIBDIR		:=	lib
 CFLAGS		:=	-g -O2 -Wall -Wextra -Wno-unused-parameter $(MACHDEP) \
 			-I$(CURDIR)/$(INCLUDES) -I$(LIBOGC_INC)
 
-CFILES		:=	$(wildcard $(SOURCES)/*.c) $(wildcard $(SOURCES)/dict/*.c)
+# osk_sdl.c and osk_syswiiu.c are the Wii U's (Makefile.wiiu)
+CFILES		:=	$(filter-out $(SOURCES)/osk_sdl.c $(SOURCES)/osk_syswiiu.c, \
+			$(wildcard $(SOURCES)/*.c)) $(wildcard $(SOURCES)/dict/*.c)
 OFILES		:=	$(patsubst $(SOURCES)/%.c,$(BUILD)/%.o,$(CFILES))
 DEPENDS		:=	$(OFILES:.o=.d)
 
