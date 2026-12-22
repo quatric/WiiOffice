@@ -284,7 +284,7 @@ Slide *slide_dup(int at)
     Slide *src = DK.s[at], *d = slide_alloc();
     if (!d) return NULL;
     d->bg = src->bg;
-    d->fade = src->fade;
+    d->trans = src->trans;
     for (int i = 0; i < src->n; i++) {
         Obj *so = &src->o[i];
         Obj *o = slide_add(d, so->type, so->x, so->y, so->w, so->h);
@@ -351,7 +351,7 @@ static Slide *slide_clone(const Slide *src)
     Slide *d = slide_alloc();
     if (!d) return NULL;
     d->bg = src->bg;
-    d->fade = src->fade;
+    d->trans = src->trans;
     d->o = malloc((src->n ? src->n : 1) * sizeof(Obj));
     if (!d->o) {
         free(d);

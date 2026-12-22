@@ -675,6 +675,15 @@ int pptx_load(const char *path)
                     XML_ParserFree(xp);
                 }
                 if (b.found) s->bg = b.bg;
+                /* the transition is a short element of its own: look for it in the text */
+                static const char *const tr[3] = {"<p:fade", "<p:push", "<p:wipe"};
+                for (long at = 0; at + 14 < bn; at++)
+                    if (!memcmp(sx + at, "<p:transition", 13)) {
+                        for (long k = at; k + 7 < bn && k < at + 200; k++)
+                            for (int t = 0; t < 3; t++)
+                                if (!memcmp(sx + k, tr[t], 7)) s->trans = t + 1;
+                        break;
+                    }
                 free(sx);
             }
         }
@@ -1078,7 +1087,12 @@ int pptx_save(const char *path)
             } else
                 put_obj(&b, o, k + 2, 0);
         }
-        buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>");
+        buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
+        if (s->trans)
+            buf_s(&b, s->trans == TR_FADE   ? "<p:transition><p:fade/></p:transition>"
+                      : s->trans == TR_PUSH ? "<p:transition><p:push/></p:transition>"
+                                            : "<p:transition><p:wipe/></p:transition>");
+        buf_s(&b, "</p:sld>");
         char nm[64];
         snprintf(nm, sizeof nm, "ppt/slides/slide%d.xml", i + 1);
         FLUSH(nm);

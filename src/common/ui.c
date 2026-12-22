@@ -8,6 +8,7 @@
 #include <wiiosk_input_wii.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "icons.h"
 
 UIState ui;
 UITheme ui_theme = {RGB(43, 87, 154), RGB(30, 64, 120), RGB(213, 225, 242), RGB(163, 189, 227), RGB(98, 142, 205)};
@@ -161,9 +162,12 @@ int ui_titlebar(const char *title, const char **tabs, int n, int cur, int backst
     int clicked = -1;
     gfx_rect(0, 0, W, TITLE_H + TAB_H, ui_theme.main);
     if (qa) *qa = 0;
-    if (ui_btn(4, 2, 34, 18, "Save", 0, 10, 0, 1) && qa) *qa = 1;
-    if (ui_btn(40, 2, 34, 18, "Undo", 0, 10, 0, can_undo) && qa) *qa = 2;
-    if (ui_btn(76, 2, 34, 18, "Redo", 0, 10, 0, can_redo) && qa) *qa = 3;
+    if (ui_btn(4, 2, 22, 18, NULL, 0, 10, 0, 1) && qa) *qa = 1;
+    if (ui_btn(28, 2, 22, 18, NULL, 0, 10, 0, can_undo) && qa) *qa = 2;
+    if (ui_btn(52, 2, 22, 18, NULL, 0, 10, 0, can_redo) && qa) *qa = 3;
+    icon_qat(IC_SAVE, 8, 4, C_WHITE);
+    icon_qat(IC_UNDO, 32, 4, can_undo ? C_WHITE : COL(255, 255, 255, 100));
+    icon_qat(IC_REDO, 56, 4, can_redo ? C_WHITE : COL(255, 255, 255, 100));
     gfx_text(0, 12, title, ui_cx(0, 12, title, 0, W), 16, C_WHITE);
     float tx = 4;
     for (int i = 0; i < n; i++) {

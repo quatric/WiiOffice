@@ -15,7 +15,7 @@
 #include "deck.h"
 
 #define APP_NAME    "WiiPoint"
-#define APP_VERSION "0.3.0"
+#define APP_VERSION "0.4.0"
 #define UPD_OWNER   "quatric"
 #ifdef SUITE
 #define UPD_REPO "WiiOffice"
@@ -59,6 +59,8 @@ enum {
     CMD_THEME,
     CMD_BGMENU,
     CMD_BG,
+    CMD_TRANS,
+    CMD_TRANSALL,
     CMD_SHOW,
     CMD_UNDO,
     CMD_REDO,
@@ -81,6 +83,8 @@ static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1, la
 static char path[256];
 static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
 static int showing, show_idx;
+static int show_prev, show_t = 1000; /* the slide leaving, and frames into the transition */
+static u32 show_start;               /* ui.frame when the show began */
 static int osk_slide, osk_obj;
 
 static Slide *CS(void)
@@ -208,6 +212,59 @@ static void scan_files(void)
 
 enum { A_NONE, A_NEW, A_OPEN, A_EXIT };
 static int pending, pending_arg;
+/* ------------------------------------------------------------- templates */
+static const struct {
+    const char *name;
+    int theme;
+    const char *title, *sub;
+    const char *slides[3][2];
+} templates[4] = {
+    {"Blank presentation", 0, NULL, NULL, {{NULL, NULL}}},
+    {"Project pitch",
+     2,
+     "Project Name",
+     "One line that says why it matters",
+     {{"The Problem", "Who has it\nHow often it happens\nWhat it costs them"},
+      {"Our Solution", "What we built\nHow it works\nWhy it is better"},
+      {"Next Steps", "Milestones\nWhat we need\nHow to reach us"}}},
+    {"School report",
+     3,
+     "Report Title",
+     "Your name and class",
+     {{"Introduction", "The topic\nThe question"},
+      {"What I Found", "First point\nSecond point\nThird point"},
+      {"Conclusion", "What it means\nSources"}}},
+    {"Quiz night",
+     1,
+     "Quiz Night",
+     "Press A to begin",
+     {{"Question 1", "A.  First answer\nB.  Second answer\nC.  Third answer"},
+      {"Question 2", "A.  First answer\nB.  Second answer\nC.  Third answer"},
+      {"Answers", "1.  \n2.  "}}},
+};
+
+static void build_template(int t)
+{
+    if (t <= 0) return;
+    DK.theme = templates[t].theme;
+    Slide *s = DK.s[0];
+    s->trans = TR_FADE;
+    if (s->n > 1) {
+        obj_set_text(&s->o[0], templates[t].title);
+        obj_set_text(&s->o[1], templates[t].sub);
+    }
+    for (int i = 0; i < 3; i++) {
+        s = slide_new_layout(DK.n, 1);
+        if (!s || s->n < 2) break;
+        s->trans = TR_PUSH;
+        obj_set_text(&s->o[0], templates[t].slides[i][0]);
+        for (int k = 0; k < s->o[1].np; k++)
+            s->o[1].p[k].bullet = 1;
+        s->o[1].p[0].bullet = 1;
+        obj_set_text(&s->o[1], templates[t].slides[i][1]);
+    }
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -218,6 +275,9 @@ static void perform(int act, int arg)
         sel = edit_obj = -1;
         undo_clear();
         backstage = 0;
+        build_template(arg);
+        deck_modified = 0;
+        want_thumb = 1;
         break;
     case A_OPEN: {
         char p[256];
@@ -684,6 +744,9 @@ static void start_show(int from_start)
 {
     showing = 1;
     show_idx = from_start ? 0 : cur;
+    show_prev = -1;
+    show_t = 0;
+    show_start = ui.frame;
     edit_obj = -1;
 }
 
@@ -849,6 +912,18 @@ static void do_cmd(int cmd, int arg)
         ckpt();
         CS()->bg = arg;
         deck_modified = 1;
+        break;
+    case CMD_TRANS:
+        ckpt();
+        DK.s[cur]->trans = arg;
+        deck_modified = 1;
+        break;
+    case CMD_TRANSALL:
+        ckpt();
+        for (int i = 0; i < DK.n; i++)
+            DK.s[i]->trans = DK.s[cur]->trans;
+        deck_modified = 1;
+        ui_toast("Transition applied to every slide.");
         break;
     case CMD_SHOW:
         start_show(arg);
@@ -1125,6 +1200,15 @@ static void ribbon_draw(void)
         x += 100;
         ui_group_label(x0, x - x0, "Slide");
     } else if (cur_tab == TAB_SHOW) {
+        x0 = x;
+        static const char *tn[4] = {"None", "Fade", "Push", "Wipe"};
+        for (int i = 0; i < 4; i++)
+            if (ui_btn(x + i * 46, y, 44, 30, tn[i], 0, 11, DK.s[cur]->trans == i, 1)) do_cmd(CMD_TRANS, i);
+        if (ui_btn(x, y + 32, 182, 22, "Apply to all slides", 0, 11, 0, 1)) do_cmd(CMD_TRANSALL, 0);
+        x += 186;
+        ui_group_label(x0, x - x0, "Transition");
+        ui_vsep(x, y, 62);
+        x += 6;
         x0 = x;
         if (ui_btn(x, y, 90, 52, "From Beginning", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 1);
         if (ui_btn(x + 92, y, 90, 52, "From Current", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 0);
@@ -1589,23 +1673,58 @@ static void handle_key(const input_key_event *ev)
 }
 
 /* ------------------------------------------------------------ slide show */
+#define TR_FRAMES 30
+
+static void show_slide(int i, float dx)
+{
+    float W = gfx_w(), H = gfx_h(), k = fminf(W / DK.w, H / DK.h);
+    slide_render(DK.s[i], (W - DK.w * k) / 2 + dx, (H - DK.h * k) / 2, k, 0, NULL, 0, 0);
+}
+
 static void show_run(void)
 {
     float W = gfx_w(), H = gfx_h();
     gfx_rect(0, 0, W, H, RGB(0, 0, 0));
-    float k = fminf(W / DK.w, H / DK.h);
-    slide_render(DK.s[show_idx], (W - DK.w * k) / 2, (H - DK.h * k) / 2, k, 0, NULL, 0, 0);
-    if (ui.cursor_on) {
-        gfx_rect(ui.mx - 4, ui.my - 4, 9, 9, RGB(255, 0, 0));
+    int tr = DK.s[show_idx]->trans;
+    if (show_t < TR_FRAMES && tr) {
+        float t = (float)++show_t / TR_FRAMES, e = t * t * (3 - 2 * t);
+        int from = show_prev >= 0 && show_prev < DK.n ? show_prev : -1;
+        if (tr == TR_PUSH) {
+            if (from >= 0) show_slide(from, -e * W);
+            show_slide(show_idx, (1 - e) * W);
+        } else if (tr == TR_WIPE) {
+            if (from >= 0) show_slide(from, 0);
+            gfx_clip(0, 0, (int)(e * W) + 1, (int)H);
+            gfx_rect(0, 0, W, H, RGB(0, 0, 0));
+            show_slide(show_idx, 0);
+            gfx_unclip();
+        } else { /* through black */
+            if (t < 0.5f && from >= 0)
+                show_slide(from, 0);
+            else
+                show_slide(show_idx, 0);
+            float a = t < 0.5f ? t * 2 : (1 - t) * 2;
+            gfx_rect(0, 0, W, H, COL(0, 0, 0, (int)(255 * (from >= 0 ? a : 1 - t))));
+        }
+    } else
+        show_slide(show_idx, 0);
+    if (ui.cursor_on) { /* a laser pointer */
+        gfx_rect(ui.mx - 7, ui.my - 3, 14, 6, COL(255, 0, 0, 60));
+        gfx_rect(ui.mx - 3, ui.my - 7, 6, 14, COL(255, 0, 0, 60));
+        gfx_rect(ui.mx - 5, ui.my - 5, 10, 10, COL(255, 0, 0, 90));
+        gfx_rect(ui.mx - 2, ui.my - 2, 5, 5, RGB(255, 40, 40));
     }
-    if (ui.frame % 600 < 150)
+    if ((ui.frame - show_start) % 600 < 150)
         gfx_text(0, 11, "A / Right: next    B / Left: back    HOME / Esc: end", 10, H - 8, RGB(150, 150, 150));
-    char t[24];
-    snprintf(t, sizeof t, "%d/%d", show_idx + 1, DK.n);
+    char t[48];
+    u32 secs = (ui.frame - show_start) / 60;
+    snprintf(t, sizeof t, "%u:%02u    %d/%d", (unsigned)(secs / 60), (unsigned)(secs % 60), show_idx + 1, DK.n);
     gfx_text(0, 11, t, W - gfx_text_w(0, 11, t) - 10, H - 8, RGB(110, 110, 110));
 }
+
 static void show_input(void)
 {
+    int was = show_idx;
     input_key_event ev;
     while (ui_key(&ev)) {
         if (ev.code == 0x29)
@@ -1633,6 +1752,10 @@ static void show_input(void)
     }
     if (ui.down & (WPAD_BUTTON_HOME | WPAD_BUTTON_1)) showing = 0;
     if (ui.click) ui_consume();
+    if (show_idx != was) { /* going on plays the transition, going back does not */
+        show_prev = was;
+        show_t = show_idx > was ? 0 : TR_FRAMES;
+    }
     if (!showing) {
         cur = show_idx;
         sel = -1;
@@ -1662,16 +1785,41 @@ static void backstage_draw(void)
 {
     static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Update", "Exit"};
     static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 7, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
+    int r = ui_backstage(items, 7, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
         int c = cmds[r];
+        if (c == CMD_NEW) {
+            bs_page = 2;
+            return;
+        }
         if (c == CMD_SAVE || c == CMD_SAVEAS) backstage = 0;
         do_cmd(c, 0);
     }
     float W = gfx_w();
-    if (bs_page == 0) {
+    if (bs_page == 2) {
+        gfx_text(0, 24, "New", 175, 50, C_ORANGE);
+        float cw = (W - 175 - 3 * 14) / 3;
+        for (int i = 0; i < 4; i++) {
+            float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 140, ph = cw * 9 / 16;
+            int hv = ui_hover(x, y, cw, ph + 22);
+            const Theme *th = &THEMES[templates[i].theme];
+            gfx_rect(x, y, cw, ph, (th->bg << 8) | 255);
+            if (i) {
+                const char *n = templates[i].title;
+                gfx_text(0, 13, n, x + (cw - gfx_text_w(0, 13, n)) / 2, y + ph / 2, (th->title << 8) | 255);
+                gfx_rect(x + cw / 4, y + ph / 2 + 8, cw / 2, 3, (th->accent[0] << 8) | 255);
+            }
+            gfx_frame(x, y, cw, ph, hv ? C_ORANGE : RGB(190, 190, 190));
+            if (hv) gfx_frame(x - 1, y - 1, cw + 2, ph + 2, C_ORANGE);
+            gfx_text(0, 12, templates[i].name, x, y + ph + 16, C_TEXT);
+            if (hv && ui.click) {
+                ui_consume();
+                request(A_NEW, i);
+            }
+        }
+    } else if (bs_page == 0) {
         char t[160];
         gfx_text(0, 24, "Info", 175, 50, C_ORANGE);
         gfx_text(0, 13, path[0] ? path : "Not saved yet", 175, 86, C_TEXT);

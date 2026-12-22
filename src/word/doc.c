@@ -979,6 +979,17 @@ static void fn_list(Para *p, int l)
     p->list = p->list == l ? 0 : l;
 }
 
+static void fn_spacing(Para *p, int s)
+{
+    p->before = s == 2 ? 12 : 0;
+    p->after = s == 0 ? 0 : s == 1 ? 8 : 12;
+}
+
+void ed_spacing(int s)
+{
+    for_sel_paras(fn_spacing, s);
+}
+
 void ed_align(int a)
 {
     for_sel_paras(fn_align, a);

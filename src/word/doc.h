@@ -89,6 +89,7 @@ void ed_size_set(int half_pts);
 void ed_font(int fam);
 void ed_color(u32 rgb);
 void ed_align(int a);
+void ed_spacing(int s); /* space around paragraphs: 0 none, 1 normal, 2 open */
 void ed_style(int st);
 void ed_list(int l);
 void ed_pagebreak(void);

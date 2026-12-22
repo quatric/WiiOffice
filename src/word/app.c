@@ -19,9 +19,10 @@
 #include "gfx.h"
 #include "doc.h"
 #include "docx.h"
+#include "icons.h"
 
 #define APP_NAME    "WiiWord"
-#define APP_VERSION "0.3.0"
+#define APP_VERSION "0.4.0"
 #define UPD_OWNER   "quatric"
 #ifdef SUITE
 #define UPD_REPO "WiiOffice"
@@ -50,8 +51,8 @@
 #define STATUS_H 20
 #define SB_W     12
 
-enum { TAB_FILE, TAB_HOME, TAB_INSERT, TAB_LAYOUT, TAB_VIEW, NTABS };
-static const char *tab_names[NTABS] = {"File", "Home", "Insert", "Layout", "View"};
+enum { TAB_FILE, TAB_HOME, TAB_INSERT, TAB_LAYOUT, TAB_REVIEW, TAB_VIEW, NTABS };
+static const char *tab_names[NTABS] = {"File", "Home", "Insert", "Layout", "Review", "View"};
 
 enum {
     CMD_NONE,
@@ -70,6 +71,13 @@ enum {
     CMD_CUT,
     CMD_COPY,
     CMD_PASTE,
+    CMD_FIND,
+    CMD_FINDNEXT,
+    CMD_REPLACE,
+    CMD_COUNT,
+    CMD_SYMBOLMENU,
+    CMD_SYMBOL,
+    CMD_SPACING,
     CMD_UNDO,
     CMD_REDO,
     CMD_SELALL,
@@ -354,6 +362,7 @@ static void ck(int kind)
 }
 
 static void perform(int act, int arg);
+static void build_template(int t);
 static void request(int act, int arg)
 {
     if (!doc_modified) {
@@ -374,8 +383,11 @@ static void perform(int act, int arg)
         scroll_y = 0;
         undo_clear();
         undo_checkpoint();
-        doc_modified = 0;
         backstage = 0;
+        if (arg > 0) build_template(arg);
+        undo_clear();
+        undo_checkpoint();
+        doc_modified = 0;
         break;
     case A_OPEN: {
         char p[256];
@@ -400,6 +412,171 @@ static void set_zoom(float z)
     zoom = z;
     scroll_y = cy * zoom - view_h() / 2;
     if (scroll_y < 0) scroll_y = 0;
+}
+
+/* ------------------------------------------------------- find and replace */
+static char find_s[64];
+
+static u32 lower(u32 c)
+{
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+
+/* the first match at or after `from` in that paragraph, -1 for none */
+static int find_in(const Para *p, int from, const u32 *s, int n)
+{
+    for (int i = from; i + n <= p->len; i++) {
+        int k = 0;
+        while (k < n && lower(p->t[i + k]) == lower(s[k]))
+            k++;
+        if (k == n) return i;
+    }
+    return -1;
+}
+
+static int find_cps(const char *s, u32 *out, int max)
+{
+    int n = 0;
+    u32 c;
+    while (n < max && (c = gfx_utf8_next(&s)))
+        out[n++] = c;
+    return n;
+}
+
+static void find_next(void)
+{
+    u32 s[64];
+    int n = find_cps(find_s, s, 64);
+    if (!n) return;
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    /* from the end of the selection, round to the start again */
+    for (int k = 0; k <= D.n; k++) {
+        int pi = (b.p + k) % D.n;
+        int i = find_in(&D.p[pi], k ? 0 : b.i, s, n);
+        if (i >= 0) {
+            anchor = (Pos){pi, i};
+            caret = (Pos){pi, i + n};
+            want_scroll = 1;
+            return;
+        }
+    }
+    set_toast("No matches found.");
+}
+
+static void replace_all(const char *with)
+{
+    static char msg[48];
+    u32 s[64], r[64];
+    int n = find_cps(find_s, s, 64), rn = find_cps(with, r, 64), count = 0;
+    if (!n) return;
+    for (int pi = 0; pi < D.n; pi++) {
+        for (int at = 0, i; (i = find_in(&D.p[pi], at, s, n)) >= 0; at = i + rn) {
+            if (!count) ck(0);
+            Fmt f = fmt_of(D.p[pi].f[i]);
+            anchor = (Pos){pi, i};
+            caret = (Pos){pi, i + n};
+            ed_delete_sel();
+            curfmt = f;
+            if (rn) ed_insert_utf8(with);
+            count++;
+        }
+    }
+    doc_layout();
+    want_scroll = 1;
+    snprintf(msg, sizeof msg, "Replaced %d match%s.", count, count == 1 ? "" : "es");
+    set_toast(msg);
+}
+
+/* ------------------------------------------------------------- templates */
+static const struct {
+    const char *name;
+    u32 accent;
+} templates[5] = {{"Blank document", RGB(150, 150, 150)},
+                  {"Letter", RGB(43, 87, 154)},
+                  {"Resume", RGB(33, 115, 70)},
+                  {"Report", RGB(210, 71, 38)},
+                  {"To-do list", RGB(112, 48, 160)}};
+
+/* one paragraph of a template, then a new line */
+static void tpl_line(int style, int align, int list, const char *text)
+{
+    curfmt = fmt_default();
+    ed_insert_utf8(text);
+    if (style != ST_NORMAL) ed_style(style);
+    ed_align(align);
+    if (D.p[caret.p].list != list) ed_list(list ? list : D.p[caret.p].list);
+    ed_newline();
+}
+
+static void build_template(int t)
+{
+    const int N = ST_NORMAL, L = AL_LEFT;
+    if (t == 1) {
+        char date[48];
+        time_t now = time(NULL);
+        strftime(date, sizeof date, "%B %d, %Y", localtime(&now));
+        tpl_line(N, L, 0, "Your Name");
+        tpl_line(N, L, 0, "Street Address");
+        tpl_line(N, L, 0, "City, State ZIP");
+        tpl_line(N, L, 0, date);
+        tpl_line(N, L, 0, "");
+        tpl_line(N, L, 0, "Recipient Name");
+        tpl_line(N, L, 0, "Street Address");
+        tpl_line(N, L, 0, "City, State ZIP");
+        tpl_line(N, L, 0, "");
+        tpl_line(N, L, 0, "Dear Recipient,");
+        tpl_line(N, L, 0, "I am writing to you about...");
+        tpl_line(N, L, 0, "");
+        tpl_line(N, L, 0, "Sincerely,");
+        tpl_line(N, L, 0, "Your Name");
+        anchor = (Pos){0, 0};
+        caret = (Pos){D.n - 1, D.p[D.n - 1].len};
+        ed_spacing(0);
+    } else if (t == 2) {
+        tpl_line(ST_TITLE, AL_CENTER, 0, "Your Name");
+        tpl_line(N, AL_CENTER, 0, "email@example.com  |  555-0100  |  City, State");
+        tpl_line(ST_H1, L, 0, "Experience");
+        tpl_line(ST_H2, L, 0, "Job Title, Company (2024 - Present)");
+        tpl_line(N, L, 1, "What you did and the difference it made.");
+        tpl_line(N, L, 1, "Another achievement worth mentioning.");
+        tpl_line(ST_H1, L, 0, "Education");
+        tpl_line(N, L, 0, "School Name, Degree (2024)");
+        tpl_line(ST_H1, L, 0, "Skills");
+        tpl_line(N, L, 1, "Skill one");
+        tpl_line(N, L, 1, "Skill two");
+    } else if (t == 3) {
+        tpl_line(ST_TITLE, L, 0, "Report Title");
+        tpl_line(N, L, 0, "Author Name");
+        tpl_line(ST_H1, L, 0, "Summary");
+        tpl_line(N, L, 0, "A short overview of the report and its conclusions.");
+        tpl_line(ST_H1, L, 0, "Findings");
+        tpl_line(N, L, 2, "First finding");
+        tpl_line(N, L, 2, "Second finding");
+        tpl_line(ST_H1, L, 0, "Next Steps");
+        tpl_line(N, L, 0, "What should happen now.");
+    } else if (t == 4) {
+        tpl_line(ST_TITLE, L, 0, "To-Do List");
+        tpl_line(N, L, 2, "First task");
+        tpl_line(N, L, 2, "Second task");
+        tpl_line(N, L, 2, "Third task");
+    }
+    curfmt = fmt_default();
+    caret = anchor = (Pos){0, 0};
+    doc_layout();
+}
+
+static void show_word_count(void)
+{
+    char t[96];
+    int chars = 0, paras = 0;
+    for (int i = 0; i < D.n; i++) {
+        chars += D.p[i].len;
+        if (D.p[i].len) paras++;
+    }
+    snprintf(t, sizeof t, "Pages: %d   Words: %d   Characters: %d   Paragraphs: %d", doc_pages, doc_word_count(), chars,
+             paras);
+    modal_open("Word Count", t, NULL, "Close", NULL, -1);
 }
 
 static void do_cmd(int cmd, int arg)
@@ -477,6 +654,42 @@ static void do_cmd(int cmd, int arg)
         redo();
         want_scroll = 1;
         break;
+    case CMD_FIND:
+        osk_open(3, "Find", find_s, 0);
+        break;
+    case CMD_FINDNEXT:
+        if (find_s[0])
+            find_next();
+        else
+            osk_open(3, "Find", "", 0);
+        break;
+    case CMD_REPLACE:
+        osk_open(4, "Find", find_s, 0);
+        break;
+    case CMD_COUNT:
+        show_word_count();
+        break;
+    case CMD_SPACING:
+        ck(0);
+        ed_spacing(arg);
+        break;
+    case CMD_SYMBOL:
+        ck(0);
+        ed_insert_cp(arg);
+        want_scroll = 1;
+        break;
+    case CMD_SYMBOLMENU: {
+        static const int cps[] = {0xA9, 0xAE, 0x2122, 0x20AC, 0xA3,   0xA5,   0xB0,
+                                  0xB1, 0xD7, 0xF7,   0xBD,   0x2192, 0x2022, 0x2026};
+        static const char *const names[] = {
+            "\u00a9  Copyright", "\u00ae  Registered", "\u2122  Trademark",     "\u20ac  Euro",    "\u00a3  Pound",
+            "\u00a5  Yen",       "\u00b0  Degree",     "\u00b1  Plus or minus", "\u00d7  Times",   "\u00f7  Divide",
+            "\u00bd  Half",      "\u2192  Arrow",      "\u2022  Bullet",        "\u2026  Ellipsis"};
+        pn = 0;
+        for (int i = 0; i < 14; i++)
+            popup_add(names[i], CMD_SYMBOL, cps[i], 0xFFFFFFFF, 0);
+        break;
+    }
     case CMD_SELALL:
         ed_select_all();
         break;
@@ -619,9 +832,7 @@ static void ribbon_draw(void)
         /* Clipboard */
         float x0 = x;
         if (btn(x, y, 44, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_PASTE, 0);
-        gfx_rect(x + 12, y + 8, 20, 24, RGB(190, 150, 90));
-        gfx_rect(x + 15, y + 12, 14, 18, C_WHITE);
-        gfx_rect(x + 16, y + 6, 12, 5, RGB(120, 120, 120));
+        icon_paste(x + 10, y + 6);
         gfx_text(0, 11, "Paste", text_cx(0, 11, "Paste", x, 44), y + 50, C_TEXT);
         if (btn(x + 48, y, 44, 18, "Cut", 0, 11, 0, ed_has_sel())) do_cmd(CMD_CUT, 0);
         if (btn(x + 48, y + 19, 44, 18, "Copy", 0, 11, 0, ed_has_sel())) do_cmd(CMD_COPY, 0);
@@ -720,24 +931,32 @@ static void ribbon_draw(void)
         group_label(x0, x - x0, "Styles");
     } else if (cur_tab == TAB_INSERT) {
         float x0 = x;
-        if (btn(x, y, 60, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_PAGEBREAK, 0);
-        gfx_rect(x + 18, y + 6, 24, 18, C_WHITE);
-        gfx_frame(x + 18, y + 6, 24, 18, RGB(120, 120, 120));
-        gfx_rect(x + 18, y + 28, 24, 18, C_WHITE);
-        gfx_frame(x + 18, y + 28, 24, 18, RGB(120, 120, 120));
-        gfx_text(0, 11, "Page Break", text_cx(0, 11, "Page Break", x, 60), y + 54, C_TEXT);
-        x += 64;
+        if (btn(x, y, 72, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_PAGEBREAK, 0);
+        icon_pagebreak(x + 21, y + 4);
+        gfx_text(0, 11, "Page Break", text_cx(0, 11, "Page Break", x, 72), y + 54, C_TEXT);
+        x += 76;
         group_label(x0, x - x0, "Pages");
         vsep(x, y, 62);
         x += 6;
         x0 = x;
-        if (btn(x, y, 60, 56, "Date", 0, 12, 0, 1)) do_cmd(CMD_DATE, 0);
-        x += 64;
+        if (btn(x, y, 56, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_DATE, 0);
+        icon_calendar(x + 16, y + 12);
+        gfx_text(0, 11, "Date", text_cx(0, 11, "Date", x, 56), y + 54, C_TEXT);
+        if (btn(x + 58, y, 56, 56, NULL, 0, 12, 0, 1)) {
+            do_cmd(CMD_SYMBOLMENU, 0);
+            px_ = x + 58;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+        gfx_text(0, 30, "\u03a9", text_cx(0, 30, "\u03a9", x + 58, 56), y + 34, C_TEXT);
+        gfx_text(0, 11, "Symbol", text_cx(0, 11, "Symbol", x + 58, 56), y + 54, C_TEXT);
+        x += 118;
         group_label(x0, x - x0, "Text");
         vsep(x, y, 62);
         x += 6;
         x0 = x;
-        if (btn(x, y, 72, 56, "Type text", 0, 12, 0, 1)) do_cmd(CMD_TYPE, 0);
+        if (btn(x, y, 72, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_TYPE, 0);
+        icon_keyboard(x + 21, y + 16);
+        gfx_text(0, 11, "Type text", text_cx(0, 11, "Type text", x, 72), y + 54, C_TEXT);
         x += 76;
         group_label(x0, x - x0, "Input");
     } else if (cur_tab == TAB_LAYOUT) {
@@ -763,6 +982,39 @@ static void ribbon_draw(void)
         if (btn(x, y + 28, 80, 26, "Landscape", 0, 11, PG.w > PG.h, 1)) do_cmd(CMD_ORIENT, 1);
         x += 84;
         group_label(x0, x - x0, "Orientation");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        static const char *sp[3] = {"No space", "Normal", "Open"};
+        for (int i = 0; i < 3; i++)
+            if (btn(x, y + i * 19, 70, 18, sp[i], 0, 10, 0, 1)) do_cmd(CMD_SPACING, i);
+        x += 74;
+        group_label(x0, x - x0, "Spacing");
+    } else if (cur_tab == TAB_REVIEW) {
+        float x0 = x;
+        if (btn(x, y, 72, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_COUNT, 0);
+        icon_wordcount(x + 24, y + 10);
+        gfx_text(0, 11, "Word Count", text_cx(0, 11, "Word Count", x, 72), y + 54, C_TEXT);
+        x += 76;
+        group_label(x0, x - x0, "Proofing");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        static const char *en[3] = {"Find", "Replace", "Select All"};
+        static const int ec[3] = {CMD_FIND, CMD_REPLACE, CMD_SELALL};
+        for (int i = 0; i < 3; i++) {
+            float bx = x + i * 62;
+            if (btn(bx, y, 60, 56, NULL, 0, 12, 0, 1)) do_cmd(ec[i], 0);
+            if (i == 0)
+                icon_find(bx + 19, y + 12, RGB(80, 80, 80));
+            else if (i == 1)
+                icon_replace(bx + 19, y + 12);
+            else
+                icon_selectall(bx + 19, y + 12);
+            gfx_text(0, 11, en[i], text_cx(0, 11, en[i], bx, 60), y + 54, C_TEXT);
+        }
+        x += 188;
+        group_label(x0, x - x0, "Editing");
     } else if (cur_tab == TAB_VIEW) {
         float x0 = x;
         static const int zs[] = {50, 75, 100, 125, 150, 200};
@@ -791,9 +1043,12 @@ static void chrome_draw(void)
     gfx_rect(0, 0, W, TITLE_H + TAB_H, C_BLUE);
     /* quick access toolbar */
     float qx = 4;
-    if (btn(qx, 2, 34, 18, "Save", 0, 10, 0, 1)) do_cmd(CMD_SAVE, 0);
-    if (btn(qx + 36, 2, 34, 18, "Undo", 0, 10, 0, can_undo())) do_cmd(CMD_UNDO, 0);
-    if (btn(qx + 72, 2, 34, 18, "Redo", 0, 10, 0, can_redo())) do_cmd(CMD_REDO, 0);
+    if (btn(qx, 2, 22, 18, NULL, 0, 10, 0, 1)) do_cmd(CMD_SAVE, 0);
+    if (btn(qx + 24, 2, 22, 18, NULL, 0, 10, 0, can_undo())) do_cmd(CMD_UNDO, 0);
+    if (btn(qx + 48, 2, 22, 18, NULL, 0, 10, 0, can_redo())) do_cmd(CMD_REDO, 0);
+    icon_qat(IC_SAVE, qx + 4, 4, C_WHITE);
+    icon_qat(IC_UNDO, qx + 28, 4, can_undo() ? C_WHITE : COL(255, 255, 255, 100));
+    icon_qat(IC_REDO, qx + 52, 4, can_redo() ? C_WHITE : COL(255, 255, 255, 100));
     char t[200];
     snprintf(t, sizeof t, "%s%s - " APP_NAME, path[0] ? base_of(path) : "Document1", doc_modified ? " *" : "");
     gfx_text(0, 12, t, text_cx(0, 12, t, 0, W), 16, C_WHITE);
@@ -1050,18 +1305,19 @@ static void backstage_draw(void)
     for (int i = 0; i < 7; i++) {
         float y = 50 + i * 32;
         int hv = hover(0, y, 150, 30);
-        int sel = (i == 0 && bs_page == 0) || (i == 2 && bs_page == 1);
+        int sel = (i == 0 && bs_page == 0) || (i == 2 && bs_page == 1) || (i == 1 && bs_page == 2);
         if (hv || sel) gfx_rect(0, y, 150, 30, sel ? C_BLUE_D : RGB(60, 105, 175));
         gfx_text(0, 14, items[i].l, 20, y + 20, C_WHITE);
         if (hv && ui_click) {
             ui_click = 0;
             click_raw = 0;
             int c = items[i].cmd;
-            if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_NEW || c == CMD_EXIT) {
-                if (c != CMD_NEW && c != CMD_EXIT) backstage = 0;
+            if (c == CMD_NEW)
+                bs_page = 2;
+            else {
+                if (c == CMD_SAVE || c == CMD_SAVEAS) backstage = 0;
                 do_cmd(c, 0);
-            } else
-                do_cmd(c, 0);
+            }
         }
     }
     if (bs_page == 0) {
@@ -1074,6 +1330,27 @@ static void backstage_draw(void)
         gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
         gfx_text(0, 12, "Word processor for the Wii. Opens and saves .docx and .txt.", 175, 172, RGB(110, 110, 110));
         gfx_text(0, 12, "Made with libwiiinput, libwiiosk and libwiiupdate.", 175, 190, RGB(110, 110, 110));
+    } else if (bs_page == 2) {
+        gfx_text(0, 24, "New", 175, 50, C_BLUE);
+        float cw = (W - 175 - 3 * 14) / 3;
+        for (int i = 0; i < 5; i++) {
+            float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 170, ph = 130;
+            int hv = hover(x, y, cw, ph + 22);
+            gfx_rect(x, y, cw, ph, C_WHITE);
+            gfx_frame(x, y, cw, ph, hv ? C_BLUE : RGB(190, 190, 190));
+            if (hv) gfx_frame(x - 1, y - 1, cw + 2, ph + 2, C_BLUE);
+            if (i) { /* a small picture of the page */
+                gfx_rect(x + 14, y + 14, cw - 50, 8, templates[i].accent);
+                for (int k = 0; k < 9; k++)
+                    gfx_rect(x + 14, y + 32 + k * 10, cw - 28 - (k % 3) * 14, 3, RGB(200, 200, 200));
+            }
+            gfx_text(0, 12, templates[i].name, x, y + ph + 16, C_TEXT);
+            if (hv && ui_click) {
+                ui_click = 0;
+                click_raw = 0;
+                request(A_NEW, i);
+            }
+        }
     } else {
         gfx_text(0, 24, "Open", 175, 50, C_BLUE);
         gfx_text(0, 12, DOC_DIR, 175, 72, RGB(110, 110, 110));
@@ -1090,7 +1367,8 @@ static void backstage_draw(void)
 static void modal_resolve(int res)
 {
     modal.active = 0;
-    if (res == 0) { /* save, then continue */
+    if (modal.act < 0) return; /* an information box */
+    if (res == 0) {            /* save, then continue */
         if (path[0]) {
             int a = pending;
             pending = 0;
@@ -1113,7 +1391,7 @@ static void modal_draw(void)
     if (!modal.active) return;
     float W = gfx_w(), H = gfx_h();
     gfx_rect(0, 0, W, H, COL(0, 0, 0, 110));
-    float w = 360, h = 110, x = (W - w) / 2, y = (H - h) / 2;
+    float w = 420, h = 110, x = (W - w) / 2, y = (H - h) / 2;
     gfx_rect(x, y, w, h, C_WHITE);
     gfx_frame(x, y, w, h, C_BLUE);
     gfx_rect(x, y, w, 22, C_BLUE);
@@ -1124,7 +1402,7 @@ static void modal_draw(void)
     ui_click = click_raw;
     int res = -1;
     for (int i = 0; i < 3; i++)
-        if (btn(x + 40 + i * 100, y + h - 34, 90, 24, modal.b[i], 0, 12, 0, 1)) res = i;
+        if (modal.b[i] && btn(x + 70 + i * 100, y + h - 34, 90, 24, modal.b[i], 0, 12, 0, 1)) res = i;
     ui_click = 0;
     if (res >= 0) modal_resolve(res);
 }
@@ -1187,6 +1465,15 @@ static void handle_key(const input_key_event *ev)
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
         switch (c) {
+        case 'f':
+            do_cmd(CMD_FIND, 0);
+            return;
+        case 'g':
+            do_cmd(CMD_FINDNEXT, 0);
+            return;
+        case 'h':
+            do_cmd(CMD_REPLACE, 0);
+            return;
         case 's':
             do_cmd(CMD_SAVE, 0);
             return;
@@ -1526,10 +1813,19 @@ int main(int argc, char **argv)
             OSK_Draw(osk);
             gfx_begin(); /* the pointer is drawn next: take the vertex format, projection and clip back */
             if (st != OSK_STATUS_EDITING) {
+                int then = 0; /* what follows once this keyboard is gone */
                 if (st == OSK_STATUS_DONE) {
                     char buf[2048];
                     OSK_CopyText(osk, buf, sizeof buf);
-                    if (osk_purpose == 1) {
+                    if (osk_purpose == 3) {
+                        snprintf(find_s, sizeof find_s, "%.63s", buf);
+                        then = 1;
+                    } else if (osk_purpose == 4) {
+                        snprintf(find_s, sizeof find_s, "%.63s", buf);
+                        then = 2;
+                    } else if (osk_purpose == 5) {
+                        replace_all(buf);
+                    } else if (osk_purpose == 1) {
                         ck(1);
                         ed_insert_utf8(buf);
                         want_scroll = 1;
@@ -1548,6 +1844,10 @@ int main(int argc, char **argv)
                 }
                 OSK_Destroy(osk);
                 osk = NULL;
+                if (then == 1)
+                    find_next();
+                else if (then == 2 && find_s[0])
+                    osk_open(5, "Replace all with", "", 0);
             }
         }
         draw_cursor();

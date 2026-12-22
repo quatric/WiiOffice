@@ -12,11 +12,13 @@
 #include <wiiosk.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "icons.h"
+#include <strings.h>
 #include "sheet.h"
 #include "xlsx.h"
 
 #define APP_NAME    "WiiExcel"
-#define APP_VERSION "0.3.0"
+#define APP_VERSION "0.4.0"
 #define UPD_OWNER   "quatric"
 #ifdef SUITE
 #define UPD_REPO "WiiOffice"
@@ -89,6 +91,7 @@ enum {
     CMD_DELSHEET,
     CMD_ADDSHEET,
     CMD_SELALL,
+    CMD_FIND,
     CMD_TODAY,
     CMD_FORMAT_MENU
 };
@@ -296,6 +299,145 @@ static void scan_files(void)
 
 enum { A_NONE, A_NEW, A_OPEN, A_EXIT };
 static int pending, pending_arg;
+/* ------------------------------------------------------------- templates */
+static const struct {
+    const char *name;
+    u32 accent;
+} templates[4] = {{"Blank workbook", 0}, {"Monthly budget", 0x217346}, {"Invoice", 0x2F5496}, {"Grade book", 0xC55A11}};
+
+static void tpl_style(int r, int c1, int c2, int flags, u32 fill, u32 color, int numfmt)
+{
+    CStyle s;
+    memset(&s, 0, sizeof s);
+    s.flags = flags;
+    s.hasfill = fill != 0;
+    s.fill = fill;
+    s.color = color;
+    s.numfmt = numfmt;
+    u16 id = style_intern(s);
+    for (int c = c1; c <= c2; c++)
+        sheet_set_style(SH(), r, c, id);
+}
+
+/* one row of cells from a '|' separated list */
+static void tpl_row(int r, const char *cells)
+{
+    char t[80];
+    for (int c = 0; *cells || c == 0; c++) {
+        int n = (int)strcspn(cells, "|");
+        snprintf(t, sizeof t, "%.*s", n, cells);
+        if (t[0]) sheet_set_input(SH(), r, c, t);
+        cells += n;
+        if (!*cells) break;
+        cells++;
+    }
+}
+
+static void build_template(int t)
+{
+    if (t <= 0) return;
+    u32 ac_ = templates[t].accent;
+    SH()->colw[0] = 130;
+    for (int c = 1; c < 5; c++)
+        SH()->colw[c] = 84;
+    if (t == 1) {
+        tpl_row(0, "Monthly Budget");
+        tpl_row(2, "Category|Planned|Actual|Difference");
+        static const char *const rows[] = {"Rent|1200|1200", "Groceries|400|462", "Transport|150|118",
+                                           "Utilities|180|175", "Fun|200|260"};
+        for (int i = 0; i < 5; i++) {
+            char line[80];
+            snprintf(line, sizeof line, "%s|=B%d-C%d", rows[i], i + 4, i + 4);
+            tpl_row(3 + i, line);
+            tpl_style(3 + i, 1, 3, 0, 0, 0, NF_CURRENCY);
+        }
+        tpl_row(8, "Total|=SUM(B4:B8)|=SUM(C4:C8)|=SUM(D4:D8)");
+        tpl_style(8, 0, 3, S_B, 0xE2EFDA, 0, NF_CURRENCY);
+    } else if (t == 2) {
+        tpl_row(0, "Invoice");
+        tpl_row(1, "Date|=TODAY()");
+        tpl_style(1, 1, 1, 0, 0, 0, NF_DATE);
+        tpl_row(2, "Bill to|Customer name");
+        tpl_row(4, "Item|Quantity|Price|Amount");
+        static const char *const rows[] = {"Design work|10|45", "Hosting|12|8", "Support|3|60"};
+        for (int i = 0; i < 3; i++) {
+            char line[80];
+            snprintf(line, sizeof line, "%s|=B%d*C%d", rows[i], i + 6, i + 6);
+            tpl_row(5 + i, line);
+            tpl_style(5 + i, 2, 3, 0, 0, 0, NF_CURRENCY);
+        }
+        tpl_row(9, "||Subtotal|=SUM(D6:D8)");
+        tpl_row(10, "||Tax (8%)|=D10*0.08");
+        tpl_row(11, "||Total|=D10+D11");
+        for (int r = 9; r <= 10; r++)
+            tpl_style(r, 3, 3, 0, 0, 0, NF_CURRENCY);
+        tpl_style(11, 2, 3, S_B, 0xD9E1F2, 0, NF_CURRENCY);
+    } else {
+        tpl_row(0, "Grade Book");
+        tpl_row(2, "Student|Test 1|Test 2|Test 3|Average");
+        static const char *const rows[] = {"Alex|88|92|79", "Bailey|95|90|97", "Casey|72|81|85", "Drew|64|70|77"};
+        for (int i = 0; i < 4; i++) {
+            char line[80];
+            snprintf(line, sizeof line, "%s|=AVERAGE(B%d:D%d)", rows[i], i + 4, i + 4);
+            tpl_row(3 + i, line);
+            tpl_style(3 + i, 4, 4, S_B, 0, 0, NF_2DEC);
+        }
+        tpl_row(7, "Class average|=AVERAGE(B4:B7)|=AVERAGE(C4:C7)|=AVERAGE(D4:D7)|=AVERAGE(E4:E7)");
+        tpl_style(7, 0, 4, S_B, 0xFCE4D6, 0, NF_2DEC);
+    }
+    tpl_style(0, 0, 0, S_B, 0, ac_, NF_GENERAL);
+    tpl_style(t == 2 ? 4 : 2, 0, t == 3 ? 4 : 3, S_B, ac_, 0xFFFFFF, NF_GENERAL);
+    if (t != 2) { /* a chart beside the table */
+        Sheet *sh = SH();
+        Chart *ch = &sh->charts[sh->nchart++];
+        memset(ch, 0, sizeof *ch);
+        ch->sheet = B.active;
+        ch->r1 = 2, ch->c1 = 0;
+        ch->r2 = t == 1 ? 7 : 6, ch->c2 = t == 1 ? 2 : 3;
+        snprintf(ch->title, sizeof ch->title, "%s", t == 1 ? "Planned vs actual" : "Test scores");
+        ch->x = 40, ch->y = 200, ch->w = 420, ch->h = 170;
+    }
+    sheet_extent(SH());
+    book_touch();
+}
+
+/* ------------------------------------------------------------- find */
+static char find_s[64];
+
+static void find_next(void)
+{
+    Sheet *sh = SH();
+    char t[600];
+    int n = (int)strlen(find_s);
+    if (!n || sh->maxr < 0) {
+        ui_toast("No matches found.");
+        return;
+    }
+    int cols = sh->maxc + 1, cells = (sh->maxr + 1) * cols;
+    /* row by row from the cell after the active one, round to it again */
+    int from = ar <= sh->maxr ? ar * cols + (ac < cols ? ac : cols - 1) : -1;
+    for (int k = 1; k <= cells; k++) {
+        int i = (from + k) % cells, r = i / cols, c = i % cols;
+        if (!sh->cells[r][c]) continue;
+        cell_display(sh, r, c, t, sizeof t);
+        for (const char *p = t; *p; p++)
+            if (!strncasecmp(p, find_s, n)) {
+                ar = sr = r;
+                ac = sc = c;
+                sel_chart = -1;
+                want_visible = 1;
+                return;
+            }
+    }
+    ui_toast("No matches found.");
+}
+
+static void on_osk_find(const char *s)
+{
+    snprintf(find_s, sizeof find_s, "%.63s", s);
+    find_next();
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -313,6 +455,8 @@ static void perform(int act, int arg)
         for (int i = 0; i < nr; i++)
             book_snap_free(rstack[i]);
         nu = nr = 0;
+        build_template(arg);
+        book_modified = 0;
         break;
     case A_OPEN: {
         char p[256];
@@ -995,6 +1139,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_RIBBON:
         ribbon_open = !ribbon_open;
         break;
+    case CMD_FIND:
+        ui_osk("Find", find_s, 0, 63, on_osk_find);
+        break;
     case CMD_TODAY:
         start_edit(1, "=TODAY()");
         break;
@@ -1229,10 +1376,7 @@ static void ribbon_draw(void)
                 gfx_line(bx + 20, y + 16, bx + 30, y + 26, RGB(68, 114, 196));
                 gfx_line(bx + 30, y + 26, bx + 42, y + 8, RGB(68, 114, 196));
             } else {
-                float p[8] = {bx + 27, y + 22, bx + 27, y + 6, bx + 41, y + 14, bx + 41, y + 28};
-                gfx_poly(p, 4, RGB(68, 114, 196));
-                float q[8] = {bx + 27, y + 22, bx + 41, y + 28, bx + 27, y + 38, bx + 13, y + 24};
-                gfx_poly(q, 4, RGB(237, 125, 49));
+                icon_pie(bx + 27, y + 21, 15);
             }
             gfx_text(0, 11, cn[i], ui_cx(0, 11, cn[i], bx, 54), y + 50, C_TEXT);
         }
@@ -1287,6 +1431,14 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 80, 24, "Clear Cells", 0, 11, 0, 1)) do_cmd(CMD_CLEAR, 0);
         x += 84;
         ui_group_label(x0, x - x0, "Clear");
+        ui_vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        if (ui_btn(x, y, 56, 56, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
+        icon_find(x + 17, y + 12, RGB(80, 80, 80));
+        gfx_text(0, 11, "Find", ui_cx(0, 11, "Find", x, 56), y + 52, C_TEXT);
+        x += 60;
+        ui_group_label(x0, x - x0, "Find");
     } else if (cur_tab == TAB_VIEW) {
         x0 = x;
         static const int zs[] = {50, 75, 100, 125, 150, 200};
@@ -1337,7 +1489,8 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
     if (ch->type == 2 && nser > 1) nser = 1;
     if (nrows < 1 || nser < 1) return;
     if (nrows > 40) nrows = 40;
-    char title[64] = "Chart Title";
+    char title[64];
+    snprintf(title, sizeof title, "%s", ch->title[0] && strncmp(ch->title, "Chart ", 6) ? ch->title : "Chart Title");
     if (nser == 1) {
         cell_display(sh, ch->r1, first, title, sizeof title);
         if (!title[0]) strcpy(title, "Chart Title");
@@ -1751,7 +1904,7 @@ static void status_draw(void)
     gfx_text(0, 11, editing ? (edit_enter ? "Enter" : "Edit") : "Ready", 8, y + 14, C_WHITE);
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     if (r1 != r2 || c1 != c2) {
-        double sum = 0;
+        double sum = 0, lo = 0, hi = 0;
         int n = 0;
         Sheet *sh = SH();
         for (int r = r1; r <= r2 && r <= sh->maxr; r++)
@@ -1760,11 +1913,14 @@ static void status_draw(void)
                     Val v = cell_value(sh, r, c);
                     if (v.t == V_NUM) {
                         sum += v.n;
+                        if (!n || v.n < lo) lo = v.n;
+                        if (!n || v.n > hi) hi = v.n;
                         n++;
                     }
                 }
         if (n) {
-            snprintf(t, sizeof t, "Average: %.10g   Count: %d   Sum: %.10g", sum / n, n, sum);
+            snprintf(t, sizeof t, "Average: %.6g   Count: %d   Min: %.6g   Max: %.6g   Sum: %.10g", sum / n, n, lo, hi,
+                     sum);
             gfx_text(0, 11, t, 70, y + 14, C_WHITE);
         }
     } else {
@@ -2178,6 +2334,9 @@ static void handle_key(const input_key_event *ev)
         case 'y':
             do_cmd(CMD_REDO, 0);
             return;
+        case 'f':
+            do_cmd(CMD_FIND, 0);
+            return;
         case 'a':
             do_cmd(CMD_SELALL, 0);
             return;
@@ -2310,11 +2469,15 @@ static void backstage_draw(void)
 {
     static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Export CSV", "Update", "Exit"};
     static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXPORTCSV, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
+    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
         int c = cmds[r];
+        if (c == CMD_NEW) {
+            bs_page = 2;
+            return;
+        }
         if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTCSV) backstage = 0;
         do_cmd(c, 0);
     }
@@ -2328,6 +2491,26 @@ static void backstage_draw(void)
         gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
         gfx_text(0, 12, "Spreadsheet for the Wii. Opens and saves .xlsx and .csv.", 175, 172, RGB(110, 110, 110));
         gfx_text(0, 12, "Made with libwiiinput, libwiiosk and libwiiupdate.", 175, 190, RGB(110, 110, 110));
+    } else if (bs_page == 2) {
+        gfx_text(0, 24, "New", 175, 50, C_GREEN);
+        float cw = (W - 175 - 3 * 14) / 3;
+        for (int i = 0; i < 4; i++) {
+            float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 170, ph = 130;
+            int hv = ui_hover(x, y, cw, ph + 22);
+            gfx_rect(x, y, cw, ph, C_WHITE);
+            for (int k = 1; k < 8; k++)
+                gfx_rect(x, y + k * 16, cw, 1, RGB(220, 220, 220));
+            for (int k = 1; k < 4; k++)
+                gfx_rect(x + k * cw / 4, y, 1, ph, RGB(220, 220, 220));
+            if (i) gfx_rect(x, y + 16, cw, 16, (templates[i].accent << 8) | 255);
+            gfx_frame(x, y, cw, ph, hv ? C_GREEN : RGB(190, 190, 190));
+            if (hv) gfx_frame(x - 1, y - 1, cw + 2, ph + 2, C_GREEN);
+            gfx_text(0, 12, templates[i].name, x, y + ph + 16, C_TEXT);
+            if (hv && ui.click) {
+                ui_consume();
+                request(A_NEW, i);
+            }
+        }
     } else if (bs_page == 1) {
         gfx_text(0, 24, "Open", 175, 50, C_GREEN);
         gfx_text(0, 12, DOC_DIR, 175, 72, RGB(110, 110, 110));
