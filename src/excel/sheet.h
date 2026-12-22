@@ -60,6 +60,16 @@ typedef struct {
     u8 type;
 } Rule;
 
+#define MAXMERGE 32
+#define MAXNOTES 32
+typedef struct {
+    s16 r1, c1, r2, c2;
+} Merge;
+typedef struct {
+    s16 r, c;
+    char text[128];
+} Note; /* a cell comment */
+
 typedef struct {
     char name[32];
     Cell *cells[MAXR][MAXC];
@@ -68,6 +78,11 @@ typedef struct {
     int nchart;
     Rule rules[MAXRULES];
     int nrule;
+    Merge merges[MAXMERGE];
+    int nmerge;
+    Note notes[MAXNOTES];
+    int nnotes;
+
 
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */
 } Sheet;

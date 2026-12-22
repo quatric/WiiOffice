@@ -380,7 +380,17 @@ static void sx_start(void *ud, const char *el, const char **a)
 {
     SX *x = ud;
     const char *l = local(el), *v;
-    if (!strcmp(l, "conditionalFormatting")) {
+    if (!strcmp(l, "mergeCell")) {
+        const char *ref = attr(a, "ref"), *colon = ref ? strchr(ref, ':') : NULL;
+        char one[16];
+        int r1, c1, r2, c2;
+        if (colon && colon - ref < 15) {
+            snprintf(one, sizeof one, "%.*s", (int)(colon - ref), ref);
+            if (ref_parse(one, &r1, &c1) == 0 && ref_parse(colon + 1, &r2, &c2) == 0 && r1 >= 0 && c1 >= 0 &&
+                r2 >= r1 && c2 >= c1 && r2 < MAXR && c2 < MAXC && x->sh->nmerge < MAXMERGE)
+                x->sh->merges[x->sh->nmerge++] = (Merge){r1, c1, r2, c2};
+        }
+    } else if (!strcmp(l, "conditionalFormatting")) {
         x->rule = -1;
         const char *ref = attr(a, "sqref");
         char one[16];
@@ -798,6 +808,66 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
 }
 
 /* ================================================================ load */
+static void load_notes(const u8 *z, long zn, Sheet *sh, const char *sheet_path)
+{
+    char relp[192];
+    const char *sl = strrchr(sheet_path, '/');
+    if (!sl) return;
+    snprintf(relp, sizeof relp, "%.*s/_rels/%s.rels", (int)(sl - sheet_path), sheet_path, sl + 1);
+    long n;
+    u8 *x = zip_extract(z, zn, relp, &n);
+    if (!x) return;
+    Rels *rl = calloc(1, sizeof *rl);
+    if (!rl) {
+        free(x);
+        return;
+    }
+    parse_xml(x, n, rel_start, noop_end, NULL, rl);
+    free(x);
+    const char *target = NULL;
+    for (int i = 0; i < rl->n; i++) {
+        size_t L = strlen(rl->r[i].type);
+        if (L >= 9 && !strcmp(rl->r[i].type + L - 9, "/comments")) target = rl->r[i].target;
+    }
+    char path[160];
+    if (target) resolve("xl/worksheets/", target, path, sizeof path);
+    u8 *cm = target ? zip_extract(z, zn, path, &n) : NULL;
+    free(rl);
+    if (!cm) return;
+    for (const char *c = (const char *)cm; (c = strstr(c, "<comment ref=\"")) && sh->nnotes < MAXNOTES;) {
+        c += 14;
+        char ref[16];
+        int k = 0, r, col, len = 0;
+        while (*c && *c != '"' && k < 15)
+            ref[k++] = *c++;
+        ref[k] = 0;
+        const char *stop = strstr(c, "</comment>");
+        if (!stop || ref_parse(ref, &r, &col) != 0 || r < 0 || col < 0 || r >= MAXR || col >= MAXC) continue;
+        Note *q = &sh->notes[sh->nnotes];
+        for (const char *t = c; t < stop && len < (int)sizeof q->text - 1;) {
+            if (!strncmp(t, "<t>", 3) || !strncmp(t, "<t ", 3)) {
+                t = strchr(t, '>') + 1;
+                while (t < stop && *t != '<' && len < (int)sizeof q->text - 1) {
+                    if (!strncmp(t, "&amp;", 5))
+                        q->text[len++] = '&', t += 5;
+                    else if (!strncmp(t, "&lt;", 4))
+                        q->text[len++] = '<', t += 4;
+                    else if (!strncmp(t, "&gt;", 4))
+                        q->text[len++] = '>', t += 4;
+                    else
+                        q->text[len++] = *t++;
+                }
+            } else
+                t++;
+        }
+        q->text[len] = 0;
+        q->r = r;
+        q->c = col;
+        sh->nnotes++;
+    }
+    free(cm);
+}
+
 int xlsx_load(const char *path)
 {
     long zn;
@@ -910,6 +980,7 @@ int xlsx_load(const char *path)
         x->nxf = nxf;
         if (!parse_xml(sd, n, sx_start, sx_end, sx_chars, x)) book_dropped++; /* the rest of a damaged sheet */
         free(sd);
+        load_notes(z, zn, sh, sp);
         if (x->drawing_rid[0]) load_charts(z, zn, sh, B.n - 1, sp, x->drawing_rid);
         for (int k = 0; k < 256; k++)
             free(x->shared[k].f);
@@ -1102,7 +1173,7 @@ int xlsx_save(const char *path)
 
     buf_s(
         &ct,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
     buf_s(
         &wbx,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
@@ -1194,6 +1265,16 @@ int xlsx_save(const char *path)
             buf_s(&sx, "</row>");
         }
         buf_s(&sx, "</sheetData>");
+        if (sh->nmerge) {
+            buf_f(&sx, "<mergeCells count=\"%d\">", sh->nmerge);
+            for (int i = 0; i < sh->nmerge; i++) {
+                char p1[16], p2[16];
+                ref_str(sh->merges[i].r1, sh->merges[i].c1, p1);
+                ref_str(sh->merges[i].r2, sh->merges[i].c2, p2);
+                buf_f(&sx, "<mergeCell ref=\"%s:%s\"/>", p1, p2);
+            }
+            buf_s(&sx, "</mergeCells>");
+        }
         for (int i = 0; i < sh->nrule; i++) {
             const Rule *q = &sh->rules[i];
             char p1[16], p2[16];
@@ -1210,14 +1291,15 @@ int xlsx_save(const char *path)
                       "<color rgb=\"FFFFEB84\"/><color rgb=\"FF63BE7B\"/></colorScale></cfRule></conditionalFormatting>",
                 i + 1);
         }
+        buf_s(&sx,
+              "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
         if (sh->nchart) {
             ndrawings++;
             drawing_of_sheet[si] = ndrawings;
             buf_s(&sx, "<drawing r:id=\"rId1\"/>");
         }
-        buf_s(
-            &sx,
-            "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/></worksheet>");
+        if (sh->nnotes) buf_s(&sx, "<legacyDrawing r:id=\"rId3\"/>");
+        buf_s(&sx, "</worksheet>");
         ok = !sx.bad && sx.b && zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
         free(sx.b);
         buf_f(
@@ -1283,7 +1365,7 @@ int xlsx_save(const char *path)
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing%d.xml\"/></Relationships>",
                 d);
             snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1);
-            ok = ok && !srel.bad && zipw_add(&zw, nm, srel.b, srel.n);
+            if (!sh->nnotes) ok = ok && !srel.bad && zipw_add(&zw, nm, srel.b, srel.n); /* else with the comments */
             buf_f(
                 &ct,
                 "<Override PartName=\"/xl/drawings/drawing%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>",
@@ -1292,6 +1374,64 @@ int xlsx_save(const char *path)
             free(drel.b);
             free(srel.b);
         }
+    }
+    for (int si = 0; si < B.n && ok; si++) { /* comments, and the shapes Excel shows them with */
+        const Sheet *sh = B.s[si];
+        if (!sh->nnotes) continue;
+        Buf cm = {0}, vm = {0}, rl = {0};
+        char nm[64];
+        buf_s(&cm, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                   "<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+                   "<authors><author>WiiExcel</author></authors><commentList>");
+        buf_s(
+            &vm,
+            "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" "
+            "xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" "
+            "o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"/>");
+        for (int i = 0; i < sh->nnotes; i++) {
+            const Note *q = &sh->notes[i];
+            char ref[16];
+            ref_str(q->r, q->c, ref);
+            buf_f(&cm, "<comment ref=\"%s\" authorId=\"0\"><text><t>", ref);
+            for (const char *t = q->text; *t; t++) {
+                char one[2] = {*t, 0};
+                buf_s(&cm, *t == '&' ? "&amp;" : *t == '<' ? "&lt;" : *t == '>' ? "&gt;" : one);
+            }
+            buf_s(&cm, "</t></text></comment>");
+            buf_f(
+                &vm,
+                "<v:shape id=\"n%d\" type=\"#_x0000_t202\" style=\"position:absolute;width:120pt;height:60pt;visibility:hidden\" "
+                "fillcolor=\"#ffffe1\"><x:ClientData ObjectType=\"Note\"><x:Row>%d</x:Row><x:Column>%d</x:Column></x:ClientData></v:shape>",
+                i + 1, q->r, q->c);
+        }
+        buf_s(&cm, "</commentList></comments>");
+        buf_s(&vm, "</xml>");
+        buf_s(&rl, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                   "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+        if (sh->nchart)
+            buf_f(
+                &rl,
+                "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing%d.xml\"/>",
+                drawing_of_sheet[si]);
+        buf_f(
+            &rl,
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments%d.xml\"/>"
+            "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing\" Target=\"../drawings/vmlDrawing%d.vml\"/>"
+            "</Relationships>",
+            si + 1, si + 1);
+        snprintf(nm, sizeof nm, "xl/comments%d.xml", si + 1);
+        ok = ok && !cm.bad && zipw_add(&zw, nm, cm.b, cm.n);
+        snprintf(nm, sizeof nm, "xl/drawings/vmlDrawing%d.vml", si + 1);
+        ok = ok && !vm.bad && zipw_add(&zw, nm, vm.b, vm.n);
+        snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1);
+        ok = ok && !rl.bad && zipw_add(&zw, nm, rl.b, rl.n);
+        buf_f(
+            &ct,
+            "<Override PartName=\"/xl/comments%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>",
+            si + 1);
+        free(cm.b);
+        free(vm.b);
+        free(rl.b);
     }
     buf_s(&wbx, "</sheets></workbook>");
     buf_f(

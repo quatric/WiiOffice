@@ -1740,6 +1740,45 @@ void adjust_for_insert(int sheet, int is_row, int at, int delta)
     }
 }
 
+/* a row or column span after one is added at (by 1) or taken from (by -1) */
+static int shift_span(s16 *lo, s16 *hi, int at, int by)
+{
+    if (by > 0) {
+        if (*lo >= at) (*lo)++;
+        if (*hi >= at) (*hi)++;
+    } else {
+        if (*lo > at) (*lo)--;
+        if (*hi >= at) (*hi)--;
+    }
+    return *hi >= *lo;
+}
+
+static void shift_extras(Sheet *sh, int is_row, int at, int by)
+{
+    int k = 0;
+    for (int i = 0; i < sh->nmerge; i++) {
+        Merge m = sh->merges[i];
+        if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by) && (m.r2 > m.r1 || m.c2 > m.c1))
+            sh->merges[k++] = m;
+    }
+    sh->nmerge = k;
+    k = 0;
+    for (int i = 0; i < sh->nrule; i++) {
+        Rule m = sh->rules[i];
+        if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by)) sh->rules[k++] = m;
+    }
+    sh->nrule = k;
+    k = 0;
+    for (int i = 0; i < sh->nnotes; i++) {
+        Note m = sh->notes[i];
+        s16 *v = is_row ? &m.r : &m.c;
+        if (by < 0 && *v == at) continue;
+        if (*v >= at) *v += by;
+        sh->notes[k++] = m;
+    }
+    sh->nnotes = k;
+}
+
 void sheet_insert(Sheet *sh, int is_row, int at)
 {
     int si = 0;
@@ -1768,6 +1807,7 @@ void sheet_insert(Sheet *sh, int is_row, int at)
         sh->colw[at] = DEF_COLW;
     }
     adjust_for_insert(si, is_row, at, 1);
+    shift_extras(sh, is_row, at, 1);
     sheet_extent(sh);
     book_touch();
 }
@@ -1798,6 +1838,7 @@ void sheet_delete(Sheet *sh, int is_row, int at)
         sh->colw[MAXC - 1] = DEF_COLW;
     }
     adjust_for_insert(si, is_row, at, -1);
+    shift_extras(sh, is_row, at, -1);
     sheet_extent(sh);
     book_touch();
 }
@@ -1865,6 +1906,10 @@ typedef struct {
     int nchart;
     Rule rules[MAXRULES];
     int nrule;
+    Merge merges[MAXMERGE];
+    int nmerge;
+    Note notes[MAXNOTES];
+    int nnotes;
     SnapCell *cells;
     int ncells;
 } SnapSheet;
@@ -1894,6 +1939,10 @@ BookSnap *book_snap(void)
         d->nchart = sh->nchart;
         memcpy(d->rules, sh->rules, sizeof d->rules);
         d->nrule = sh->nrule;
+        memcpy(d->merges, sh->merges, sizeof d->merges);
+        d->nmerge = sh->nmerge;
+        memcpy(d->notes, sh->notes, sizeof d->notes);
+        d->nnotes = sh->nnotes;
         int cnt = 0;
         for (int r = 0; r <= sh->maxr; r++)
             for (int c = 0; c <= sh->maxc; c++)
@@ -1937,6 +1986,10 @@ void book_snap_restore(BookSnap *b)
         sh->nchart = d->nchart;
         memcpy(sh->rules, d->rules, sizeof sh->rules);
         sh->nrule = d->nrule;
+        memcpy(sh->merges, d->merges, sizeof sh->merges);
+        sh->nmerge = d->nmerge;
+        memcpy(sh->notes, d->notes, sizeof sh->notes);
+        sh->nnotes = d->nnotes;
         for (int k = 0; k < d->ncells; k++) {
             SnapCell *sc = &d->cells[k];
             Cell *x = sheet_cell(sh, sc->r, sc->c, 1);

@@ -102,6 +102,8 @@ enum {
     CMD_SELCOL,
     CMD_SELROW,
     CMD_RULE,
+    CMD_MERGE,
+    CMD_NOTE,
     CMD_FREEZE,
     CMD_SERIES,
     CMD_DEDUPE,
@@ -156,6 +158,25 @@ static int grid_w(void)
 static int grid_h(void)
 {
     return gfx_h() - STATUS_H - TABS_H - grid_y0();
+}
+
+/* the merged block a cell lies in */
+static const Merge *merge_at(int r, int c)
+{
+    Sheet *sh = SH();
+    for (int i = 0; i < sh->nmerge; i++) {
+        const Merge *m = &sh->merges[i];
+        if (r >= m->r1 && r <= m->r2 && c >= m->c1 && c <= m->c2) return m;
+    }
+    return NULL;
+}
+
+static Note *note_at(int r, int c)
+{
+    Sheet *sh = SH();
+    for (int i = 0; i < sh->nnotes; i++)
+        if (sh->notes[i].r == r && sh->notes[i].c == c) return &sh->notes[i];
+    return NULL;
 }
 
 static int rmin(void)
@@ -477,6 +498,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+PgUp / PgDn", "Previous, next sheet"},
     {"Shift+F11", "New sheet"},
     {"F2", "Edit cell"},
+    {"Shift+F2", "Comment"},
+    {"Ctrl+M", "Merge or split cells"},
     {"Enter / Tab", "Move down, right"},
     {"Ctrl+arrows", "Jump to the edge"},
     {"Shift+arrows", "Select"},
@@ -723,6 +746,30 @@ static const char *ac_rest(void)
     return NULL;
 }
 
+static void merge_cells(void);
+static void on_osk_note(const char *t)
+{
+    Sheet *sh = SH();
+    Note *q = note_at(ar, ac);
+    ckpt();
+    q = note_at(ar, ac);
+    if (!t[0]) {
+        if (q) *q = sh->notes[--sh->nnotes];
+    } else {
+        if (!q) {
+            if (sh->nnotes >= MAXNOTES) {
+                ui_toast("This sheet has all the comments it can hold.");
+                return;
+            }
+            q = &sh->notes[sh->nnotes++];
+            q->r = ar;
+            q->c = ac;
+        }
+        snprintf(q->text, sizeof q->text, "%s", t);
+    }
+    book_touch();
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -849,6 +896,11 @@ static void start_edit(int enter_mode, const char *initial)
 }
 static void move_active(int dr, int dc, int extend)
 {
+    const Merge *m = merge_at(ar, ac);
+    if (m && !extend) { /* leave a merged block from its far side */
+        if (dr > 0) ar = m->r2;
+        if (dc > 0) ac = m->c2;
+    }
     ar += dr;
     ac += dc;
     if (ar < 0) ar = 0;
@@ -936,6 +988,32 @@ static void st_align(CStyle *s, int a)
 {
     s->align = a;
 }
+
+static void merge_cells(void)
+{
+    Sheet *sh = SH();
+    const Merge *m = merge_at(ar, ac);
+    ckpt();
+    if (m) { /* apart again */
+        int i = (int)(m - sh->merges);
+        sh->merges[i] = sh->merges[--sh->nmerge];
+        sr = ar, sc = ac;
+    } else if (rmin() == rmax() && cmin() == cmax())
+        ui_toast("Select the cells to merge first.");
+    else if (sh->nmerge >= MAXMERGE)
+        ui_toast("This sheet has all the merged cells it can hold.");
+    else {
+        Merge n = {rmin(), cmin(), rmax(), cmax()};
+        for (int r = n.r1; r <= n.r2; r++)
+            for (int c = n.c1; c <= n.c2; c++)
+                if (r != n.r1 || c != n.c1) sheet_clear_cell(sh, r, c);
+        sh->merges[sh->nmerge++] = n;
+        ar = n.r1, ac = n.c1, sr = n.r2, sc = n.c2;
+        apply_style(st_align, AL_CENTER, 0);
+    }
+    book_touch();
+}
+
 static void st_numfmt(CStyle *s, int a)
 {
     s->numfmt = a;
@@ -1537,6 +1615,14 @@ static void do_cmd(int cmd, int arg)
         book_touch();
         break;
     }
+    case CMD_MERGE:
+        merge_cells();
+        break;
+    case CMD_NOTE: {
+        Note *q = note_at(ar, ac);
+        ui_osk("Comment (empty to delete)", q ? q->text : "", 0, 126, on_osk_note);
+        break;
+    }
     case CMD_SERIES:
         fill_series();
         break;
@@ -1722,8 +1808,9 @@ static void ribbon_draw(void)
             }
         }
         (void)al;
-        if (ui_btn(x, y + 28, 78, 24, "Wrap Text", 0, 10, cs.flags & S_WRAP, 1)) do_cmd(CMD_WRAP, 0);
-        x += 82;
+        if (ui_btn(x, y + 28, 40, 24, "Wrap", 0, 10, cs.flags & S_WRAP, 1)) do_cmd(CMD_WRAP, 0);
+        if (ui_btn(x + 41, y + 28, 40, 24, "Merge", 0, 10, merge_at(ar, ac) != NULL, 1)) do_cmd(CMD_MERGE, 0);
+        x += 84;
         ui_group_label(x0, x - x0, "Alignment");
         ui_vsep(x, y, 62);
         x += 4;
@@ -1857,6 +1944,10 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 38, 80, 18, "Clear Colours", 0, 10, 0, 1)) do_cmd(CMD_RULE, -1);
         x += 84;
         ui_group_label(x0, x - x0, "Conditional");
+        ui_vsep(x, y, 62);
+        x += 4;
+        if (ui_btn(x, y, 66, 52, "Comment", 0, 11, note_at(ar, ac) != NULL, 1)) do_cmd(CMD_NOTE, 0);
+        x += 68;
         ui_vsep(x, y, 62);
         x += 6;
         x0 = x;
@@ -2200,6 +2291,33 @@ static void draw_grid(void)
     }
     if (FR) gfx_rect(gx0, cell_sy(FR - 1) + rh(FR - 1) - 1, gw, 2, RGB(90, 90, 90));
     if (FC) gfx_rect(cell_sx(FC - 1) + cw(FC - 1) - 1, gy0, 2, gh, RGB(90, 90, 90));
+    for (int i = 0; i < sh->nmerge; i++) {
+        const Merge *m = &sh->merges[i];
+        if (!row_shown(m->r1) || !col_shown(m->c1)) continue;
+        float mx0 = cell_sx(m->c1), my0 = cell_sy(m->r1);
+        float mw = cell_sx(m->c2) + cw(m->c2) - mx0, mh = cell_sy(m->r2) + rh(m->r2) - my0;
+        Cell *cell = sh->cells[m->r1][m->c1];
+        CStyle st = style_get(cell ? cell->style : 0);
+        gfx_rect(mx0 + 1, my0 + 1, mw - 1, mh - 1, st.hasfill ? (st.fill << 8) | 255 : C_WHITE);
+        if (st.border) gfx_frame(mx0, my0, mw, mh, RGB(0, 0, 0));
+        if (!cell) continue;
+        char t[128];
+        Val v = cell_value(sh, m->r1, m->c1);
+        val_text(&v, st.numfmt, t, sizeof t);
+        int face = FACE(0, st.flags & S_B, st.flags & S_I);
+        float tw = gfx_text_w(face, fpx, t);
+        float tx = st.align == AL_CENTER ? mx0 + (mw - tw) / 2 : st.align == AL_RIGHT ? mx0 + mw - 3 - tw : mx0 + 3;
+        gfx_clip(fmaxf(mx0, gx0), my0, fminf(mw, gx0 + gw - mx0), mh);
+        gfx_text(face, fpx, t, tx, my0 + mh / 2 + fpx * 0.36f, st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
+        gfx_clip(gx0, gy0, gw, gh);
+    }
+    for (int i = 0; i < sh->nnotes; i++) { /* a red corner marks a comment */
+        const Note *q = &sh->notes[i];
+        if (!row_shown(q->r) || !col_shown(q->c)) continue;
+        float nx = cell_sx(q->c) + cw(q->c), ny = cell_sy(q->r);
+        for (int k = 0; k < 7; k++)
+            gfx_rect(nx - 7 + k, ny + k, 7 - k, 1, RGB(214, 40, 40));
+    }
     /* charts */
     for (int i = 0; i < sh->nchart; i++) {
         Chart *ch = &sh->charts[i];
@@ -2212,7 +2330,7 @@ static void draw_grid(void)
     float sx1 = cell_sx(c1), sy1 = cell_sy(r1), sx2 = cell_sx(c2) + cw(c2), sy2 = cell_sy(r2) + rh(r2);
     if (!row_shown(r1)) sy1 = gy0 - 4000;
     if (!col_shown(c1)) sx1 = gx0 - 4000;
-    if (r1 != r2 || c1 != c2) {
+    if ((r1 != r2 || c1 != c2) && !merge_at(ar, ac)) { /* a merged block is one cell */
         gfx_rect(sx1, sy1, sx2 - sx1, sy2 - sy1, COL(33, 115, 70, 36));
         if (row_shown(ar) && col_shown(ac)) {
             float ax = cell_sx(ac), ay = cell_sy(ar);
@@ -2237,6 +2355,16 @@ static void draw_grid(void)
         gfx_frame(sx1 + 1, sy1 + 1, sx2 - sx1 - 2, sy2 - sy1 - 2, C_GREEN);
         gfx_frame(sx1 - 1, sy1 - 1, sx2 - sx1 + 2, sy2 - sy1 + 2, C_GREEN);
         gfx_rect(sx2 - 3, sy2 - 3, 6, 6, C_GREEN);
+    }
+    const Note *q = note_at(ar, ac);
+    if (q && !editing && row_shown(ar) && col_shown(ac)) {
+        float bx = cell_sx(ac) + cw(ac) + 6, by = cell_sy(ar), bw = fminf(gfx_text_w(0, 13, q->text) + 14, 330);
+        if (bx + bw > gx0 + gw) bx = cell_sx(ac) - bw - 6;
+        gfx_rect(bx, by, bw, 24, RGB(255, 255, 225));
+        gfx_frame(bx, by, bw, 24, RGB(90, 90, 90));
+        gfx_clip((int)bx, (int)by, (int)bw - 2, 24);
+        gfx_text(0, 13, q->text, bx + 7, by + 17, RGB(0, 0, 0));
+        gfx_clip(gx0, gy0, gw, gh);
     }
     /* in-cell editor */
     if (editing && row_shown(ar) && col_shown(ac)) {
@@ -2848,6 +2976,9 @@ static void handle_key(const input_key_event *ev)
         case 'h':
             do_cmd(CMD_REPLACE, 0);
             return;
+        case 'm':
+            do_cmd(CMD_MERGE, 0);
+            return;
         case 'g':
             do_cmd(CMD_GOTO, 0);
             return;
@@ -2969,6 +3100,10 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x3F:
     case 0x3B: {
+        if (shift && ev->code == 0x3B) { /* Shift+F2: comment */
+            do_cmd(CMD_NOTE, 0);
+            return;
+        }
         char cur[600];
         if (cell_too_long(ar, ac)) return;
         cell_input_text(SH(), ar, ac, cur, sizeof cur);
@@ -3163,6 +3298,10 @@ int main(int argc, char **argv)
             top_row -= ui.wheel * 3;
             if (top_row < 0) top_row = 0;
             if (top_row > MAXR - 2) top_row = MAXR - 2;
+        }
+        if (ar == sr && ac == sc && !editing) {
+            const Merge *m = merge_at(ar, ac);
+            if (m) ar = m->r1, ac = m->c1, sr = m->r2, sc = m->c2;
         }
         if (top_row < FR) top_row = FR;
         if (left_col < FC) left_col = FC;
