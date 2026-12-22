@@ -102,6 +102,8 @@ static int para_reserve(Para *p, int need)
 static void para_copy_props(Para *d, const Para *s)
 {
     d->align = s->align;
+    d->tbl = s->tbl;
+
     d->style = s->style;
     d->list = s->list;
     d->before = s->before;
@@ -199,11 +201,92 @@ static float adv_at(const Para *p, int i, float xcur)
     return gfx_adv_em(fmt_face(f), c) * fmt_pt(f);
 }
 
+/* the cells of a table row side by side, each wrapping in its own width */
+static void table_break(Para *p, float avail)
+{
+    float cw = avail / p->tbl, inner = cw - 2 * CELL_PAD, tallest = 0;
+    int at = 0;
+    p->nln = 0;
+    for (int col = 0; col < p->tbl && at <= p->len; col++) {
+        int end = at;
+        while (end < p->len && (p->t[end] != '\t' || col == p->tbl - 1))
+            end++;
+        float yoff = CELL_PAD;
+        int start = at, hard;
+        do {
+            float x = 0, asc = 0, desc = 0;
+            int i = start, brk = -1;
+            hard = 0;
+            for (; i < end; i++) {
+                if (p->t[i] == '\n') {
+                    i++;
+                    hard = 1;
+                    break;
+                }
+                float w = adv_at(p, i, x);
+                if (x + w > inner && i > start && p->t[i] != ' ') {
+                    if (brk > start) i = brk;
+                    break;
+                }
+                x += w;
+                if (p->t[i] == ' ') brk = i + 1;
+            }
+            float wvis = 0;
+            for (int k = start; k < i; k++) {
+                Fmt f = fmt_of(p->f[k]);
+                int face = fmt_face(f);
+                float pt = fmt_pt(f);
+                float ka = gfx_ascent_em(face) * pt, kd = gfx_descent_em(face) * pt;
+                if (ka > asc) asc = ka;
+                if (kd > desc) desc = kd;
+                if (p->t[k] != '\n') wvis += adv_at(p, k, wvis);
+            }
+            if (asc == 0) {
+                Fmt f = start > 0 && start <= p->len ? fmt_of(p->f[start - 1]) : fmt_default();
+                asc = gfx_ascent_em(fmt_face(f)) * fmt_pt(f);
+                desc = gfx_descent_em(fmt_face(f)) * fmt_pt(f);
+            }
+            if (p->nln + 1 > p->lncap) {
+                int nc = p->lncap ? p->lncap * 2 : 8;
+                Ln *l = realloc(p->ln, nc * sizeof(Ln));
+                if (!l) return;
+                p->ln = l;
+                p->lncap = nc;
+            }
+            Ln *l = &p->ln[p->nln++];
+            float space = inner - wvis;
+            if (space < 0) space = 0;
+            *l = (Ln){start,
+                      hard ? i - 1 : i,
+                      wvis,
+                      (asc + desc) * LINE_MULT,
+                      asc * LINE_MULT,
+                      col * cw + CELL_PAD +
+                          (p->align == AL_CENTER  ? space / 2
+                           : p->align == AL_RIGHT ? space
+                                                  : 0),
+                      0,
+                      yoff,
+                      (u8)col};
+            yoff += l->h;
+            start = i;
+        } while (start < end || hard);
+        if (yoff + CELL_PAD > tallest) tallest = yoff + CELL_PAD;
+        at = end + 1;
+    }
+    p->rowh = tallest;
+    p->dirty = 0;
+}
+
 static void para_break(Para *p)
 {
     float avail = PG.w - PG.ml - PG.mr - para_indent(p);
     if (avail < 20) avail = 20;
     p->nln = 0;
+    if (p->tbl) {
+        table_break(p, avail);
+        return;
+    }
     if (p->pic) {
         float k = p->pw > avail ? avail / p->pw : 1, high = (PG.h - PG.mt - PG.mb);
         if (p->ph * k > high) k = high / p->ph;
@@ -314,6 +397,16 @@ void doc_layout(void)
             page++;
             y = 0;
         }
+        if (p->tbl) { /* a row stays on one page */
+            if (y + p->rowh > contentH + 0.01f && y > 0) {
+                page++;
+                y = 0;
+            }
+            for (int li = 0; li < p->nln; li++)
+                p->ln[li].absy = page * (PG.h + PAGE_GAP) + PG.mt + y + p->ln[li].yoff;
+            y += p->rowh;
+            continue;
+        }
         if (y > 0) y += p->before;
         for (int li = 0; li < p->nln; li++) {
             Ln *l = &p->ln[li];
@@ -350,6 +443,7 @@ static int find_ln(const Para *p, int idx)
 {
     for (int i = 0; i < p->nln; i++) {
         int last = i == p->nln - 1;
+        if (p->tbl && !last && idx == p->ln[i].end && p->ln[i + 1].col != p->ln[i].col) return i;
         if (idx < p->ln[i].end || last) return i;
         if (idx == p->ln[i].end && p->ln[i].end < p->len && p->t[idx - 1] == '\n') continue;
     }
@@ -385,8 +479,16 @@ Pos view_to_pos(float x, float absy)
     Para *p = &D.p[lo];
     if (!p->nln) return r;
     int li = 0;
-    for (int i = 0; i < p->nln; i++)
-        if (p->ln[i].absy <= absy) li = i;
+    if (p->tbl) {
+        float cw = (PG.w - PG.ml - PG.mr) / p->tbl;
+        int col = (int)((x - PG.ml) / cw);
+        col = col < 0 ? 0 : col >= p->tbl ? p->tbl - 1 : col;
+        li = p->nln - 1;
+        for (int i = 0, found = 0; i < p->nln; i++)
+            if (p->ln[i].col == col && (!found || p->ln[i].absy <= absy)) li = i, found = 1;
+    } else
+        for (int i = 0; i < p->nln; i++)
+            if (p->ln[i].absy <= absy) li = i;
     Ln *l = &p->ln[li];
     float cx = PG.ml + para_indent(p) + l->x;
     int idx = l->start;
@@ -632,6 +734,14 @@ static int raw_delete_range(Pos a, Pos b)
 {
     if (a.p == b.p) {
         Para *p = &D.p[a.p];
+        if (p->tbl) {
+            int k = a.i;
+            for (int i = a.i; i < p->len; i++)
+                if (i >= b.i || p->t[i] == '\t') p->t[k] = p->t[i], p->f[k] = p->f[i], k++;
+            p->len = k;
+            touch(a.p);
+            return 1;
+        }
         memmove(p->t + a.i, p->t + b.i, (p->len - b.i) * 4);
         memmove(p->f + a.i, p->f + b.i, (p->len - b.i) * 2);
         p->len -= b.i - a.i;
@@ -709,6 +819,19 @@ void ed_backspace(void)
         ed_delete_sel();
         return;
     }
+    if (!D.p[caret.p].tbl && caret.i == 0 && caret.p > 0 && D.p[caret.p - 1].tbl) {
+        /* an empty line under a table goes; text does not join the last row */
+        if (!D.p[caret.p].len && caret.p + 1 < D.n) doc_del_para(caret.p), doc_modified = 1;
+        caret.p--;
+        caret.i = D.p[caret.p].len;
+        anchor = caret;
+        doc_layout();
+        return;
+    }
+    if (D.p[caret.p].tbl && (caret.i == 0 || D.p[caret.p].t[caret.i - 1] == '\t')) {
+        ed_move(MV_LEFT, 0); /* never through a cell wall */
+        return;
+    }
     if (D.p[caret.p].pic) { /* the picture goes, its empty line stays */
         D.p[caret.p].pic = 0;
         D.p[caret.p].dirty = 1;
@@ -733,6 +856,8 @@ void ed_delete(void)
         return;
     }
     Para *p = &D.p[caret.p];
+    if (p->tbl && (caret.i >= p->len || p->t[caret.i] == '\t')) return;
+    if (!p->tbl && caret.i >= p->len && p->len && caret.p + 1 < D.n && D.p[caret.p + 1].tbl) return;
     if (p->pic) {
         p->pic = 0;
         p->dirty = 1;
@@ -1231,11 +1356,113 @@ void ed_autocorrect(void)
     int at = start;
     while (at > 0 && p->t[at - 1] == ' ')
         at--;
-    int first = at == 0 || p->t[at - 1] == '.' || p->t[at - 1] == '!' || p->t[at - 1] == '?';
+    int first = at == 0 || p->t[at - 1] == '\t' || p->t[at - 1] == '\n' || p->t[at - 1] == '.' || p->t[at - 1] == '!' ||
+                p->t[at - 1] == '?';
     if (first && last != '(' && p->t[start] >= 'a' && p->t[start] <= 'z') {
         p->t[start] -= 32;
         touch(caret.p);
     }
+}
+
+static void make_row(int at, int cols)
+{
+    Para *p = &D.p[at];
+    if (!para_reserve(p, cols + 1)) return;
+    u16 f = fmt_intern(fmt_default());
+    for (int k = 0; k < cols - 1; k++)
+        p->t[k] = '\t', p->f[k] = f;
+    p->len = cols - 1;
+    p->tbl = cols;
+    p->list = p->pic = p->style = p->align = 0;
+    p->before = p->after = 0;
+    p->dirty = 1;
+}
+
+void ed_insert_table(int rows, int cols)
+{
+    ed_delete_sel();
+    if (D.p[caret.p].tbl) return;
+    if (D.p[caret.p].len || D.p[caret.p].pic) ed_newline();
+    int at = caret.p;
+    for (int r = 0; r < rows; r++)
+        if (!doc_ins_para(at + r)) return;
+    for (int r = 0; r < rows; r++)
+        make_row(at + r, cols);
+    D.p[at + rows].dirty = 1;
+    caret.p = at;
+    caret.i = 0;
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+}
+
+void ed_table_row(int add)
+{
+    int cols = D.p[caret.p].tbl;
+    if (!cols) return;
+    if (add) {
+        if (!doc_ins_para(caret.p + 1)) return;
+        make_row(caret.p + 1, cols);
+        caret.p++;
+    } else {
+        if (D.n < 2) return;
+        doc_del_para(caret.p);
+        if (caret.p >= D.n) caret.p = D.n - 1;
+    }
+    caret.i = 0;
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+}
+
+void ed_table_remove(void)
+{
+    int a = caret.p, b = caret.p;
+    if (!D.p[a].tbl) return;
+    while (a > 0 && D.p[a - 1].tbl)
+        a--;
+    while (b + 1 < D.n && D.p[b + 1].tbl)
+        b++;
+    for (int k = b; k >= a && D.n > 1; k--)
+        doc_del_para(k);
+    if (D.n == 1 && D.p[0].tbl) D.p[0].tbl = 0, D.p[0].len = 0, D.p[0].dirty = 1;
+    caret.p = a < D.n ? a : D.n - 1;
+    caret.i = 0;
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+}
+
+void ed_table_tab(int back)
+{
+    Para *p = &D.p[caret.p];
+    if (!p->tbl) return;
+    if (back) {
+        int i = caret.i - 1;
+        while (i >= 0 && p->t[i] != '\t')
+            i--; /* the wall on the left */
+        if (i < 0) {
+            if (caret.p == 0 || !D.p[caret.p - 1].tbl) return;
+            caret.p--;
+            i = D.p[caret.p].len + 1;
+        }
+        for (i--; i > 0 && D.p[caret.p].t[i - 1] != '\t'; i--) {
+        }
+        caret.i = i < 0 ? 0 : i;
+    } else {
+        int i = caret.i;
+        while (i < p->len && p->t[i] != '\t')
+            i++;
+        if (i < p->len)
+            caret.i = i + 1;
+        else if (caret.p + 1 < D.n && D.p[caret.p + 1].tbl)
+            caret.p++, caret.i = 0;
+        else {
+            ed_table_row(1);
+            return;
+        }
+    }
+    anchor = caret;
 }
 
 void ed_set_pagenum(int on)

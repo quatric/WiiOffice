@@ -106,6 +106,11 @@ enum {
     CMD_PICSIZE,
     CMD_HEADER,
     CMD_AUTOCORR,
+    CMD_TABLEMENU,
+    CMD_TABLE,
+    CMD_ROWADD,
+    CMD_ROWDEL,
+    CMD_TABLEDEL,
     CMD_PAGESIZE,
     CMD_ORIENT,
     CMD_ZOOM,
@@ -524,6 +529,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl++ / -", "Zoom in, out"},
     {"Ctrl+Q", "Exit"},
     {"Insert > Picture", "PNG or JPEG from /WiiWord"},
+    {"Tab, in a table", "Next cell, or a new row"},
     {"F1", "This list"},
 };
 #define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
@@ -932,6 +938,34 @@ static void do_cmd(int cmd, int arg)
         if (!n && !D.p[caret.p].pic) set_toast("Put .png or .jpg pictures in the /WiiWord folder.");
         break;
     }
+    case CMD_TABLEMENU: {
+        static const char *sizes[4] = {"2 x 2", "3 columns, 3 rows", "4 columns, 4 rows", "5 columns, 8 rows"};
+        static const int code[4] = {202, 303, 404, 805};
+        popup_close();
+        if (D.p[caret.p].tbl) {
+            popup_add("Insert row below", CMD_ROWADD, 0, 0xFFFFFFFF, 0);
+            popup_add("Delete row", CMD_ROWDEL, 0, 0xFFFFFFFF, 0);
+            popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
+        } else
+            for (int i = 0; i < 4; i++)
+                popup_add(sizes[i], CMD_TABLE, code[i], 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_TABLE:
+        ck(0);
+        ed_insert_table(arg / 100, arg % 100);
+        want_scroll = 1;
+        break;
+    case CMD_ROWADD:
+    case CMD_ROWDEL:
+        ck(0);
+        ed_table_row(cmd == CMD_ROWADD);
+        want_scroll = 1;
+        break;
+    case CMD_TABLEDEL:
+        ck(0);
+        ed_table_remove();
+        break;
     case CMD_PICTURE:
         add_picture(arg);
         break;
@@ -1161,7 +1195,12 @@ static void ribbon_draw(void)
             py_ = TITLE_H + TAB_H + 2;
         }
         if (btn(x + 62, y, 60, 56, "Header", 0, 11, PG.header[0] != 0, 1)) do_cmd(CMD_HEADER, 0);
-        x += 124;
+        if (btn(x + 124, y, 60, 56, "Table", 0, 11, 0, 1)) {
+            do_cmd(CMD_TABLEMENU, 0);
+            px_ = x + 124;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+        x += 186;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
@@ -1448,6 +1487,14 @@ static void doc_draw(void)
         Para *p = &D.p[pi];
         if (!p->nln) continue;
         if (sy(p->ln[0].absy) > vy + vh) break;
+        if (p->tbl) {
+            float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
+            float left = pl + PG.ml * zoom, cw = (PG.w - PG.ml - PG.mr) / p->tbl * zoom;
+            gfx_rect(left, top, cw * p->tbl, 1, RGB(110, 110, 110));
+            gfx_rect(left, top + high, cw * p->tbl, 1, RGB(110, 110, 110));
+            for (int k = 0; k <= p->tbl; k++)
+                gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
+        }
         for (int li = 0; li < p->nln; li++)
             draw_line(pi, p, li, pl, sa, sb, has_sel);
     }
@@ -1849,7 +1896,7 @@ static void handle_key(const input_key_event *ev)
         if (ctrl) {
             ck(0);
             ed_pagebreak();
-        } else if (shift) {
+        } else if (shift || D.p[caret.p].tbl) {
             ck(1);
             ed_insert_cp('\n');
         } else {
@@ -1874,6 +1921,12 @@ static void handle_key(const input_key_event *ev)
         ed_delete();
         return;
     case 0x2B:
+        if (D.p[caret.p].tbl) {
+            ck(0);
+            ed_table_tab(shift);
+            want_scroll = 1;
+            return;
+        }
         ck(1);
         ed_insert_cp('\t');
         return;

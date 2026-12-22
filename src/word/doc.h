@@ -21,6 +21,9 @@ enum { AL_LEFT, AL_CENTER, AL_RIGHT, AL_JUSTIFY };
 typedef struct {
     int start, end;
     float w, h, asc, x, absy;
+    float yoff; /* in a table row, how far below the row's top */
+    u8 col;     /* and which cell the line is in */
+
 } Ln;
 
 typedef struct {
@@ -28,8 +31,11 @@ typedef struct {
     u16 *f;
     int len, cap;
     u8 align, style, list, pagebreak;
-    u8 pic;       /* 1 + picture number when the paragraph is a picture */
-    float pw, ph; /* its size in points */
+    u8 pic; /* 1 + picture number when the paragraph is a picture */
+    float pw, ph;
+    u8 tbl;     /* a table row of this many cells, separated by tabs */
+    float rowh; /* its height, set by layout */
+                /* its size in points */
     float before, after;
     Ln *ln;
     int nln, lncap;
@@ -123,7 +129,12 @@ extern int doc_npics;
 int pic_add(u8 *data, long n);                 /* takes the memory; 0 when full */
 void ed_insert_pic(int pic, float w, float h); /* a paragraph of its own */
 void ed_pic_scale(float k);
-void ed_autocorrect(void); /* tidy the word just finished */
+void ed_autocorrect(void);
+#define CELL_PAD 4.0f
+void ed_insert_table(int rows, int cols);
+void ed_table_tab(int back); /* to the next or previous cell, growing the table */
+void ed_table_row(int add);  /* a row below this one, or this one gone */
+void ed_table_remove(void);  /* tidy the word just finished */
 void ed_set_margins(float t, float b, float l, float r);
 void ed_set_page(float w, float h);
 

@@ -293,6 +293,7 @@ static void zip_finish(Buf *out, ZEnt *ents, int ne)
 typedef struct {
     int in_body, in_ppr, in_rpr, in_r, in_t, in_tbl;
     int first_para, cell_idx;
+    int row_new, cell_pars;
     Fmt base, rf;
     int style, align, list, pbbefore;
     int depth_skip;     /* inside w:instrText / drawing etc. */
@@ -427,9 +428,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
     if (!strcmp(el, "w:tr")) {
         s->cell_idx = 0;
+        s->row_new = 1;
+        s->cell_pars = 0;
         return;
     }
     if (!strcmp(el, "w:tc")) {
+        s->cell_pars = 0;
         if (s->cell_idx > 0) {
             curfmt = s->base;
             ed_insert_cp('\t');
@@ -438,7 +442,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
     if (!strcmp(el, "w:p")) {
         /* paragraphs inside a table cell after the first cell continue the row's line */
-        if (!s->first_para && !(s->in_tbl && s->cell_idx > 0)) {
+        if (s->in_tbl && !s->row_new) { /* one paragraph holds a whole row */
+            if (s->cell_pars++) {
+                curfmt = s->base;
+                ed_insert_cp('\n');
+            }
+        } else if (!s->first_para) {
             ed_newline();
             Para *np = &D.p[caret.p];
             np->style = ST_NORMAL;
@@ -447,6 +456,11 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->before = 0;
             np->after = 8;
             np->pagebreak = 0;
+            np->tbl = 0;
+        }
+        if (s->in_tbl && s->row_new) {
+            s->row_new = 0;
+            s->cell_pars = 1;
         }
         s->first_para = 0;
         s->style = ST_NORMAL;
@@ -587,6 +601,11 @@ static void XMLCALL on_end(void *ud, const char *el)
         return;
     }
     if (!strcmp(el, "w:tr")) {
+        if (s->in_tbl == 1 && s->cell_idx > 0) {
+            D.p[caret.p].tbl = s->cell_idx > 63 ? 63 : s->cell_idx;
+            D.p[caret.p].before = D.p[caret.p].after = 0;
+            D.p[caret.p].dirty = 1;
+        }
         s->cell_idx = 0;
         return;
     }
@@ -661,6 +680,14 @@ int docx_load(const char *path)
     int ok = XML_Parse(p, (char *)xml, xn, 1) != XML_STATUS_ERROR;
     XML_ParserFree(p);
     free(rels);
+    if (D.p[D.n - 1].tbl) { /* somewhere to type after a table */
+        caret.p = D.n - 1;
+        caret.i = D.p[caret.p].len;
+        anchor = caret;
+        ed_newline();
+        D.p[caret.p].tbl = 0;
+        D.p[caret.p].len = 0;
+    }
     free(s.text.b);
     free(numxml);
     {
@@ -805,7 +832,7 @@ static void write_pic(Buf *b, const Para *p)
     buf_s(b, t);
 }
 
-static void write_para(Buf *b, const Para *p)
+static void write_para(Buf *b, const Para *p, int from, int to)
 {
     char t[160];
     buf_s(b, "<w:p><w:pPr>");
@@ -828,11 +855,11 @@ static void write_para(Buf *b, const Para *p)
         buf_s(b, t);
     }
     buf_s(b, "</w:pPr>");
-    int i = 0;
-    while (i < p->len) {
+    int i = from;
+    while (i < to) {
         u16 fid = p->f[i];
         int j = i;
-        while (j < p->len && p->f[j] == fid)
+        while (j < to && p->f[j] == fid)
             j++;
         Fmt f = fmt_of(fid);
         /* split the run at tabs and soft breaks */
@@ -867,6 +894,44 @@ static void write_para(Buf *b, const Para *p)
     buf_s(b, "</w:p>");
 }
 
+/* the rows that follow each other with the same number of cells */
+static int write_table(Buf *b, int first)
+{
+    int cols = D.p[first].tbl, i = first;
+    char t[96];
+    int wide = (int)((PG.w - PG.ml - PG.mr) * 20 / cols);
+    buf_s(b, "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>");
+    static const char *side[] = {"top", "left", "bottom", "right", "insideH", "insideV"};
+    for (int k = 0; k < 6; k++) {
+        snprintf(t, sizeof t, "<w:%s w:val=\"single\" w:sz=\"4\" w:color=\"808080\"/>", side[k]);
+        buf_s(b, t);
+    }
+    buf_s(b, "</w:tblBorders></w:tblPr><w:tblGrid>");
+    for (int k = 0; k < cols; k++) {
+        snprintf(t, sizeof t, "<w:gridCol w:w=\"%d\"/>", wide);
+        buf_s(b, t);
+    }
+    buf_s(b, "</w:tblGrid>");
+    for (; i < D.n && D.p[i].tbl == cols; i++) {
+        const Para *p = &D.p[i];
+        int at = 0;
+        buf_s(b, "<w:tr>");
+        for (int k = 0; k < cols; k++) {
+            int end = at < p->len ? at : p->len;
+            while (end < p->len && (p->t[end] != '\t' || k == cols - 1))
+                end++;
+            snprintf(t, sizeof t, "<w:tc><w:tcPr><w:tcW w:w=\"%d\" w:type=\"dxa\"/></w:tcPr>", wide);
+            buf_s(b, t);
+            write_para(b, p, at < p->len ? at : p->len, end);
+            buf_s(b, "</w:tc>");
+            at = end + 1;
+        }
+        buf_s(b, "</w:tr>");
+    }
+    buf_s(b, "</w:tbl>");
+    return i;
+}
+
 static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
                         "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
                         "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"";
@@ -880,8 +945,14 @@ int docx_save(const char *path)
     buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
     buf_s(&doc, NS);
     buf_s(&doc, "><w:body>");
-    for (int i = 0; i < D.n; i++)
-        write_para(&doc, &D.p[i]);
+    for (int i = 0; i < D.n;) {
+        if (D.p[i].tbl)
+            i = write_table(&doc, i);
+        else {
+            write_para(&doc, &D.p[i], 0, D.p[i].len);
+            i++;
+        }
+    }
     snprintf(
         t, sizeof t,
         "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
