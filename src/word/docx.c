@@ -298,6 +298,10 @@ typedef struct {
     int depth_skip;     /* inside w:instrText / drawing etc. */
     const char *numxml; /* word/numbering.xml, for bullet vs. numbered lists */
     Buf text;
+    const u8 *zip; /* the whole file, for the pictures in it */
+    long zipn;
+    const char *rels; /* word/_rels/document.xml.rels */
+    long ext_cx, ext_cy;
 } RS;
 
 static const char *attr(const char **a, const char *name)
@@ -356,6 +360,49 @@ static int onoff(const char **a)
     return !(v && (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off") || !strcmp(v, "none")));
 }
 
+/* the picture that relationship points at, put into the document */
+static void load_pic(RS *s, const char *rid)
+{
+    char key[64];
+    if (!s->rels || !rid || strlen(rid) > 48) return;
+    snprintf(key, sizeof key, "Id=\"%s\"", rid);
+    const char *at = strstr(s->rels, key);
+    if (!at) return;
+    const char *open = at;
+    while (open > s->rels && *open != '<')
+        open--;
+    const char *close = strchr(at, '>'), *t = strstr(open, "Target=\"");
+    if (!close || !t || t > close) return;
+    t += 8;
+    char name[200] = "word/";
+    int n = 5;
+    if (*t == '/') t++, n = 0;
+    while (*t && *t != '"' && n < (int)sizeof name - 1)
+        name[n++] = *t++;
+    name[n] = 0;
+    long len = 0;
+    u8 *data = zip_extract(s->zip, s->zipn, name, &len);
+    if (!data) return;
+    if (len < 8 || (data[0] != 0x89 && data[0] != 0xFF)) { /* only PNG and JPEG can be shown */
+        free(data);
+        return;
+    }
+    int pic = pic_add(data, len);
+    if (!pic) return;
+    float w = s->ext_cx > 0 ? s->ext_cx / 12700.0f : 200, h = s->ext_cy > 0 ? s->ext_cy / 12700.0f : 150;
+    Para *p = &D.p[caret.p];
+    if (p->len || p->pic) {
+        ed_newline();
+        p = &D.p[caret.p];
+        p->align = D.p[caret.p - 1].align;
+    }
+    p->pic = pic;
+    p->pw = w;
+    p->ph = h;
+    p->list = 0;
+    p->dirty = 1;
+}
+
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
@@ -364,6 +411,16 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (!s->in_body) return;
+    if (!strcmp(el, "wp:extent")) {
+        const char *x = attr(a, "cx"), *y = attr(a, "cy");
+        s->ext_cx = x ? atol(x) : 0;
+        s->ext_cy = y ? atol(y) : 0;
+        return;
+    }
+    if (!strcmp(el, "a:blip")) {
+        load_pic(s, attr(a, "r:embed"));
+        return;
+    }
     if (!strcmp(el, "w:tbl")) {
         s->in_tbl++;
         return;
@@ -586,6 +643,11 @@ int docx_load(const char *path)
     long nxn = 0;
     u8 *numxml = zip_extract(z, zn, "word/numbering.xml", &nxn);
     s.numxml = (const char *)numxml;
+    long rn = 0;
+    u8 *rels = zip_extract(z, zn, "word/_rels/document.xml.rels", &rn);
+    s.rels = (const char *)rels;
+    s.zip = z;
+    s.zipn = zn;
     XML_Parser p = XML_ParserCreate(NULL);
     if (!p) {
         free(numxml);
@@ -598,6 +660,7 @@ int docx_load(const char *path)
     XML_SetCharacterDataHandler(p, on_chars);
     int ok = XML_Parse(p, (char *)xml, xn, 1) != XML_STATUS_ERROR;
     XML_ParserFree(p);
+    free(rels);
     free(s.text.b);
     free(numxml);
     {
@@ -611,6 +674,32 @@ int docx_load(const char *path)
         if (e) {
             *e = 0;
             PG.pagenum = 0;
+            PG.header[0] = 0;
+            if (strstr(sect, "headerReference")) {
+                long hn = 0;
+                u8 *hx = zip_extract(z, zn, "word/header1.xml", &hn);
+                if (hx) { /* the text of its runs */
+                    int len = 0;
+                    for (char *c = strstr((char *)hx, "<w:t"); c; c = strstr(c, "<w:t")) {
+                        c += 4;
+                        if (*c != '>' && *c != ' ') continue;
+                        c = strchr(c, '>');
+                        if (!c) break;
+                        for (c++; *c && *c != '<' && len < (int)sizeof PG.header - 1;) {
+                            if (!strncmp(c, "&amp;", 5))
+                                PG.header[len++] = '&', c += 5;
+                            else if (!strncmp(c, "&lt;", 4))
+                                PG.header[len++] = '<', c += 4;
+                            else if (!strncmp(c, "&gt;", 4))
+                                PG.header[len++] = '>', c += 4;
+                            else
+                                PG.header[len++] = *c++;
+                        }
+                    }
+                    PG.header[len] = 0;
+                    free(hx);
+                }
+            }
             if (strstr(sect, "footerReference")) {
                 long fn = 0;
                 u8 *ft = zip_extract(z, zn, "word/footer1.xml", &fn);
@@ -693,6 +782,29 @@ static void put_rpr(Buf *b, Fmt f)
 
 static const char *style_ids[ST_COUNT] = {"Normal", "Title", "Heading1", "Heading2", "Heading3"};
 
+static int pic_is_png(int i)
+{
+    return doc_pics[i].n > 4 && doc_pics[i].data[0] == 0x89;
+}
+
+static void write_pic(Buf *b, const Para *p)
+{
+    char t[1400];
+    long cx = (long)(p->pw * 12700), cy = (long)(p->ph * 12700);
+    snprintf(t, sizeof t,
+             "<w:r><w:drawing><wp:inline><wp:extent cx=\"%ld\" cy=\"%ld\"/><wp:docPr id=\"%d\" name=\"Picture %d\"/>"
+             "<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">"
+             "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
+             "<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
+             "<pic:nvPicPr><pic:cNvPr id=\"%d\" name=\"Picture %d\"/><pic:cNvPicPr/></pic:nvPicPr>"
+             "<pic:blipFill><a:blip r:embed=\"rIdP%d\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
+             "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>"
+             "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
+             "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+             cx, cy, p->pic, p->pic, p->pic, p->pic, p->pic, cx, cy);
+    buf_s(b, t);
+}
+
 static void write_para(Buf *b, const Para *p)
 {
     char t[160];
@@ -751,16 +863,18 @@ static void write_para(Buf *b, const Para *p)
         }
         i = j;
     }
+    if (p->pic) write_pic(b, p);
     buf_s(b, "</w:p>");
 }
 
 static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
-                        "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+                        "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
+                        "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"";
 
 int docx_save(const char *path)
 {
     Buf doc = {0}, out = {0};
-    ZEnt ents[8];
+    ZEnt ents[10 + MAXPICS];
     int ne = 0;
     char t[512];
     buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
@@ -770,13 +884,14 @@ int docx_save(const char *path)
         write_para(&doc, &D.p[i]);
     snprintf(
         t, sizeof t,
-        "<w:sectPr>%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        PG.header[0] ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
         PG.pagenum ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20), (int)(PG.h * 20),
         (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
     buf_s(&doc, t);
     buf_s(&doc, "</w:body></w:document>");
 
-    static const char ct[] =
+    static const char ct0[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
         "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
@@ -785,24 +900,45 @@ int docx_save(const char *path)
         "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
         "<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>"
         "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"
+        "<Default Extension=\"png\" ContentType=\"image/png\"/>"
+        "<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>"
+        "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"
         "</Types>";
     static const char rels[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
         "</Relationships>";
-    static const char drels[] =
+    static const char drels0[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
         "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
-        "</Relationships>";
+        "<Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>";
     static const char footer[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
         "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"
         "</w:ftr>";
+    Buf dr = {0}, hd = {0};
+    buf_s(&dr, drels0);
+    for (int i = 0; i < doc_npics; i++) {
+        snprintf(
+            t, sizeof t,
+            "<Relationship Id=\"rIdP%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image%d.%s\"/>",
+            i + 1, i + 1, pic_is_png(i) ? "png" : "jpg");
+        buf_s(&dr, t);
+    }
+    buf_s(&dr, "</Relationships>");
+    buf_s(&hd, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+               "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+               "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">");
+    for (const char *c = PG.header; *c; c++) {
+        char one[2] = {*c, 0};
+        buf_s(&hd, *c == '&' ? "&amp;" : *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : one);
+    }
+    buf_s(&hd, "</w:t></w:r></w:p></w:hdr>");
     static const char styles[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
@@ -821,18 +957,25 @@ int docx_save(const char *path)
         "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>"
         "</w:numbering>";
 
-    int ok = !doc.bad && zip_add(&out, ents, &ne, "[Content_Types].xml", ct, sizeof ct - 1) &&
+    int ok = !doc.bad && zip_add(&out, ents, &ne, "[Content_Types].xml", ct0, sizeof ct0 - 1) &&
              zip_add(&out, ents, &ne, "_rels/.rels", rels, sizeof rels - 1) &&
              zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
-             zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", drels, sizeof drels - 1) &&
+             zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", dr.b, dr.n) &&
              zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
              zip_add(&out, ents, &ne, "word/numbering.xml", numbering, sizeof numbering - 1) &&
-             zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1);
+             zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1) &&
+             zip_add(&out, ents, &ne, "word/header1.xml", hd.b, hd.n);
+    for (int i = 0; ok && i < doc_npics; i++) {
+        snprintf(t, sizeof t, "word/media/image%d.%s", i + 1, pic_is_png(i) ? "png" : "jpg");
+        ok = zip_add(&out, ents, &ne, t, doc_pics[i].data, doc_pics[i].n);
+    }
     if (ok) {
         zip_finish(&out, ents, ne);
         ok = !out.bad;
     }
     ok = ok && file_save(path, out.b, out.n);
+    free(dr.b);
+    free(hd.b);
     free(doc.b);
     free(out.b);
     if (ok) doc_modified = 0;

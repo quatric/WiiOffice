@@ -21,6 +21,7 @@
 #include "docx.h"
 #include "icons.h"
 #include "help.h"
+#include "image.h"
 
 #define APP_NAME    "WiiWord"
 #define APP_VERSION "0.4.0"
@@ -100,6 +101,11 @@ enum {
     CMD_DATE,
     CMD_MARGIN,
     CMD_PAGENUM,
+    CMD_PICMENU,
+    CMD_PICTURE,
+    CMD_PICSIZE,
+    CMD_HEADER,
+    CMD_AUTOCORR,
     CMD_PAGESIZE,
     CMD_ORIENT,
     CMD_ZOOM,
@@ -399,6 +405,45 @@ static void autorecover(void)
     if (ok) set_toast("AutoRecover copy saved.");
 }
 
+static int autocorrect = 1;
+static char pics_list[12][64];
+
+static void add_picture(int i)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", DOC_DIR, pics_list[i]);
+    FILE *f = fopen(p, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *data = n > 8 && n < 6 * 1024 * 1024 ? malloc(n) : NULL;
+    int ok = data && fread(data, 1, n, f) == (size_t)n, w = 0, h = 0;
+    fclose(f);
+    if (!ok || !image_size(data, n, &w, &h)) {
+        free(data);
+        set_toast("Could not read that picture.");
+        return;
+    }
+    int pic = pic_add(data, n);
+    if (!pic) {
+        set_toast("This document has all the pictures it can hold.");
+        return;
+    }
+    float wide = (PG.w - PG.ml - PG.mr) * 0.75f, k = w > wide ? wide / w : 1;
+    ck(0);
+    ed_insert_pic(pic, w * k, h * k);
+    want_scroll = 1;
+}
+
+/* a finished word gets tidied, as the space or full stop after it is typed */
+static void typed(u32 c)
+{
+    ed_insert_cp(c);
+    if (autocorrect && (c == ' ' || c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';'))
+        ed_autocorrect();
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -478,6 +523,7 @@ static const HelpRow help_rows[] = {
     {"F7", "Word count"},
     {"Ctrl++ / -", "Zoom in, out"},
     {"Ctrl+Q", "Exit"},
+    {"Insert > Picture", "PNG or JPEG from /WiiWord"},
     {"F1", "This list"},
 };
 #define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
@@ -866,6 +912,40 @@ static void do_cmd(int cmd, int arg)
     case CMD_FIT:
         set_zoom((view_w() - 24) / PG.w);
         break;
+    case CMD_PICMENU: {
+        DIR *d = opendir(DOC_DIR);
+        int n = 0;
+        struct dirent *e;
+        while (d && n < 12 && (e = readdir(d))) {
+            const char *dot = strrchr(e->d_name, '.');
+            if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg")))
+                snprintf(pics_list[n++], 64, "%s", e->d_name);
+        }
+        if (d) closedir(d);
+        popup_close();
+        if (D.p[caret.p].pic) {
+            popup_add("Bigger", CMD_PICSIZE, 1, 0xFFFFFFFF, 0);
+            popup_add("Smaller", CMD_PICSIZE, -1, 0xFFFFFFFF, 0);
+        }
+        for (int i = 0; i < n; i++)
+            popup_add(pics_list[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
+        if (!n && !D.p[caret.p].pic) set_toast("Put .png or .jpg pictures in the /WiiWord folder.");
+        break;
+    }
+    case CMD_PICTURE:
+        add_picture(arg);
+        break;
+    case CMD_PICSIZE:
+        ck(0);
+        ed_pic_scale(arg > 0 ? 1.2f : 1 / 1.2f);
+        break;
+    case CMD_HEADER:
+        osk_open(7, "Header text", PG.header, 0);
+        break;
+    case CMD_AUTOCORR:
+        autocorrect = !autocorrect;
+        set_toast(autocorrect ? "AutoCorrect on" : "AutoCorrect off");
+        break;
     case CMD_TYPE:
         osk_open(1, "Type text", "", OSK_FLAG_MULTILINE);
         break;
@@ -1072,6 +1152,17 @@ static void ribbon_draw(void)
         gfx_text(0, 11, "Type text", text_cx(0, 11, "Type text", x, 72), y + 54, C_TEXT);
         x += 76;
         group_label(x0, x - x0, "Input");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        if (btn(x, y, 60, 56, "Picture", 0, 11, 0, 1)) {
+            do_cmd(CMD_PICMENU, 0);
+            px_ = x;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+        if (btn(x + 62, y, 60, 56, "Header", 0, 11, PG.header[0] != 0, 1)) do_cmd(CMD_HEADER, 0);
+        x += 124;
+        group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
         static const char *mn[4] = {"Normal", "Narrow", "Wide", "Moderate"};
@@ -1130,6 +1221,9 @@ static void ribbon_draw(void)
         }
         x += 188;
         group_label(x0, x - x0, "Editing");
+        vsep(x, y, 62);
+        x += 6;
+        if (btn(x, y, 90, 56, "AutoCorrect", 0, 11, autocorrect, 1)) do_cmd(CMD_AUTOCORR, 0);
     } else if (cur_tab == TAB_VIEW) {
         float x0 = x;
         static const int zs[] = {50, 75, 100, 125, 150, 200};
@@ -1248,6 +1342,13 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     const Ln *l = &p->ln[li];
     float y = sy(l->absy);
     if (y > view_y() + view_h() || y + l->h * zoom < view_y()) return;
+    if (p->pic) {
+        float x = plx + line_x_at(p, l, 0) * zoom, w = l->w * zoom, h = l->h * zoom;
+        const DocPic *pc = &doc_pics[p->pic - 1];
+        if (!image_draw(pc->data, pc->n, x, y, w, h)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
+        if (caret.p == pi || (has_sel && pi >= sa.p && pi < sb.p)) gfx_frame(x - 2, y - 2, w + 4, h + 4, C_BLUE);
+        return;
+    }
     float x0 = plx + line_x_at(p, l, l->start) * zoom;
     float base = y + l->asc * zoom;
     float xcur = 0, pen = x0;
@@ -1324,6 +1425,11 @@ static void doc_draw(void)
         if (top > vy + vh || top + PG.h * zoom < vy) continue;
         gfx_rect(pl + 3, top + 3, PG.w * zoom, PG.h * zoom, COL(0, 0, 0, 40));
         gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, C_WHITE);
+        if (PG.header[0]) {
+            int px = (int)(11 * zoom + 0.5f);
+            gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,
+                     RGB(89, 89, 89));
+        }
         if (PG.pagenum) {
             char num[8];
             snprintf(num, sizeof num, "%d", k + 1);
@@ -1824,7 +1930,7 @@ static void handle_key(const input_key_event *ev)
     }
     if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
         ck(1);
-        ed_insert_cp(ev->ch);
+        typed(ev->ch);
         want_scroll = 1;
     }
 }
@@ -2067,6 +2173,9 @@ int main(int argc, char **argv)
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
                         }
+                    } else if (osk_purpose == 7) {
+                        ck(0);
+                        ed_set_header(buf);
                     } else if (osk_purpose == 5) {
                         replace_all(buf);
                     } else if (osk_purpose == 1) {

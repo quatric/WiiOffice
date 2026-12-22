@@ -28,6 +28,8 @@ typedef struct {
     u16 *f;
     int len, cap;
     u8 align, style, list, pagebreak;
+    u8 pic;       /* 1 + picture number when the paragraph is a picture */
+    float pw, ph; /* its size in points */
     float before, after;
     Ln *ln;
     int nln, lncap;
@@ -44,7 +46,9 @@ typedef struct {
 
 typedef struct {
     float w, h, mt, mb, ml, mr;
-    int pagenum; /* a number centred at the foot of every page */
+    int pagenum;
+    char header[80]; /* text centred at the top of every page */
+                     /* a number centred at the foot of every page */
 } Page;
 
 #define PAGE_GAP  14.0f
@@ -107,6 +111,19 @@ void ed_copy(void);
 void ed_cut(void);
 void ed_paste(void);
 void ed_set_pagenum(int on);
+void ed_set_header(const char *s);
+
+#define MAXPICS 24
+typedef struct {
+    u8 *data; /* the PNG or JPEG file as it was read */
+    long n;
+} DocPic;
+extern DocPic doc_pics[MAXPICS];
+extern int doc_npics;
+int pic_add(u8 *data, long n);                 /* takes the memory; 0 when full */
+void ed_insert_pic(int pic, float w, float h); /* a paragraph of its own */
+void ed_pic_scale(float k);
+void ed_autocorrect(void); /* tidy the word just finished */
 void ed_set_margins(float t, float b, float l, float r);
 void ed_set_page(float w, float h);
 

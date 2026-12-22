@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 #include "doc.h"
 #include "gfx.h"
@@ -45,6 +46,19 @@ u16 fmt_intern(Fmt f)
 }
 
 /* --------------------------------------------------------------- paragraphs */
+DocPic doc_pics[MAXPICS];
+int doc_npics;
+
+int pic_add(u8 *data, long n)
+{
+    if (doc_npics >= MAXPICS) {
+        free(data);
+        return 0;
+    }
+    doc_pics[doc_npics] = (DocPic){data, n};
+    return ++doc_npics;
+}
+
 static void para_init(Para *p)
 {
     memset(p, 0, sizeof *p);
@@ -121,6 +135,9 @@ void doc_reset(void)
     for (int i = 0; i < D.n; i++)
         para_free(&D.p[i]);
     D.n = 0;
+    for (int i = 0; i < doc_npics; i++)
+        free(doc_pics[i].data);
+    doc_npics = 0;
     PG = (Page){595.f, 842.f, 72.f, 72.f, 72.f, 72.f};
     doc_ins_para(0);
     caret.p = caret.i = anchor.p = anchor.i = 0;
@@ -187,6 +204,21 @@ static void para_break(Para *p)
     float avail = PG.w - PG.ml - PG.mr - para_indent(p);
     if (avail < 20) avail = 20;
     p->nln = 0;
+    if (p->pic) {
+        float k = p->pw > avail ? avail / p->pw : 1, high = (PG.h - PG.mt - PG.mb);
+        if (p->ph * k > high) k = high / p->ph;
+        if (!p->lncap) {
+            p->ln = malloc(sizeof(Ln));
+            if (!p->ln) return;
+            p->lncap = 1;
+        }
+        float w = p->pw * k;
+        float lx = p->align == AL_CENTER ? (avail - w) / 2 : p->align == AL_RIGHT ? avail - w : 0;
+        p->ln[0] = (Ln){0, 0, w, p->ph * k, p->ph * k, lx, 0};
+        p->nln = 1;
+        p->dirty = 0;
+        return;
+    }
     int start = 0, hard = 0;
     do {
         float x = 0, brkx = 0;
@@ -586,6 +618,10 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
     memcpy(a->t + a->len, b->t, b->len * 4);
     memcpy(a->f + a->len, b->f, b->len * 2);
     a->len += b->len;
+    if (a->len)
+        a->pic = 0;
+    else if (!a->pic)
+        a->pic = b->pic, a->pw = b->pw, a->ph = b->ph, a->align = b->align;
     a->dirty = 1;
     doc_del_para(pi + 1);
     doc_modified = 1;
@@ -611,6 +647,7 @@ static int raw_delete_range(Pos a, Pos b)
         memcpy(pa->f + a.i, pb->f + b.i, rest * 2);
     }
     pa->len = a.i + rest;
+    if (pa->len) pa->pic = 0;
     pa->dirty = 1;
     for (int k = b.p; k > a.p; k--)
         doc_del_para(k);
@@ -638,6 +675,7 @@ void ed_insert_cp(u32 cp)
 {
     if (cp < 32 && cp != '\t' && cp != '\n') return;
     ed_delete_sel();
+    if (D.p[caret.p].pic) ed_newline(); /* text goes under a picture, not in it */
     if (!raw_insert(caret, cp, fmt_intern(curfmt))) return;
     caret.i++;
     anchor = caret;
@@ -671,7 +709,11 @@ void ed_backspace(void)
         ed_delete_sel();
         return;
     }
-    if (caret.i > 0) {
+    if (D.p[caret.p].pic) { /* the picture goes, its empty line stays */
+        D.p[caret.p].pic = 0;
+        D.p[caret.p].dirty = 1;
+        doc_modified = 1;
+    } else if (caret.i > 0) {
         Pos a = {caret.p, caret.i - 1};
         if (!raw_delete_range(a, caret)) return;
         caret = anchor = a;
@@ -691,7 +733,11 @@ void ed_delete(void)
         return;
     }
     Para *p = &D.p[caret.p];
-    if (caret.i < p->len) {
+    if (p->pic) {
+        p->pic = 0;
+        p->dirty = 1;
+        doc_modified = 1;
+    } else if (caret.i < p->len) {
         Pos b = {caret.p, caret.i + 1};
         raw_delete_range(caret, b);
     } else if (caret.p + 1 < D.n)
@@ -1094,6 +1140,102 @@ void ed_pagebreak(void)
     ed_newline();
     D.p[caret.p].pagebreak = 1;
     touch(caret.p);
+}
+
+void ed_set_header(const char *s)
+{
+    snprintf(PG.header, sizeof PG.header, "%s", s);
+    doc_modified = 1;
+}
+
+void ed_insert_pic(int pic, float w, float h)
+{
+    ed_delete_sel();
+    if (D.p[caret.p].len || D.p[caret.p].pic) ed_newline();
+    Para *p = &D.p[caret.p];
+    p->pic = pic;
+    p->pw = w;
+    p->ph = h;
+    p->list = 0;
+    p->dirty = 1;
+    ed_newline();
+    doc_modified = 1;
+}
+
+void ed_pic_scale(float k)
+{
+    Para *p = &D.p[caret.p];
+    if (!p->pic || p->pw * k < 20 || p->pw * k > 1200) return;
+    p->pw *= k;
+    p->ph *= k;
+    p->dirty = 1;
+    doc_modified = 1;
+}
+
+void ed_autocorrect(void)
+{
+    static const char *fix[][2] = {{"teh", "the"},
+                                   {"adn", "and"},
+                                   {"recieve", "receive"},
+                                   {"seperate", "separate"},
+                                   {"dont", "don't"},
+                                   {"cant", "can't"},
+                                   {"wont", "won't"},
+                                   {"didnt", "didn't"},
+                                   {"isnt", "isn't"},
+                                   {"doesnt", "doesn't"},
+                                   {"thier", "their"},
+                                   {"wich", "which"},
+                                   {"definately", "definitely"},
+                                   {"occured", "occurred"},
+                                   {"untill", "until"},
+                                   {"i", "I"},
+                                   {"im", "I'm"},
+                                   {"(c)", "\xc2\xa9"},
+                                   {"(r)", "\xc2\xae"},
+                                   {"(tm)", "\xe2\x84\xa2"}};
+    Para *p = &D.p[caret.p];
+    int end = caret.i - 1, start; /* the character just typed ended the word */
+    if (ed_has_sel() || p->pic || end < 1) return;
+    for (start = end; start > 0 && p->t[start - 1] != ' ' && p->t[start - 1] != '\t' && p->t[start - 1] != '\n';
+         start--) {
+    }
+    int n = end - start;
+    if (n < 1 || n > 12) return;
+    char w[16];
+    for (int i = 0; i < n; i++) {
+        if (p->t[start + i] > 126) return;
+        w[i] = (char)p->t[start + i];
+    }
+    w[n] = 0;
+    u16 f = p->f[start];
+    u32 last = p->t[end];
+    int upper = w[0] >= 'A' && w[0] <= 'Z';
+    for (int k = 0; k < (int)(sizeof fix / sizeof fix[0]); k++) {
+        if (strcasecmp(w, fix[k][0])) continue;
+        const char *r = fix[k][1];
+        Pos a = {caret.p, start}, b = {caret.p, end};
+        if (!raw_delete_range(a, b)) return;
+        u32 c;
+        int at = start;
+        while ((c = gfx_utf8_next(&r))) {
+            if (at == start && upper && c >= 'a' && c <= 'z') c -= 32;
+            if (!raw_insert((Pos){caret.p, at}, c, f)) break;
+            at++;
+        }
+        caret.i = at + 1;
+        anchor = caret;
+        break;
+    }
+    /* a capital at the start of a sentence */
+    int at = start;
+    while (at > 0 && p->t[at - 1] == ' ')
+        at--;
+    int first = at == 0 || p->t[at - 1] == '.' || p->t[at - 1] == '!' || p->t[at - 1] == '?';
+    if (first && last != '(' && p->t[start] >= 'a' && p->t[start] <= 'z') {
+        p->t[start] -= 32;
+        touch(caret.p);
+    }
 }
 
 void ed_set_pagenum(int on)
