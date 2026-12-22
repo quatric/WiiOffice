@@ -110,6 +110,7 @@ enum {
     CMD_LINESP,
     CMD_INDENT,
     CMD_HEADINGS,
+    CMD_CONTENTS,
     CMD_JUMP,
     CMD_TABLE,
     CMD_ROWADD,
@@ -854,6 +855,11 @@ static void do_cmd(int cmd, int arg)
         if (!n) set_toast("Give a line a Title or Heading style to list it here.");
         break;
     }
+    case CMD_CONTENTS:
+        ck(0);
+        if (!ed_insert_contents()) set_toast("Give some lines a Heading style first.");
+        want_scroll = 1;
+        break;
     case CMD_JUMP:
         if (arg < D.n) {
             caret.p = arg;
@@ -1245,7 +1251,8 @@ static void ribbon_draw(void)
             px_ = x + 124;
             py_ = TITLE_H + TAB_H + 2;
         }
-        x += 186;
+        if (btn(x + 186, y, 60, 56, "Contents", 0, 11, 0, 1)) do_cmd(CMD_CONTENTS, 0);
+        x += 248;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;

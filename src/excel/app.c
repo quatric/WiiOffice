@@ -108,6 +108,9 @@ enum {
     CMD_COPYUP,
     CMD_TIME,
     CMD_GOALSEEK,
+    CMD_FILTERMENU,
+    CMD_FILTER,
+    CMD_SHEETMOVE,
     CMD_UNHIDE,
     CMD_DUPSHEET,
     CMD_STYLEMENU,
@@ -497,6 +500,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+'", "Copy the cell above"},
     {"Ctrl+Enter", "Fill the selection"},
     {"F4 (editing)", "Fix a reference with $"},
+    {"Alt+Down", "Filter this column"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
     {"Ctrl+Shift+$", "Currency format"},
@@ -935,6 +939,87 @@ static void on_osk_goal(const char *s)
         return;
     }
     ui_osk("By changing which cell", "", 0, 15, on_osk_goal_cell);
+}
+
+static float px_, py_;
+
+/* AutoFilter: the first filled cell of the column is its heading */
+static char filter_vals[14][40];
+static int filter_col, filter_head;
+
+static void filter_menu(void)
+{
+    Sheet *sh = SH();
+    int n = 0;
+    filter_col = ac;
+    for (filter_head = 0; filter_head <= sh->maxr && !sh->cells[filter_head][ac]; filter_head++) {
+    }
+    if (filter_head >= sh->maxr) {
+        ui_toast("Pick a column with a heading and values under it.");
+        return;
+    }
+    ui_popup_open(px_, py_);
+    ui_popup_add("(Show all)", CMD_FILTER, -1, 0xFFFFFFFF, 0);
+    for (int r = filter_head + 1; r <= sh->maxr && n < 14; r++) {
+        char t[40];
+        cell_display(sh, r, ac, t, sizeof t);
+        if (!t[0]) continue;
+        int seen = 0;
+        for (int k = 0; k < n; k++)
+            seen |= !strcmp(filter_vals[k], t);
+        if (seen) continue;
+        snprintf(filter_vals[n], sizeof filter_vals[0], "%s", t);
+        ui_popup_add(filter_vals[n], CMD_FILTER, n, 0xFFFFFFFF, 0);
+        n++;
+    }
+}
+
+/* only the rows holding that value stay in sight; -1 brings them all back */
+static void filter_apply(int which)
+{
+    Sheet *sh = SH();
+    int shown = 0, total = 0;
+    ckpt();
+    for (int r = filter_head + 1; r <= sh->maxr && r < MAXR; r++) {
+        char t[40];
+        cell_display(sh, r, filter_col, t, sizeof t);
+        int keep = which < 0 || !strcmp(t, filter_vals[which]);
+        total++;
+        shown += keep;
+        if (!keep)
+            sh->rowh[r] = 0;
+        else if (sh->rowh[r] <= 0)
+            sh->rowh[r] = DEF_ROWH;
+    }
+    ar = sr = filter_head;
+    ac = sc = filter_col;
+    top_row = FR;
+    static char msg[48];
+    snprintf(msg, sizeof msg, "%d of %d rows shown.", shown, total);
+    ui_toast(msg);
+    book_touch();
+}
+
+static void move_sheet(int by)
+{
+    int i = B.active, j = i + by;
+    if (j < 0 || j >= B.n) return;
+    ckpt();
+    Sheet *t = B.s[i];
+    B.s[i] = B.s[j];
+    B.s[j] = t;
+    sview[j] = sview[i];
+    for (int k = 0; k < B.n; k++)
+        for (int c = 0; c < B.s[k]->nchart; c++) {
+            Chart *ch = &B.s[k]->charts[c];
+            ch->sheet = ch->sheet == i ? j : ch->sheet == j ? i : ch->sheet;
+        }
+    u8 r = frzr[i], c = frzc[i];
+    frzr[i] = frzr[j], frzc[i] = frzc[j];
+    frzr[j] = r, frzc[j] = c;
+    B.active = j;
+    sheet_gen++;
+    book_touch();
 }
 
 static void perform(int act, int arg)
@@ -1550,7 +1635,6 @@ static const char *nf_names[NF_COUNT] = {"General",      "Number (0.00)", "Comma
 static const char *func_names[] = {"SUM",     "AVERAGE", "COUNT",   "MAX", "MIN", "IF",  "ROUND", "CONCAT",
                                    "VLOOKUP", "SUMIF",   "COUNTIF", "AND", "OR",  "LEN", "TODAY", "IFERROR"};
 
-static float px_, py_;
 
 static void do_cmd(int cmd, int arg)
 {
@@ -1790,6 +1874,15 @@ static void do_cmd(int cmd, int arg)
         book_touch();
         break;
     }
+    case CMD_FILTERMENU:
+        filter_menu();
+        break;
+    case CMD_FILTER:
+        filter_apply(arg);
+        break;
+    case CMD_SHEETMOVE:
+        move_sheet(arg);
+        break;
     case CMD_GOALSEEK:
         goal_r = ar;
         goal_c = ac;
@@ -1883,6 +1976,8 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("Rename", CMD_RENAME, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Duplicate Sheet", CMD_DUPSHEET, 0, 0xFFFFFFFF, 0);
+        if (B.active > 0) ui_popup_add("Move Left", CMD_SHEETMOVE, -1, 0xFFFFFFFF, 0);
+        if (B.active < B.n - 1) ui_popup_add("Move Right", CMD_SHEETMOVE, 1, 0xFFFFFFFF, 0);
         if (B.n > 1) ui_popup_add("Delete Sheet", CMD_DELSHEET, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_RENAME: {
@@ -2147,6 +2242,16 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 28, 80, 24, "Sort Z to A", 0, 11, 0, 1)) do_cmd(CMD_SORT, 1);
         x += 84;
         ui_group_label(x0, x - x0, "Sort");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 52, 52, "Filter v", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_FILTERMENU, 0);
+        }
+        x += 56;
+        ui_group_label(x0, x - x0, "Filter");
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
@@ -3340,6 +3445,12 @@ static void handle_key(const input_key_event *ev)
             want_visible = 1;
             return;
         }
+    }
+    if ((ev->mods & INPUT_MOD_ALT) && ev->code == 0x51) { /* Alt+Down: filter this column */
+        px_ = 200;
+        py_ = 120;
+        do_cmd(CMD_FILTERMENU, 0);
+        return;
     }
     switch (ev->code) {
     case 0x52:

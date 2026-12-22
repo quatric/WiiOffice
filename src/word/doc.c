@@ -1596,6 +1596,75 @@ int doc_sel_words(void)
     return n;
 }
 
+static void set_text(int pi, const char *text)
+{
+    Para *p = &D.p[pi];
+    int n = (int)strlen(text);
+    if (!para_reserve(p, n + 1)) return;
+    u16 f = fmt_intern(fmt_default());
+    for (int k = 0; k < n; k++)
+        p->t[k] = (u8)text[k], p->f[k] = f;
+    p->len = n;
+    p->dirty = 1;
+}
+
+int ed_insert_contents(void)
+{
+    enum { MAXH = 40 };
+    int head[MAXH], n = 0, any = 0;
+    for (int i = 0; i < D.n; i++)
+        any |= D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl;
+    if (!any) return 0;
+    ed_delete_sel();
+    /* the list goes above the line the caret is at the start of, else after it */
+    if (caret.i > 0 || D.p[caret.p].tbl) ed_newline();
+    int at = caret.p;
+    for (int i = 0; i < D.n && n < MAXH; i++)
+        if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;
+    for (int k = 0; k <= n; k++)
+        if (!doc_ins_para(at + k)) return 0;
+    for (int k = 0; k <= n; k++) {
+        Para *p = &D.p[at + k];
+        p->style = ST_NORMAL;
+        p->before = p->after = 0;
+        p->list = p->tbl = p->pic = p->align = 0;
+    }
+    for (int k = 0; k < n; k++)
+        if (head[k] >= at) head[k] += n + 1;
+    set_text(at, "Contents");
+    u16 bold;
+    {
+        Fmt f = fmt_default();
+        f.flags |= F_B;
+        f.size2 = 32;
+        bold = fmt_intern(f);
+    }
+    for (int k = 0; k < D.p[at].len; k++)
+        D.p[at].f[k] = bold;
+    for (int pass = 0; pass < 2; pass++) { /* the second knows which page each heading landed on */
+        for (int k = 0; k < n; k++) {
+            const Para *q = &D.p[head[k]];
+            char line[128];
+            int len = 0;
+            for (int i = 0; i < q->len && len < 70; i++)
+                line[len++] = q->t[i] >= 32 && q->t[i] < 127 ? (char)q->t[i] : '?';
+            int page = pass && q->nln ? (int)(q->ln[0].absy / (PG.h + PAGE_GAP)) + 1 : 1;
+            line[len++] = ' ';
+            while (len < 80)
+                line[len++] = '.';
+            snprintf(line + len, sizeof line - len, " %d", page);
+            D.p[at + 1 + k].indent = q->style - ST_H1;
+            set_text(at + 1 + k, line);
+        }
+        doc_layout();
+    }
+    caret.p = at + n + 1 < D.n ? at + n + 1 : at + n;
+    caret.i = 0;
+    anchor = caret;
+    doc_modified = 1;
+    return 1;
+}
+
 void ed_move_para(int by)
 {
     int to = caret.p + by;

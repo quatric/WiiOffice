@@ -1674,10 +1674,11 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Slide");
     } else if (cur_tab == TAB_SHOW) {
         x0 = x;
-        static const char *tn[4] = {"None", "Fade", "Push", "Wipe"};
-        for (int i = 0; i < 4; i++)
-            if (ui_btn(x + i * 46, y, 44, 30, tn[i], 0, 11, DK.s[cur]->trans == i, 1)) do_cmd(CMD_TRANS, i);
-        if (ui_btn(x, y + 32, 182, 22, "Apply to all slides", 0, 11, 0, 1)) do_cmd(CMD_TRANSALL, 0);
+        static const char *tn[7] = {"None", "Fade", "Push", "Wipe", "Cover", "Zoom", "Split"};
+        for (int i = 0; i < 7; i++)
+            if (ui_btn(x + (i % 4) * 46, y + (i / 4) * 28, 44, 26, tn[i], 0, 11, DK.s[cur]->trans == i, 1))
+                do_cmd(CMD_TRANS, i);
+        if (ui_btn(x + 138, y + 28, 44, 26, "All", 0, 11, 0, 1)) do_cmd(CMD_TRANSALL, 0);
         x += 186;
         ui_group_label(x0, x - x0, "Transition");
         ui_vsep(x, y, 62);
@@ -2356,6 +2357,20 @@ static void show_run(void)
         if (tr == TR_PUSH) {
             if (from >= 0) show_slide(from, -e * W);
             show_slide(show_idx, (1 - e) * W);
+        } else if (tr == TR_COVER) { /* the new one slides over the old */
+            if (from >= 0) show_slide(from, 0);
+            gfx_rect((1 - e) * W, 0, W, H, RGB(0, 0, 0));
+            show_slide(show_idx, (1 - e) * W);
+        } else if (tr == TR_ZOOM) {
+            if (from >= 0) show_slide(from, 0);
+            float k = fminf(W / DK.w, H / DK.h) * (0.1f + 0.9f * e);
+            slide_render(DK.s[show_idx], (W - DK.w * k) / 2, (H - DK.h * k) / 2, k, 0, NULL, 0, 0);
+        } else if (tr == TR_SPLIT) { /* opens from the middle */
+            if (from >= 0) show_slide(from, 0);
+            gfx_clip((int)(W / 2 * (1 - e)), 0, (int)(W * e) + 1, (int)H);
+            gfx_rect(0, 0, W, H, RGB(0, 0, 0));
+            show_slide(show_idx, 0);
+            gfx_unclip();
         } else if (tr == TR_WIPE) {
             if (from >= 0) show_slide(from, 0);
             gfx_clip(0, 0, (int)(e * W) + 1, (int)H);
