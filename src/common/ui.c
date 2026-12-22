@@ -29,9 +29,11 @@ const char *ui_toast_get(void)
     return NULL;
 }
 
+static int prev_held;
 void ui_init(void)
 {
     memset(&ui, 0, sizeof ui);
+    prev_held = 1; /* a button still held from the previous screen is not a new click */
 }
 void ui_set_handler(void (*fn)(int, int))
 {
@@ -39,7 +41,6 @@ void ui_set_handler(void (*fn)(int, int))
 }
 
 /* ------------------------------------------------------------ input */
-static int prev_held;
 static input_key_event rep_ev;
 static int rep_on, rep_cnt;
 static input_key_event keyq[16];
@@ -63,6 +64,7 @@ void ui_begin(void)
     if (ui.cursor_on) {
         int ix, iy;
         INPUT_CursorPosition(&ix, &iy);
+        gfx_pointer(&ix, &iy);
         ui.mx = ix;
         ui.my = iy;
     }
@@ -353,7 +355,9 @@ static void osk_run(void)
     osk_input in;
     OSK_ReadInputWii(&in);
     osk_status st = OSK_Update(osk, &in);
+    gfx_unclip_screen();
     OSK_Draw(osk);
+    gfx_begin(); /* the pointer is drawn next: take the vertex format, projection and clip back */
     if (st != OSK_STATUS_EDITING) {
         static char buf[2048];
         buf[0] = 0;
@@ -405,7 +409,7 @@ static void update_popup_draw(void)
 
 static void cursor_draw(void)
 {
-    if (!ui.cursor_on) return;
+    if (!ui.cursor_on || osk) return; /* the keyboard draws its own pointer */
     for (int i = 0; i < 16; i++)
         gfx_rect(ui.mx, ui.my + i, 1 + i * 0.55f + 2, 1, C_BLACK);
     for (int i = 1; i < 14; i++)

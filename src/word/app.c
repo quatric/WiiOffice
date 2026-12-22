@@ -1153,7 +1153,7 @@ static void update_popup_draw(u32 down)
 static void draw_cursor(void)
 {
     gfx_unclip();
-    if (!cursor_on) return;
+    if (!cursor_on || osk) return; /* the keyboard draws its own pointer */
     for (int i = 0; i < 16; i++)
         gfx_rect(mx, my + i, 1 + i * 0.55f + 2, 1, RGB(0, 0, 0));
     for (int i = 1; i < 14; i++)
@@ -1405,7 +1405,7 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1] && argv[1][0]) load_from(argv[1]);
     undo_checkpoint();
 
-    int prev_held = 0;
+    int prev_held = 1; /* a button still held from the launcher is not a click */
     while (!quit_req) {
         INPUT_Update();
         frame++;
@@ -1420,6 +1420,7 @@ int main(int argc, char **argv)
         if (cursor_on) {
             int ix, iy;
             INPUT_CursorPosition(&ix, &iy);
+            gfx_pointer(&ix, &iy);
             mx = ix;
             my = iy;
         }
@@ -1477,9 +1478,8 @@ int main(int argc, char **argv)
             } else if (pn)
                 popup_close();
             else {
-                backstage = !backstage;
-                bs_page = 0;
-                scan_files();
+                wiiupdate_popup up;
+                if (!WIIUPDATE_Popup(0, &up)) request(A_EXIT, 0);
             }
         }
         int wheel = 0, dx, dy;
@@ -1522,7 +1522,9 @@ int main(int argc, char **argv)
             osk_input in;
             OSK_ReadInputWii(&in);
             osk_status st = OSK_Update(osk, &in);
+            gfx_unclip_screen();
             OSK_Draw(osk);
+            gfx_begin(); /* the pointer is drawn next: take the vertex format, projection and clip back */
             if (st != OSK_STATUS_EDITING) {
                 if (st == OSK_STATUS_DONE) {
                     char buf[2048];
@@ -1551,6 +1553,13 @@ int main(int argc, char **argv)
         draw_cursor();
         gfx_end();
     }
+#ifdef SUITE
+    /* Back to the launcher: start clean next time, and keep the Remotes connected. */
+    perform(A_NEW, 0);
+    undo_clear();
+    quit_req = 0;
+#else
     INPUT_Shutdown();
+#endif
     return 0;
 }

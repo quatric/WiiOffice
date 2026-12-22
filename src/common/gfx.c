@@ -12,6 +12,7 @@ static FT_Library ft;
 static FT_Face faces[NFACES];
 static u8 *fontbuf[NFACES];
 static int sw = 640, sh = 480;
+#define SAFE_AREA 0.93f /* CRT sets hide a few percent at each edge */
 
 /* ---- advance cache (em units) ---- */
 static float *advtab[NFACES][256]; /* blocks of 256 cps, lazily allocated */
@@ -202,10 +203,20 @@ void gfx_clip(int x, int y, int w, int h)
     }
     if (w < 0) w = 0;
     if (h < 0) h = 0;
-    float k = (float)rmode->fbWidth / sw; /* scissor is in EFB pixels, not virtual ones */
-    GRRLIB_ClipDrawing((int)(x * k), y, (int)(w * k + 0.999f), h);
+    /* scissor is in EFB pixels, not virtual ones; never let drawing spill into the TV margin */
+    if (x + w > sw) w = sw - x;
+    if (y + h > sh) h = sh - y;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
+    float kx = SAFE_AREA * rmode->fbWidth / sw, ky = SAFE_AREA * rmode->efbHeight / sh;
+    float ox = (1 - SAFE_AREA) / 2 * rmode->fbWidth, oy = (1 - SAFE_AREA) / 2 * rmode->efbHeight;
+    GRRLIB_ClipDrawing((int)(ox + x * kx), (int)(oy + y * ky), (int)(w * kx + 0.999f), (int)(h * ky + 0.999f));
 }
 void gfx_unclip(void)
+{
+    gfx_clip(0, 0, sw, sh);
+}
+void gfx_unclip_screen(void)
 {
     GRRLIB_ClipReset();
 }
@@ -271,13 +282,13 @@ int gfx_init(const char *fontdir)
 void gfx_begin(void)
 {
     GRRLIB_2dMode(); /* the on-screen keyboard leaves its own projection and TEV state behind */
-    if (sw != rmode->fbWidth) {
-        Mtx44 m;
-        guOrtho(m, 0, rmode->efbHeight, 0, sw, 0, 1000.0f);
-        GX_LoadProjectionMtx(m, GX_ORTHOGRAPHIC);
-    }
+    /* The virtual canvas lands in the middle of the screen, inside the part every TV shows. */
+    float mx = (1 / SAFE_AREA - 1) / 2 * sw, my = (1 / SAFE_AREA - 1) / 2 * sh;
+    Mtx44 m;
+    guOrtho(m, -my, sh + my, -mx, sw + mx, 0, 1000.0f);
+    GX_LoadProjectionMtx(m, GX_ORTHOGRAPHIC);
     GRRLIB_SetBlend(GRRLIB_BLEND_ALPHA);
-    GRRLIB_ClipReset();
+    gfx_unclip();
 }
 void gfx_end(void)
 {
@@ -296,4 +307,11 @@ void gfx_poly(const float *xy, int n, u32 c)
         cols[i] = c;
     }
     GRRLIB_NGoneFilled(v, cols, n);
+}
+
+void gfx_pointer(int *x, int *y)
+{
+    float margin = (1 - SAFE_AREA) / 2;
+    *x = (int)((*x - margin * sw) / SAFE_AREA);
+    *y = (int)((*y - margin * sh) / SAFE_AREA);
 }
