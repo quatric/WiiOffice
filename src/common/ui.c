@@ -63,6 +63,7 @@ void ui_begin(void)
     if (ui.cursor_on) {
         int ix, iy;
         INPUT_CursorPosition(&ix, &iy);
+        gfx_pointer(&ix, &iy);
         ui.mx = ix;
         ui.my = iy;
     }

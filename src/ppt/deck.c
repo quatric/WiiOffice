@@ -56,9 +56,9 @@ void deck_reset(void)
     memset(&DK, 0, sizeof DK);
     DK.w = 960;
     DK.h = 540;
-    deck_modified = 0;
     deck_dropped = 0;
     slide_new_layout(0, 0);
+    deck_modified = 0; /* the first blank slide is not a change */
 }
 
 static Slide *slide_alloc(void)

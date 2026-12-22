@@ -1420,6 +1420,7 @@ int main(int argc, char **argv)
         if (cursor_on) {
             int ix, iy;
             INPUT_CursorPosition(&ix, &iy);
+            gfx_pointer(&ix, &iy);
             mx = ix;
             my = iy;
         }
@@ -1477,9 +1478,8 @@ int main(int argc, char **argv)
             } else if (pn)
                 popup_close();
             else {
-                backstage = !backstage;
-                bs_page = 0;
-                scan_files();
+                wiiupdate_popup up;
+                if (!WIIUPDATE_Popup(0, &up)) request(A_EXIT, 0);
             }
         }
         int wheel = 0, dx, dy;
@@ -1551,6 +1551,13 @@ int main(int argc, char **argv)
         draw_cursor();
         gfx_end();
     }
+#ifdef SUITE
+    /* Back to the launcher: start clean next time, and keep the Remotes connected. */
+    perform(A_NEW, 0);
+    undo_clear();
+    quit_req = 0;
+#else
     INPUT_Shutdown();
+#endif
     return 0;
 }

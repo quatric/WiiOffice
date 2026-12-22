@@ -2407,9 +2407,11 @@ int main(int argc, char **argv)
             } else if (ui_popup_active())
                 ui_popup_close();
             else {
-                backstage = !backstage;
-                bs_page = 0;
-                scan_files();
+                wiiupdate_popup up;
+                if (!WIIUPDATE_Popup(0, &up)) {
+                    if (editing) end_edit(1, 0, 0);
+                    request(A_EXIT, 0);
+                }
             }
         }
         if (ui.wheel && !modal) {
@@ -2468,6 +2470,12 @@ int main(int argc, char **argv)
         }
         ui_end();
     }
+#ifdef SUITE
+    /* Back to the launcher: start clean next time, and keep the Remotes connected. */
+    perform(A_NEW, 0);
+    quit_req = 0;
+#else
     INPUT_Shutdown();
+#endif
     return 0;
 }
