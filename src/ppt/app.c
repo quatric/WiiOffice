@@ -157,6 +157,8 @@ static const HelpRow help_rows[] = {
     {"Home / End", "First, last slide"},
     {"Esc", "End the show"},
     {"Ctrl+Q", "Exit"},
+    {"Alt+F H N G S", "Ribbon tabs"},
+    {"Ctrl+F1", "Show or hide the ribbon"},
     {"F1", "This list"},
 };
 #define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
@@ -2062,6 +2064,28 @@ static void goto_slide(int i)
 static void handle_key(const input_key_event *ev)
 {
     if (ui_modal_active() || ui_osk_active()) return;
+    if ((ev->mods & INPUT_MOD_ALT) && !(ev->mods & INPUT_MOD_CTRL) && ev->ch < 128) { /* Alt+letter: ribbon tabs */
+        static const struct {
+            u8 code, tab;
+        } keys[] = {{0x09, TAB_FILE}, {0x0B, TAB_HOME}, {0x11, TAB_INSERT}, {0x0A, TAB_DESIGN}, {0x16, TAB_SHOW}};
+        for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+            if (ev->code != keys[i].code) continue;
+            if (keys[i].tab == TAB_FILE) {
+                backstage = 1;
+                bs_page = 0;
+                scan_files();
+            } else {
+                cur_tab = keys[i].tab;
+                backstage = 0;
+                ribbon_open = 1;
+            }
+            return;
+        }
+    }
+    if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x3A) { /* Ctrl+F1 folds the ribbon */
+        ribbon_open = !ribbon_open;
+        return;
+    }
     if (backstage) {
         if (ev->code == 0x29) backstage = 0;
         if (bs_page == 1 && recent_key(ev->code, fcount, &fsel)) request(A_OPEN, fsel);

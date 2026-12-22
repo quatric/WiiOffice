@@ -532,6 +532,8 @@ static const HelpRow help_rows[] = {
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
     {"Ctrl+Q", "Exit"},
+    {"Alt+F H N M A W", "Ribbon tabs"},
+    {"Ctrl+F1", "Show or hide the ribbon"},
     {"F1", "This list"},
 };
 #define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
@@ -3345,6 +3347,29 @@ static void handle_key(const input_key_event *ev)
             help_page--;
         else
             help_open = 0;
+        return;
+    }
+    if ((ev->mods & INPUT_MOD_ALT) && !(ev->mods & INPUT_MOD_CTRL) && ev->ch < 128) { /* Alt+letter: ribbon tabs */
+        static const struct {
+            u8 code, tab;
+        } keys[] = {{0x09, TAB_FILE},     {0x0B, TAB_HOME}, {0x11, TAB_INSERT},
+                    {0x10, TAB_FORMULAS}, {0x04, TAB_DATA}, {0x1A, TAB_VIEW}};
+        for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+            if (ev->code != keys[i].code) continue;
+            if (keys[i].tab == TAB_FILE) {
+                backstage = 1;
+                bs_page = 0;
+                scan_files();
+            } else {
+                cur_tab = keys[i].tab;
+                backstage = 0;
+                ribbon_open = 1;
+            }
+            return;
+        }
+    }
+    if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x3A) { /* Ctrl+F1 folds the ribbon */
+        ribbon_open = !ribbon_open;
         return;
     }
     if (backstage) {
