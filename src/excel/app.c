@@ -491,6 +491,7 @@ static int help_open, help_page, help_frame;
 static const HelpRow help_rows[] = {
     {"Ctrl+N / O / S", "New, open, save"},
     {"F12", "Save as"},
+    {"Up / Down, Enter", "Pick a file (Open)"},
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Shift+V", "Paste values"},

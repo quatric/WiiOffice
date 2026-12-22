@@ -71,10 +71,10 @@ void recent_order(const char *dir, char names[][64], int n)
 int recent_key(int code, int n, int *sel)
 {
     if (n <= 0) return 0;
-    if (code == 0x51) (*sel)++;                  /* down */
-    if (code == 0x52) (*sel)--;                  /* up */
-    if (code == 0x4A) *sel = 0;                  /* home */
-    if (code == 0x4D) *sel = n - 1;              /* end */
+    if (code == 0x51) (*sel)++;     /* down */
+    if (code == 0x52) (*sel)--;     /* up */
+    if (code == 0x4A) *sel = 0;     /* home */
+    if (code == 0x4D) *sel = n - 1; /* end */
     if (*sel >= n) *sel = n - 1;
     if (*sel < 0) *sel = 0;
     return code == 0x28 || code == 0x58;

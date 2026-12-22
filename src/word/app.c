@@ -509,6 +509,7 @@ static Fmt paint;
 static const HelpRow help_rows[] = {
     {"Ctrl+N / O / S", "New, open, save"},
     {"F12", "Save as"},
+    {"Up / Down, Enter", "Pick a file (Open)"},
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+A", "Select all"},
