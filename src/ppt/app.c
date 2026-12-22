@@ -70,6 +70,8 @@ enum {
     CMD_TABLEOP,
     CMD_HIDESLIDE,
     CMD_ANIM,
+    CMD_ALIGNMENU,
+    CMD_PLACE,
     CMD_CENTERH,
     CMD_CENTERV,
     CMD_CUTOBJ,
@@ -136,6 +138,7 @@ static const HelpRow help_rows[] = {
     {"In a table: type, Tab", "Fill cells, next cell"},
     {"Enter / F2", "Edit text"},
     {"Arrows (+Shift)", "Nudge object"},
+    {"Alt+arrows", "Resize object"},
     {"PgUp / PgDn", "Previous, next slide"},
     {"Delete", "Delete object"},
     {"Esc", "Deselect"},
@@ -1319,6 +1322,25 @@ static void do_cmd(int cmd, int arg)
             table_resize(t, t->rows + (arg == 0) - (arg == 1), t->cols + (arg == 2) - (arg == 3));
         }
         break;
+    case CMD_ALIGNMENU: {
+        static const char *where[6] = {"Left edge", "Centre across", "Right edge", "Top", "Centre down", "Bottom"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 6; i++)
+            ui_popup_add(where[i], CMD_PLACE, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_PLACE:
+        if (o) {
+            ckpt();
+            o = SO();
+            if (arg < 3)
+                o->x = arg == 0 ? 0 : arg == 1 ? (DK.w - o->w) / 2 : DK.w - o->w;
+            else
+                o->y = arg == 3 ? 0 : arg == 4 ? (DK.h - o->h) / 2 : DK.h - o->h;
+            deck_modified = 1;
+            want_thumb = 1;
+        }
+        break;
     case CMD_CENTERH:
 
 
@@ -1533,7 +1555,12 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 28, 66, 24, "Send Back", 0, 10, 0, so != NULL)) do_cmd(CMD_BACK, 0);
         if (ui_btn(x + 68, y, 46, 24, "Dup", 0, 10, 0, so != NULL)) do_cmd(CMD_DUPOBJ, 0);
         if (ui_btn(x + 68, y + 28, 46, 24, "Del", 0, 10, 0, so != NULL)) do_cmd(CMD_DELOBJ, 0);
-        x += 118;
+        if (ui_btn(x + 116, y, 50, 52, "Align v", 0, 10, 0, so != NULL)) {
+            px_ = x + 80;
+            py_ = y + 52;
+            do_cmd(CMD_ALIGNMENU, 0);
+        }
+        x += 170;
         ui_group_label(x0, x - x0, "Arrange");
     } else if (cur_tab == TAB_INSERT) {
         x0 = x;
@@ -1989,6 +2016,20 @@ static void canvas_draw_and_point(void)
 }
 
 /* ------------------------------------------------------------ keyboard */
+/* wider, narrower, taller or shorter from the keyboard */
+static void grow(float dw, float dh)
+{
+    Obj *o = SO();
+    if (!o) return;
+    ckpt();
+    o = SO();
+    int flat = o->type == OB_LINE || o->type == OB_ARROW;
+    if (o->w + dw >= (flat ? -DK.w : 10)) o->w += dw;
+    if (o->h + dh >= (flat ? -DK.h : 10)) o->h += dh;
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
 static void nudge(float dx, float dy)
 {
     Obj *o = SO();
@@ -2182,6 +2223,11 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_EXIT, 0);
             return;
         }
+        return;
+    }
+    /* Alt+arrows resize the selected object */
+    if ((ev->mods & INPUT_MOD_ALT) && SO() && ev->code >= 0x4F && ev->code <= 0x52) {
+        grow(ev->code == 0x4F ? 5 : ev->code == 0x50 ? -5 : 0, ev->code == 0x51 ? 5 : ev->code == 0x52 ? -5 : 0);
         return;
     }
     switch (ev->code) {

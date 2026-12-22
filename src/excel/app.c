@@ -103,6 +103,11 @@ enum {
     CMD_SELROW,
     CMD_RULE,
     CMD_MERGE,
+    CMD_HIDE,
+    CMD_UNHIDE,
+    CMD_DUPSHEET,
+    CMD_STYLEMENU,
+    CMD_PRESET,
     CMD_NOTE,
     CMD_FREEZE,
     CMD_SERIES,
@@ -500,6 +505,8 @@ static const HelpRow help_rows[] = {
     {"F2", "Edit cell"},
     {"Shift+F2", "Comment"},
     {"Ctrl+M", "Merge or split cells"},
+    {"Ctrl+9 / 0", "Hide rows, columns"},
+    {"Ctrl+Shift+9 / 0", "Unhide them"},
     {"Enter / Tab", "Move down, right"},
     {"Ctrl+arrows", "Jump to the edge"},
     {"Shift+arrows", "Select"},
@@ -770,6 +777,97 @@ static void on_osk_note(const char *t)
     book_touch();
 }
 
+/* rows or columns of the selection out of sight; their size comes back at the usual one */
+static void hide_rc(int is_row, int hide)
+{
+    Sheet *sh = SH();
+    ckpt();
+    int lo = is_row ? rmin() : cmin(), hi = is_row ? rmax() : cmax(), n = is_row ? MAXR : MAXC;
+    if (hide && hi - lo + 1 >= n) return;
+    if (!hide) { /* also the ones just outside, which cannot be selected */
+        while (lo > 0 && (is_row ? sh->rowh[lo - 1] : sh->colw[lo - 1]) <= 0)
+            lo--;
+        while (hi < n - 1 && (is_row ? sh->rowh[hi + 1] : sh->colw[hi + 1]) <= 0)
+            hi++;
+    }
+    for (int i = lo; i <= hi; i++) {
+        float *v = is_row ? &sh->rowh[i] : &sh->colw[i];
+        if (hide)
+            *v = 0;
+        else if (*v <= 0)
+            *v = is_row ? DEF_ROWH : DEF_COLW;
+    }
+    if (hide) { /* step off what has gone */
+        int at = hi + 1 < n ? hi + 1 : lo - 1;
+        if (is_row)
+            ar = sr = at;
+        else
+            ac = sc = at;
+    }
+    book_touch();
+}
+
+static void duplicate_sheet(void)
+{
+    Sheet *from = SH();
+    if (B.n >= MAXSHEETS) {
+        ui_toast("The workbook is full.");
+        return;
+    }
+    ckpt();
+    char name[64];
+    snprintf(name, sizeof name, "%.24s (2)", from->name);
+    Sheet *to = book_add_sheet(name);
+    if (!to) return;
+    for (int r = 0; r < MAXR; r++)
+        for (int c = 0; c < MAXC; c++) {
+            const Cell *s = from->cells[r][c];
+            if (!s) continue;
+            Cell *d = sheet_cell(to, r, c, 1);
+            if (!d) continue;
+            *d = *s;
+            d->text = s->text ? strdup(s->text) : NULL;
+            d->vs = NULL;
+            d->gen = 0;
+            d->busy = 0;
+        }
+    memcpy(to->colw, from->colw, sizeof to->colw);
+    memcpy(to->rowh, from->rowh, sizeof to->rowh);
+    memcpy(to->rules, from->rules, sizeof to->rules);
+    memcpy(to->merges, from->merges, sizeof to->merges);
+    memcpy(to->notes, from->notes, sizeof to->notes);
+    to->nrule = from->nrule;
+    to->nmerge = from->nmerge;
+    to->nnotes = from->nnotes;
+    to->maxr = from->maxr;
+    to->maxc = from->maxc;
+    select_sheet(B.n - 1);
+    book_touch();
+}
+
+/* ready-made looks: text and background colour, weight */
+static const struct {
+    const char *name;
+    u32 text, fill;
+    u8 flags;
+} presets[] = {{"Normal", 0, 0, 0},
+               {"Good", 0x006100, 0xC6EFCE, 0},
+               {"Bad", 0x9C0006, 0xFFC7CE, 0},
+               {"Neutral", 0x9C5700, 0xFFEB9C, 0},
+               {"Heading", 0x1F3763, 0xD9E1F2, S_B},
+               {"Title bar", 0xFFFFFF, 0x217346, S_B},
+               {"Note", 0x000000, 0xFFFFCC, 0},
+               {"Total", 0x000000, 0xEDEDED, S_B}};
+#define NPRESETS ((int)(sizeof presets / sizeof presets[0]))
+
+static void st_preset(CStyle *s, int i)
+{
+    s->color = presets[i].text;
+    s->fill = presets[i].fill;
+    s->hasfill = presets[i].fill != 0;
+    s->flags = (s->flags & ~S_B) | presets[i].flags;
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -907,6 +1005,10 @@ static void move_active(int dr, int dc, int extend)
     if (ar >= MAXR) ar = MAXR - 1;
     if (ac < 0) ac = 0;
     if (ac >= MAXC) ac = MAXC - 1;
+    while (SH()->rowh[ar] <= 0 && ar + (dr < 0 ? -1 : 1) >= 0 && ar + (dr < 0 ? -1 : 1) < MAXR)
+        ar += dr < 0 ? -1 : 1;
+    while (SH()->colw[ac] <= 0 && ac + (dc < 0 ? -1 : 1) >= 0 && ac + (dc < 0 ? -1 : 1) < MAXC)
+        ac += dc < 0 ? -1 : 1;
     if (!extend) {
         sr = ar;
         sc = ac;
@@ -1615,6 +1717,23 @@ static void do_cmd(int cmd, int arg)
         book_touch();
         break;
     }
+    case CMD_HIDE:
+        hide_rc(arg, 1);
+        break;
+    case CMD_UNHIDE:
+        hide_rc(arg, 0);
+        break;
+    case CMD_DUPSHEET:
+        duplicate_sheet();
+        break;
+    case CMD_STYLEMENU:
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < NPRESETS; i++)
+            ui_popup_add(presets[i].name, CMD_PRESET, i, presets[i].fill ? presets[i].fill : 0xFFFFFF, 0);
+        break;
+    case CMD_PRESET:
+        apply_style(st_preset, arg, 0);
+        break;
     case CMD_MERGE:
         merge_cells();
         break;
@@ -1667,6 +1786,7 @@ static void do_cmd(int cmd, int arg)
     case CMD_SHEETMENU:
         ui_popup_open(px_, py_);
         ui_popup_add("Rename", CMD_RENAME, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Duplicate Sheet", CMD_DUPSHEET, 0, 0xFFFFFFFF, 0);
         if (B.n > 1) ui_popup_add("Delete Sheet", CMD_DELSHEET, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_RENAME: {
@@ -1845,6 +1965,16 @@ static void ribbon_draw(void)
         }
         x += 62;
         ui_group_label(x0, x - x0, "Cells");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 56, 52, "Styles v", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_STYLEMENU, 0);
+        }
+        x += 60;
+        ui_group_label(x0, x - x0, "Styles");
         ui_vsep(x, y, 62);
         x += 4;
 
@@ -2231,7 +2361,7 @@ static void draw_grid(void)
         for (int c = first_col(); c <= lastc; c = next_col(c)) {
             float w = cw(c);
             Cell *cell = sh->cells[r][c];
-            if (cell && !(editing && r == ar && c == ac)) {
+            if (cell && w > 0 && h > 0 && !(editing && r == ar && c == ac)) {
                 CStyle st = style_get(cell->style);
                 if (st.border) gfx_frame(x, y, w, h, RGB(0, 0, 0));
                 char t[128];
@@ -2401,8 +2531,9 @@ static void draw_grid(void)
             int in = c >= c1 && c <= c2;
             if (in) gfx_rect(x, gy0 - HDR_H, w, HDR_H, RGB(202, 224, 210));
             gfx_line(x + w, gy0 - HDR_H, x + w, gy0, RGB(190, 190, 190));
-            gfx_text(in ? FACE(0, 1, 0) : 0, 12, t, x + (w - gfx_text_w(0, 12, t)) / 2, gy0 - 5,
-                     in ? RGB(23, 85, 50) : RGB(80, 80, 80));
+            if (w > 0)
+                gfx_text(in ? FACE(0, 1, 0) : 0, 12, t, x + (w - gfx_text_w(0, 12, t)) / 2, gy0 - 5,
+                         in ? RGB(23, 85, 50) : RGB(80, 80, 80));
             x += w;
         }
         gfx_clip(0, gy0, gx0, gh);
@@ -2414,8 +2545,9 @@ static void draw_grid(void)
             int in = r >= r1 && r <= r2;
             if (in) gfx_rect(0, y, gx0, h, RGB(202, 224, 210));
             gfx_line(0, y + h, gx0, y + h, RGB(190, 190, 190));
-            gfx_text(in ? FACE(0, 1, 0) : 0, 12, t, (gx0 - gfx_text_w(0, 12, t)) / 2, y + h / 2 + 4,
-                     in ? RGB(23, 85, 50) : RGB(80, 80, 80));
+            if (h > 0)
+                gfx_text(in ? FACE(0, 1, 0) : 0, 12, t, (gx0 - gfx_text_w(0, 12, t)) / 2, y + h / 2 + 4,
+                         in ? RGB(23, 85, 50) : RGB(80, 80, 80));
             y += h;
         }
         gfx_unclip();
@@ -2975,6 +3107,14 @@ static void handle_key(const input_key_event *ev)
             return;
         case 'h':
             do_cmd(CMD_REPLACE, 0);
+            return;
+        case '9':
+        case '(':
+            do_cmd(shift ? CMD_UNHIDE : CMD_HIDE, 1);
+            return;
+        case '0':
+        case ')':
+            do_cmd(shift ? CMD_UNHIDE : CMD_HIDE, 0);
             return;
         case 'm':
             do_cmd(CMD_MERGE, 0);

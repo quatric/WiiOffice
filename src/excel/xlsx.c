@@ -435,6 +435,8 @@ static void sx_start(void *ud, const char *el, const char **a)
         double hpt = ht ? atof(ht) : 0;
         if (hpt > 409.5) hpt = 409.5; /* Excel's tallest row */
         if (r >= 0 && r < MAXR && ht && hpt >= 0) x->sh->rowh[r] = (float)(hpt * 4.0 / 3.0);
+        const char *gone = attr(a, "hidden");
+        if (r >= 0 && r < MAXR && gone && !strcmp(gone, "1")) x->sh->rowh[r] = 0;
     } else if (!strcmp(l, "c")) {
         x->in_c = 1;
         x->r = x->c = -1;
@@ -1209,7 +1211,10 @@ int xlsx_save(const char *path)
         if (ncol) {
             buf_s(&sx, "<cols>");
             for (int c = 0; c < MAXC; c++)
-                if (fabsf(sh->colw[c] - DEF_COLW) > 0.5f)
+                if (sh->colw[c] <= 0)
+                    buf_f(&sx, "<col min=\"%d\" max=\"%d\" width=\"8.43\" hidden=\"1\" customWidth=\"1\"/>", c + 1,
+                          c + 1);
+                else if (fabsf(sh->colw[c] - DEF_COLW) > 0.5f)
                     buf_f(&sx, "<col min=\"%d\" max=\"%d\" width=\"%.2f\" customWidth=\"1\"/>", c + 1, c + 1,
                           (sh->colw[c] - 5) / 7.0);
             buf_s(&sx, "</cols>");
@@ -1225,7 +1230,10 @@ int xlsx_save(const char *path)
             int custom = fabsf(sh->rowh[r] - DEF_ROWH) > 0.5f;
             if (!any && !custom) continue;
             buf_f(&sx, "<row r=\"%d\"", r + 1);
-            if (custom) buf_f(&sx, " ht=\"%.2f\" customHeight=\"1\"", sh->rowh[r] * 0.75);
+            if (sh->rowh[r] <= 0)
+                buf_s(&sx, " hidden=\"1\"");
+            else if (custom)
+                buf_f(&sx, " ht=\"%.2f\" customHeight=\"1\"", sh->rowh[r] * 0.75);
             buf_s(&sx, ">");
             for (int c = 0; c <= sh->maxc; c++) {
                 Cell *x = sh->cells[r][c];
