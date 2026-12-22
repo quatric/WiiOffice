@@ -104,6 +104,10 @@ enum {
     CMD_RULE,
     CMD_MERGE,
     CMD_HIDE,
+    CMD_FILLSEL,
+    CMD_COPYUP,
+    CMD_TIME,
+    CMD_GOALSEEK,
     CMD_UNHIDE,
     CMD_DUPSHEET,
     CMD_STYLEMENU,
@@ -489,6 +493,10 @@ static const HelpRow help_rows[] = {
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
     {"Ctrl+;", "Today's date"},
+    {"Ctrl+Shift+;", "The time"},
+    {"Ctrl+'", "Copy the cell above"},
+    {"Ctrl+Enter", "Fill the selection"},
+    {"F4 (editing)", "Fix a reference with $"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
     {"Ctrl+Shift+$", "Currency format"},
@@ -868,6 +876,67 @@ static void st_preset(CStyle *s, int i)
     s->flags = (s->flags & ~S_B) | presets[i].flags;
 }
 
+static void do_cmd(int cmd, int arg);
+
+/* Goal Seek: change one cell until the formula in another gives the number wanted */
+static double goal_target;
+static int goal_r, goal_c;
+
+static int goal_try(int r, int c, double x, double *out)
+{
+    char t[40];
+    snprintf(t, sizeof t, "%.15g", x);
+    sheet_set_input(SH(), r, c, t);
+    Val v = cell_value(SH(), goal_r, goal_c);
+    if (v.t != V_NUM) return 0;
+    *out = v.n - goal_target;
+    return 1;
+}
+
+static void on_osk_goal_cell(const char *s)
+{
+    char t[16];
+    int n = 0, r, c;
+    for (; *s && n < 15; s++)
+        if (*s != ' ' && *s != '$') t[n++] = *s >= 'a' && *s <= 'z' ? *s - 32 : *s;
+    t[n] = 0;
+    if (ref_parse(t, &r, &c) != 0 || r < 0 || c < 0 || r >= MAXR || c >= MAXC || (r == goal_r && c == goal_c)) {
+        ui_toast("That is not a cell that can be changed.");
+        return;
+    }
+    Val was = cell_value(SH(), r, c);
+    ckpt();
+    double x0 = was.t == V_NUM ? was.n : 0, x1 = x0 ? x0 * 1.01 : 1, f0, f1;
+    if (!goal_try(r, c, x0, &f0) || !goal_try(r, c, x1, &f1)) {
+        ui_toast("The formula does not give a number.");
+        do_cmd(CMD_UNDO, 0);
+        return;
+    }
+    for (int i = 0; i < 60 && fabs(f1) > 1e-7; i++) {
+        if (f1 == f0) break;
+        double x2 = x1 - f1 * (x1 - x0) / (f1 - f0);
+        x0 = x1, f0 = f1, x1 = x2;
+        if (!goal_try(r, c, x1, &f1)) break;
+    }
+    book_touch();
+    if (fabs(f1) > 1e-4) {
+        do_cmd(CMD_UNDO, 0);
+        ui_toast("Goal Seek found no value that works.");
+    } else
+        ui_toast("Goal Seek found a solution.");
+}
+
+static void on_osk_goal(const char *s)
+{
+    char *end;
+    goal_target = strtod(s, &end);
+    if (end == s) {
+        ui_toast("Type the number the formula should give.");
+        return;
+    }
+    ui_osk("By changing which cell", "", 0, 15, on_osk_goal_cell);
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -984,8 +1053,12 @@ static int cell_too_long(int r, int c)
     return 1;
 }
 
+static int fill_r1, fill_r2, fill_c1, fill_c2; /* what was selected when typing began */
+
 static void start_edit(int enter_mode, const char *initial)
 {
+    fill_r1 = fill_r2 = ar;
+    fill_c1 = fill_c2 = ac;
     editing = 1;
     ac_off = 0;
     edit_enter = enter_mode;
@@ -1717,6 +1790,29 @@ static void do_cmd(int cmd, int arg)
         book_touch();
         break;
     }
+    case CMD_GOALSEEK:
+        goal_r = ar;
+        goal_c = ac;
+        if (!SH()->cells[ar][ac] || !SH()->cells[ar][ac]->isf)
+            ui_toast("Pick the cell with the formula first.");
+        else
+            ui_osk("Set this cell to", "", 0, 24, on_osk_goal);
+        break;
+    case CMD_COPYUP: /* what the cell above holds, ready to edit */
+        if (ar > 0) {
+            char t[600];
+            cell_input_text(SH(), ar - 1, ac, t, sizeof t);
+            start_edit(0, t);
+        }
+        break;
+    case CMD_TIME: {
+        time_t now = time(NULL);
+        struct tm *tm = localtime(&now);
+        char t[16] = "";
+        if (tm) strftime(t, sizeof t, "%H:%M", tm);
+        start_edit(1, t);
+        break;
+    }
     case CMD_HIDE:
         hide_rc(arg, 1);
         break;
@@ -2039,6 +2135,12 @@ static void ribbon_draw(void)
         }
         x += 4 * 66 + 74;
         ui_group_label(x0, x - x0, "Function Library");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 66, 52, "Goal Seek", 0, 11, 0, 1)) do_cmd(CMD_GOALSEEK, 0);
+        x += 70;
+        ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
         x0 = x;
         if (ui_btn(x, y, 80, 24, "Sort A to Z", 0, 11, 0, 1)) do_cmd(CMD_SORT, 0);
@@ -2373,6 +2475,12 @@ static void draw_grid(void)
                     int num = v.t == V_NUM, err = v.t == V_ERR;
                     int al = st.align ? st.align : (num ? AL_RIGHT : (err || v.t == V_BOOL) ? AL_CENTER : AL_LEFT);
                     float cx = x + 3, clipw = w;
+                    if (num && tw > w - 4 && st.numfmt == NF_GENERAL) {
+                        for (int digits = 9; digits >= 1 && tw > w - 4; digits--) {
+                            snprintf(t, sizeof t, "%.*g", digits, v.n);
+                            tw = gfx_text_w(face, fpx, t);
+                        }
+                    }
                     if (num && tw > w - 4) {
                         strcpy(t, "###");
                         tw = gfx_text_w(face, fpx, t);
@@ -2938,8 +3046,42 @@ static void grid_pointer(void)
 static void edit_key(const input_key_event *ev)
 {
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
-    (void)ctrl;
     int n = strlen(ebuf);
+    if (ev->code == 0x3D && ebuf[0] == '=') { /* F4: A1 -> $A$1 -> A1 */
+        int e = ecur, s = ecur;
+        while (s > 0 && ((ebuf[s - 1] >= '0' && ebuf[s - 1] <= '9') || ebuf[s - 1] == '$' ||
+                         ((ebuf[s - 1] | 32) >= 'a' && (ebuf[s - 1] | 32) <= 'z')))
+            s--;
+        char plain[24], out[32];
+        int k = 0, had = 0, o = 0;
+        for (int i = s; i < e && k < 20; i++)
+            if (ebuf[i] == '$')
+                had = 1;
+            else
+                plain[k++] = ebuf[i];
+        plain[k] = 0;
+        int r, c;
+        if (!k || ref_parse(plain, &r, &c) != 0) return;
+        for (int i = 0; i < k; i++) {
+            if (!had && (i == 0 || (plain[i] <= '9' && plain[i - 1] > '9'))) out[o++] = '$';
+            out[o++] = plain[i];
+        }
+        if (n - (e - s) + o >= (int)sizeof ebuf) return;
+        memmove(ebuf + s + o, ebuf + e, n - e + 1);
+        memcpy(ebuf + s, out, o);
+        ecur = s + o;
+        return;
+    }
+    if (ctrl && (ev->code == 0x28 || ev->code == 0x58)) { /* Ctrl+Enter: the same into every selected cell */
+        editing = 0;
+        ckpt();
+        for (int r = fill_r1; r <= fill_r2 && r < MAXR; r++)
+            for (int c = fill_c1; c <= fill_c2 && c < MAXC; c++)
+                sheet_set_input(SH(), r, c, ebuf);
+        sr = fill_r1, sc = fill_c1, ar = fill_r2, ac = fill_c2;
+        book_touch();
+        return;
+    }
     switch (ev->code) {
     case 0x28:
     case 0x58:
@@ -3116,6 +3258,12 @@ static void handle_key(const input_key_event *ev)
         case ')':
             do_cmd(shift ? CMD_UNHIDE : CMD_HIDE, 0);
             return;
+        case '\'':
+            do_cmd(CMD_COPYUP, 0);
+            return;
+        case ':':
+            do_cmd(CMD_TIME, 0);
+            return;
         case 'm':
             do_cmd(CMD_MERGE, 0);
             return;
@@ -3278,6 +3426,7 @@ static void handle_key(const input_key_event *ev)
         char s[2] = {ev->ch, 0};
         sel_chart = -1;
         start_edit(1, s);
+        fill_r1 = rmin(), fill_r2 = rmax(), fill_c1 = cmin(), fill_c2 = cmax(); /* for Ctrl+Enter */
         sr = ar;
         sc = ac;
     }

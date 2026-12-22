@@ -154,6 +154,8 @@ int can_redo(void);
 int pos_to_view(Pos p, float *x, float *absy, float *h);
 Pos view_to_pos(float x, float absy);
 int doc_word_count(void);
+int doc_sel_words(void);
+void ed_move_para(int by); /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */
 float para_indent(const Para *p);

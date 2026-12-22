@@ -531,6 +531,7 @@ static const HelpRow help_rows[] = {
     {"F5", "Go to page"},
     {"F7", "Word count"},
     {"F6", "Jump to a heading"},
+    {"Alt+Shift+Up / Down", "Move paragraph"},
     {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
     {"Ctrl+M / Shift+M", "Indent, outdent"},
     {"Ctrl++ / -", "Zoom in, out"},
@@ -1613,7 +1614,10 @@ static void status_draw(void)
     float cy, cx, h;
     int page = 1;
     if (pos_to_view(caret, &cx, &cy, &h)) page = (int)(cy / (PG.h + PAGE_GAP)) + 1;
-    snprintf(t, sizeof t, "Page %d of %d     %d words", page, doc_pages, doc_word_count());
+    if (ed_has_sel())
+        snprintf(t, sizeof t, "Page %d of %d     %d of %d words", page, doc_pages, doc_sel_words(), doc_word_count());
+    else
+        snprintf(t, sizeof t, "Page %d of %d     %d words", page, doc_pages, doc_word_count());
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
     if (toast_ttl > 0 && toast) {
         gfx_text(0, 11, toast, 250, y + 14, RGB(255, 235, 150));
@@ -1962,6 +1966,12 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_SIZEDN, 0);
             return;
         }
+    }
+    if ((ev->mods & INPUT_MOD_ALT) && shift && (ev->code == 0x52 || ev->code == 0x51)) {
+        ck(0);
+        ed_move_para(ev->code == 0x52 ? -1 : 1);
+        want_scroll = 1;
+        return;
     }
     switch (ev->code) {
     case 0x28:

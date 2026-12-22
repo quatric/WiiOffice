@@ -1578,6 +1578,38 @@ void ed_paste(void)
     anchor = caret;
 }
 
+int doc_sel_words(void)
+{
+    if (!ed_has_sel()) return 0;
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    int n = 0;
+    for (int pi = a.p; pi <= b.p; pi++) {
+        const Para *p = &D.p[pi];
+        int in = 0;
+        for (int i = pi == a.p ? a.i : 0; i < (pi == b.p ? b.i : p->len); i++) {
+            int w = p->t[i] > ' ';
+            if (w && !in) n++;
+            in = w;
+        }
+    }
+    return n;
+}
+
+void ed_move_para(int by)
+{
+    int to = caret.p + by;
+    if (to < 0 || to >= D.n) return;
+    Para t = D.p[to];
+    D.p[to] = D.p[caret.p];
+    D.p[caret.p] = t;
+    D.p[to].dirty = D.p[caret.p].dirty = 1;
+    caret.p = to;
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+}
+
 int doc_word_count(void)
 {
     int n = 0;

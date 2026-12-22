@@ -14,9 +14,9 @@ Input: Wii Remote pointer, USB keyboard/mouse, and an on-screen keyboard
 ## Features
 
 - **All apps:** ribbon tabs, templates under File > New, save/open on the SD card, AutoRecover, keyboard shortcuts (F1 or the ? button lists them), in-app updates.
-- **Word:** styles, lists, margins and paragraph spacing, symbols, highlight, superscript and subscript, format painter, change case, find and replace, go to page, page numbers and headers, PNG and JPEG pictures, AutoCorrect, tables, line spacing, indents, a headings menu, word count.
-- **Excel:** about 125 functions, charts, sorting, find and replace, go to cell, fill series, remove duplicates, paste values and transposed, fit column width, freeze panes, data bars and colour scales, AutoComplete, merged cells, cell comments, hidden rows and columns, duplicate sheet, cell styles, selection totals in the status bar.
-- **PowerPoint:** themes, shapes, PNG and JPEG pictures, slide sorter, find and replace, fade/push/wipe transitions, slide show with laser pointer, pen, auto advance, blank screen and timer, speaker notes, appear-on-click objects, hidden slides, tables, object alignment and keyboard resizing.
+- **Word:** styles, lists, margins and paragraph spacing, symbols, highlight, superscript and subscript, format painter, change case, find and replace, go to page, page numbers and headers, PNG and JPEG pictures, AutoCorrect, tables, line spacing, indents, a headings menu, moving paragraphs, word and selection counts.
+- **Excel:** about 125 functions, charts, sorting, find and replace, go to cell, fill series, remove duplicates, paste values and transposed, fit column width, freeze panes, data bars and colour scales, AutoComplete, merged cells, cell comments, hidden rows and columns, duplicate sheet, cell styles, Goal Seek, fill a selection with Ctrl+Enter, selection totals in the status bar.
+- **PowerPoint:** themes, shapes, PNG and JPEG pictures, slide sorter, find and replace, fade/push/wipe transitions, slide show with laser pointer, pen, auto advance, blank screen and timer, speaker notes, appear-on-click objects, hidden slides, tables, object alignment and keyboard resizing, next-slide preview beside the notes.
 
 To insert a picture, put the `.png` or `.jpg` file in the app's folder (`/WiiWord` or `/WiiPoint`) on the SD card, then Insert > Picture. AutoRecover copies are written every two minutes to `AutoRecover.docx`, `.xlsx` or `.pptx` in the app's folder.
 

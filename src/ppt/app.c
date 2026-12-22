@@ -123,6 +123,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+X / C / V", "Cut, copy, paste object"},
     {"Ctrl+D", "Duplicate object"},
     {"Ctrl+M", "New slide"},
+    {"Ctrl+Shift+D", "Duplicate slide"},
     {"Ctrl+Shift+N", "Speaker notes"},
     {"Ctrl+Shift+H", "Hide slide"},
     {"Ctrl+Shift+A", "Appear on click"},
@@ -2131,6 +2132,9 @@ static void handle_key(const input_key_event *ev)
             case 'm':
                 do_cmd(CMD_CENTERV, 0);
                 return;
+            case 'd':
+                do_cmd(CMD_DUPSLIDE, 0);
+                return;
             case 'h':
                 do_cmd(CMD_HIDESLIDE, 0);
                 return;
@@ -2376,7 +2380,7 @@ static void show_run(void)
         while (*t && y < H - 24) {
             char line[120];
             int n = 0, cut;
-            while (t[n] && t[n] != '\n' && n < 90)
+            while (t[n] && t[n] != '\n' && n < 72)
                 n++;
             cut = n;
             if (t[n] && t[n] != '\n') {
@@ -2391,6 +2395,17 @@ static void show_run(void)
             while (*t == ' ' || *t == '\n')
                 t++;
         }
+    }
+    if (notes_on) {
+        int next = show_idx + 1;
+        while (next < DK.n && DK.s[next]->hidden)
+            next++;
+        float k = 74.0f / DK.h, nw = DK.w * k;
+        if (next < DK.n) {
+            gfx_text(0, 10, "Next", W - nw - 10, H - 100, RGB(180, 180, 180));
+            slide_render(DK.s[next], W - nw - 10, H - 96, k, R_THUMB, NULL, 0, 0);
+        } else
+            gfx_text(0, 10, "Last slide", W - 90, H - 60, RGB(180, 180, 180));
     }
     ink_draw();
     if (auto_on && !pen_on && ++auto_t >= AUTO_FRAMES) { /* round and round */
