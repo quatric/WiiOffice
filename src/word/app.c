@@ -22,6 +22,7 @@
 #include "icons.h"
 #include "help.h"
 #include "image.h"
+#include "recent.h"
 
 #define APP_NAME    "WiiWord"
 #define APP_VERSION "0.4.0"
@@ -319,6 +320,7 @@ static int save_to(const char *p)
     mkdir(DOC_DIR, 0777);
     int ok = !strcasecmp(ext_of(p), ".txt") ? txt_save(p) : docx_save(p);
     if (ok) {
+        recent_add(DOC_DIR, p);
         snprintf(path, sizeof path, "%s", p);
         set_toast("Saved.");
     } else
@@ -330,6 +332,7 @@ static int load_from(const char *p)
 {
     int ok = !strcasecmp(ext_of(p), ".txt") ? txt_load(p) : docx_load(p);
     if (ok) {
+        recent_add(DOC_DIR, p);
         snprintf(path, sizeof path, "%s", p);
         scroll_y = scroll_x = 0;
         undo_clear();
@@ -343,6 +346,7 @@ static int load_from(const char *p)
 
 static char flist[40][64];
 static int fcount;
+static int fsel; /* the file the keyboard is on */
 static void scan_files(void)
 {
     fcount = 0;
@@ -356,6 +360,8 @@ static void scan_files(void)
         snprintf(flist[fcount++], 64, "%s", e->d_name);
     }
     closedir(d);
+    recent_order(DOC_DIR, flist, fcount);
+    fsel = 0;
 }
 
 /* ------------------------------------------------------------- OSK */
@@ -1712,10 +1718,12 @@ static void backstage_draw(void)
         gfx_text(0, 24, "Open", 175, 50, C_BLUE);
         gfx_text(0, 12, DOC_DIR, 175, 72, RGB(110, 110, 110));
         if (!fcount) gfx_text(0, 13, "No .docx or .txt files found.", 175, 100, RGB(110, 110, 110));
-        for (int i = 0; i < fcount && i < 14; i++) {
-            float y = 84 + i * 24;
+        for (int i = fsel >= RECENT_ROWS ? fsel - RECENT_ROWS + 1 : 0, row = 0; i < fcount && row < RECENT_ROWS;
+             i++, row++) {
+            float y = 84 + row * 24;
             if (btn(170, y, W - 190, 22, NULL, 0, 12, 0, 1)) request(A_OPEN, i);
             gfx_text(0, 13, flist[i], 178, y + 16, C_TEXT);
+            if (i == fsel) gfx_frame(170, y, W - 190, 22, RGB(90, 90, 90));
         }
     }
 }
@@ -1820,6 +1828,7 @@ static void handle_key(const input_key_event *ev)
     }
     if (backstage) {
         if (ev->code == 0x29) backstage = 0;
+        if (bs_page == 1 && recent_key(ev->code, fcount, &fsel)) request(A_OPEN, fsel);
         return;
     }
     /* A dropdown (font size, colours...) hangs over the first lines of the page; typing must dismiss it

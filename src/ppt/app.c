@@ -14,6 +14,7 @@
 #include "ui.h"
 #include "help.h"
 #include "image.h"
+#include "recent.h"
 #include <strings.h>
 #include "deck.h"
 
@@ -251,6 +252,7 @@ static int save_to(const char *p)
     mkdir(DOC_DIR, 0777);
     int ok = pptx_save(p);
     if (ok) {
+        recent_add(DOC_DIR, p);
         if (p != path) snprintf(path, sizeof path, "%s", p);
         ui_toast("Saved.");
     } else
@@ -261,6 +263,7 @@ static int load_from(const char *p)
 {
     int ok = pptx_load(p);
     if (ok) {
+        recent_add(DOC_DIR, p);
         if (p != path) snprintf(path, sizeof path, "%s", p);
         cur = 0;
         sel = edit_obj = -1;
@@ -278,9 +281,12 @@ static int load_from(const char *p)
 }
 static char flist[40][64];
 static int fcount;
+static int fsel; /* the file the keyboard is on */
 static void scan_files(void)
 {
     fcount = ui_scan(DOC_DIR, ".pptx", NULL, flist, 40);
+    recent_order(DOC_DIR, flist, fcount);
+    fsel = 0;
 }
 
 enum { A_NONE, A_NEW, A_OPEN, A_EXIT };
@@ -2057,6 +2063,7 @@ static void handle_key(const input_key_event *ev)
     if (ui_modal_active() || ui_osk_active()) return;
     if (backstage) {
         if (ev->code == 0x29) backstage = 0;
+        if (bs_page == 1 && recent_key(ev->code, fcount, &fsel)) request(A_OPEN, fsel);
         return;
     }
     if (ui_popup_active()) {
@@ -2598,10 +2605,12 @@ static void backstage_draw(void)
         gfx_text(0, 24, "Open", 175, 50, C_ORANGE);
         gfx_text(0, 12, DOC_DIR, 175, 72, RGB(110, 110, 110));
         if (!fcount) gfx_text(0, 13, "No .pptx files found.", 175, 100, RGB(110, 110, 110));
-        for (int i = 0; i < fcount && i < 14; i++) {
-            float y = 84 + i * 24;
+        for (int i = fsel >= RECENT_ROWS ? fsel - RECENT_ROWS + 1 : 0, row = 0; i < fcount && row < RECENT_ROWS;
+             i++, row++) {
+            float y = 84 + row * 24;
             if (ui_btn(170, y, W - 190, 22, NULL, 0, 12, 0, 1)) request(A_OPEN, i);
             gfx_text(0, 13, flist[i], 178, y + 16, C_TEXT);
+            if (i == fsel) gfx_frame(170, y, W - 190, 22, RGB(90, 90, 90));
         }
     }
 }
