@@ -798,7 +798,9 @@ void ed_insert_utf8(const char *s)
 {
     u32 c;
     while ((c = gfx_utf8_next(&s))) {
-        if (c == '\n')
+        if (D.p[caret.p].tbl && (c == '\n' || c == '\t'))
+            ed_insert_cp(c == '\t' ? ' ' : '\n');
+        else if (c == '\n')
             ed_newline();
         else if (c == '\r')
             continue;
@@ -1208,6 +1210,7 @@ static void fn_align(Para *p, int a)
 }
 static void fn_list(Para *p, int l)
 {
+    if (p->tbl) return;
     p->list = p->list == l ? 0 : l;
 }
 
@@ -1283,6 +1286,7 @@ void ed_style(int st)
 
 void ed_pagebreak(void)
 {
+    if (D.p[caret.p].tbl) return; /* a row cannot be split */
     ed_newline();
     D.p[caret.p].pagebreak = 1;
     touch(caret.p);
@@ -1294,9 +1298,24 @@ void ed_set_header(const char *s)
     doc_modified = 1;
 }
 
+/* pictures and lists go under a table the caret is in, not inside it */
+static void leave_table(void)
+{
+    if (!D.p[caret.p].tbl) return;
+    while (caret.p + 1 < D.n && D.p[caret.p].tbl)
+        caret.p++;
+    if (D.p[caret.p].tbl) {
+        if (!doc_ins_para(D.n)) return;
+        caret.p = D.n - 1;
+    }
+    caret.i = 0;
+    anchor = caret;
+}
+
 void ed_insert_pic(int pic, float w, float h)
 {
     ed_delete_sel();
+    leave_table();
     if (D.p[caret.p].len || D.p[caret.p].pic) ed_newline();
     Para *p = &D.p[caret.p];
     p->pic = pic;
@@ -1565,13 +1584,19 @@ void ed_paste(void)
     if (!clip_n) return;
     ed_delete_sel();
     for (int k = 0; k < clip_n; k++) {
+        int cell = D.p[caret.p].tbl;
         if (k > 0) {
-            if (!raw_split(caret)) break;
-            caret.p++;
-            caret.i = 0;
+            if (cell) { /* a new line in the cell, not a new row */
+                if (raw_insert(caret, '\n', fmt_intern(curfmt))) caret.i++;
+            } else {
+                if (!raw_split(caret)) break;
+                caret.p++;
+                caret.i = 0;
+            }
         }
         for (int i = 0; i < clip_len[k]; i++) {
-            if (!raw_insert(caret, clip_t[k][i], clip_f[k][i])) break;
+            u32 c = clip_t[k][i] == '\t' && D.p[caret.p].tbl ? ' ' : clip_t[k][i]; /* no new cells */
+            if (!raw_insert(caret, c, clip_f[k][i])) break;
             caret.i++;
         }
     }
@@ -1617,7 +1642,8 @@ int ed_insert_contents(void)
     if (!any) return 0;
     ed_delete_sel();
     /* the list goes above the line the caret is at the start of, else after it */
-    if (caret.i > 0 || D.p[caret.p].tbl) ed_newline();
+    leave_table();
+    if (caret.i > 0) ed_newline();
     int at = caret.p;
     for (int i = 0; i < D.n && n < MAXH; i++)
         if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;

@@ -1563,8 +1563,8 @@ static void doc_draw(void)
         if (p->tbl) {
             float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
             float left = pl + PG.ml * zoom, cw = (PG.w - PG.ml - PG.mr) / p->tbl * zoom;
-            gfx_rect(left, top, cw * p->tbl, 1, RGB(110, 110, 110));
-            gfx_rect(left, top + high, cw * p->tbl, 1, RGB(110, 110, 110));
+            gfx_rect(left, top, cw * p->tbl, 2, RGB(110, 110, 110));
+            gfx_rect(left, top + high, cw * p->tbl, 2, RGB(110, 110, 110));
             for (int k = 0; k <= p->tbl; k++)
                 gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
         }
