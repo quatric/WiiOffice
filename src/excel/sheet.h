@@ -52,12 +52,23 @@ typedef struct {
     int x, y, w, h;
 } Chart; /* type 0 bar, 1 line, 2 pie; x,y,w,h in 100% pixels */
 
+/* colouring a range by its own values: bars in the cells, or red through green */
+#define MAXRULES 8
+enum { RULE_BAR, RULE_SCALE };
+typedef struct {
+    s16 r1, c1, r2, c2;
+    u8 type;
+} Rule;
+
 typedef struct {
     char name[32];
     Cell *cells[MAXR][MAXC];
     float colw[MAXC], rowh[MAXR];
     Chart charts[6];
     int nchart;
+    Rule rules[MAXRULES];
+    int nrule;
+
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */
 } Sheet;
 

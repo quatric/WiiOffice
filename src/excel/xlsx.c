@@ -355,6 +355,8 @@ static int map_numfmt(Styles *s, int id)
 /* ================================================================ sheet */
 typedef struct {
     Sheet *sh;
+    int rule; /* the conditional format being read, or -1 */
+    Rule pend;
     SS *ss;
     u16 *xf2style;
     int nxf;
@@ -378,7 +380,35 @@ static void sx_start(void *ud, const char *el, const char **a)
 {
     SX *x = ud;
     const char *l = local(el), *v;
-    if (!strcmp(l, "col")) {
+    if (!strcmp(l, "conditionalFormatting")) {
+        x->rule = -1;
+        const char *ref = attr(a, "sqref");
+        char one[16];
+        int n = 0, r1, c1, r2, c2;
+        while (ref && *ref && *ref != ':' && *ref != ' ' && n < 15)
+            one[n++] = *ref++;
+        one[n] = 0;
+        if (ref_parse(one, &r1, &c1) == 0) {
+            r2 = r1, c2 = c1;
+            if (*ref == ':') {
+                for (n = 0, ref++; *ref && *ref != ' ' && n < 15;)
+                    one[n++] = *ref++;
+                one[n] = 0;
+                if (ref_parse(one, &r2, &c2) != 0) return;
+            }
+            if (r1 >= 0 && c1 >= 0 && r2 < MAXR && c2 < MAXC && x->sh->nrule < MAXRULES) {
+                x->rule = x->sh->nrule;
+                x->pend = (Rule){r1, c1, r2, c2, 0};
+            }
+        }
+    } else if (!strcmp(l, "cfRule")) {
+        const char *t = attr(a, "type");
+        if (x->rule >= 0 && t && (!strcmp(t, "dataBar") || !strcmp(t, "colorScale"))) {
+            x->pend.type = !strcmp(t, "dataBar") ? RULE_BAR : RULE_SCALE;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+            x->rule = -1;
+        }
+    } else if (!strcmp(l, "col")) {
         int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
         double w = (v = attr(a, "width")) ? atof(v) : 0;
         const char *hid = attr(a, "hidden");
@@ -1164,6 +1194,22 @@ int xlsx_save(const char *path)
             buf_s(&sx, "</row>");
         }
         buf_s(&sx, "</sheetData>");
+        for (int i = 0; i < sh->nrule; i++) {
+            const Rule *q = &sh->rules[i];
+            char p1[16], p2[16];
+            ref_str(q->r1, q->c1, p1);
+            ref_str(q->r2, q->c2, p2);
+            buf_f(&sx, "<conditionalFormatting sqref=\"%s:%s\">", p1, p2);
+            buf_f(
+                &sx,
+                q->type == RULE_BAR
+                    ? "<cfRule type=\"dataBar\" priority=\"%d\"><dataBar><cfvo type=\"min\"/><cfvo type=\"max\"/>"
+                      "<color rgb=\"FF638EC6\"/></dataBar></cfRule></conditionalFormatting>"
+                    : "<cfRule type=\"colorScale\" priority=\"%d\"><colorScale><cfvo type=\"min\"/>"
+                      "<cfvo type=\"percentile\" val=\"50\"/><cfvo type=\"max\"/><color rgb=\"FFF8696B\"/>"
+                      "<color rgb=\"FFFFEB84\"/><color rgb=\"FF63BE7B\"/></colorScale></cfRule></conditionalFormatting>",
+                i + 1);
+        }
         if (sh->nchart) {
             ndrawings++;
             drawing_of_sheet[si] = ndrawings;

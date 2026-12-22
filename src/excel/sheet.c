@@ -1863,6 +1863,8 @@ typedef struct {
     float colw[MAXC], rowh[MAXR];
     Chart charts[6];
     int nchart;
+    Rule rules[MAXRULES];
+    int nrule;
     SnapCell *cells;
     int ncells;
 } SnapSheet;
@@ -1890,6 +1892,8 @@ BookSnap *book_snap(void)
         memcpy(d->rowh, sh->rowh, sizeof d->rowh);
         memcpy(d->charts, sh->charts, sizeof d->charts);
         d->nchart = sh->nchart;
+        memcpy(d->rules, sh->rules, sizeof d->rules);
+        d->nrule = sh->nrule;
         int cnt = 0;
         for (int r = 0; r <= sh->maxr; r++)
             for (int c = 0; c <= sh->maxc; c++)
@@ -1931,6 +1935,8 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->rowh, d->rowh, sizeof sh->rowh);
         memcpy(sh->charts, d->charts, sizeof sh->charts);
         sh->nchart = d->nchart;
+        memcpy(sh->rules, d->rules, sizeof sh->rules);
+        sh->nrule = d->nrule;
         for (int k = 0; k < d->ncells; k++) {
             SnapCell *sc = &d->cells[k];
             Cell *x = sheet_cell(sh, sc->r, sc->c, 1);

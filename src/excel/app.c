@@ -101,6 +101,7 @@ enum {
     CMD_SHEETSTEP,
     CMD_SELCOL,
     CMD_SELROW,
+    CMD_RULE,
     CMD_FREEZE,
     CMD_SERIES,
     CMD_DEDUPE,
@@ -700,6 +701,28 @@ static void remove_duplicates(void)
     ui_toast(msg);
 }
 
+/* AutoComplete: the rest of a text already in this column */
+static int ac_off;
+static const char *ac_rest(void)
+{
+    static char found[128];
+    int n = (int)strlen(ebuf);
+    Sheet *sh = SH();
+    if (ac_off || !editing || n < 1 || ecur != n || ebuf[0] == '=' || (ebuf[0] >= '0' && ebuf[0] <= '9')) return NULL;
+    for (int d = 1; d <= sh->maxr + 1 + ar; d++) /* nearest first */
+        for (int side = 0; side < 2; side++) {
+            int r = side ? ar + d : ar - d;
+            if (r < 0 || r >= MAXR || r > sh->maxr || !sh->cells[r][ac]) continue;
+            Cell *q = sh->cells[r][ac];
+            if (q->isf || q->type != V_STR || !q->text) continue;
+            if ((int)strlen(q->text) > n && !strncasecmp(q->text, ebuf, n)) {
+                snprintf(found, sizeof found, "%s", q->text);
+                return found + n;
+            }
+        }
+    return NULL;
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -819,6 +842,7 @@ static int cell_too_long(int r, int c)
 static void start_edit(int enter_mode, const char *initial)
 {
     editing = 1;
+    ac_off = 0;
     edit_enter = enter_mode;
     snprintf(ebuf, sizeof ebuf, "%s", initial);
     ecur = strlen(ebuf);
@@ -841,8 +865,10 @@ static void move_active(int dr, int dc, int extend)
 static void end_edit(int commit, int dr, int dc)
 {
     if (!editing) return;
+    const char *rest = commit ? ac_rest() : NULL; /* asked while still editing */
     editing = 0;
     if (commit) {
+        if (rest) snprintf(ebuf, sizeof ebuf, "%s", rest - strlen(ebuf)); /* with its capitals */
         commit_input(ebuf);
     }
     move_active(dr, dc, 0);
@@ -1492,6 +1518,25 @@ static void do_cmd(int cmd, int arg)
         } else
             ui_toast("Pick a cell near the top left; what is above and left of it stays.");
         break;
+    case CMD_RULE: {
+        Sheet *sh = SH();
+        ckpt();
+        if (arg < 0) { /* take away the ones touching the selection */
+            int k = 0;
+            for (int i = 0; i < sh->nrule; i++) {
+                Rule *q = &sh->rules[i];
+                if (q->r1 > rmax() || q->r2 < rmin() || q->c1 > cmax() || q->c2 < cmin()) sh->rules[k++] = *q;
+            }
+            sh->nrule = k;
+        } else if (rmin() == rmax() && cmin() == cmax())
+            ui_toast("Select the cells to colour first.");
+        else if (sh->nrule >= MAXRULES)
+            ui_toast("This sheet has all the rules it can hold.");
+        else
+            sh->rules[sh->nrule++] = (Rule){rmin(), cmin(), rmax(), cmax(), (u8)arg};
+        book_touch();
+        break;
+    }
     case CMD_SERIES:
         fill_series();
         break;
@@ -1805,6 +1850,14 @@ static void ribbon_draw(void)
         x += 122;
         ui_group_label(x0, x - x0, "Data Tools");
         ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 80, 18, "Data Bars", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_BAR);
+        if (ui_btn(x, y + 19, 80, 18, "Colour Scale", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_SCALE);
+        if (ui_btn(x, y + 38, 80, 18, "Clear Colours", 0, 10, 0, 1)) do_cmd(CMD_RULE, -1);
+        x += 84;
+        ui_group_label(x0, x - x0, "Conditional");
+        ui_vsep(x, y, 62);
         x += 6;
         x0 = x;
         if (ui_btn(x, y, 56, 56, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
@@ -2029,6 +2082,42 @@ static void draw_grid(void)
         }
         y += h;
     }
+    /* conditional colouring */
+    for (int i = 0; i < sh->nrule; i++) {
+        const Rule *q = &sh->rules[i];
+        double lo = 1e300, hi = -1e300;
+        for (int r = q->r1; r <= q->r2; r++)
+            for (int c = q->c1; c <= q->c2; c++) {
+                Val v = cell_value(sh, r, c);
+                if (v.t != V_NUM) continue;
+                if (v.n < lo) lo = v.n;
+                if (v.n > hi) hi = v.n;
+            }
+        if (hi < lo) continue;
+        y = gy0;
+        for (int r = first_row(); r <= lastr; r = next_row(r)) {
+            x = gx0;
+            for (int c = first_col(); c <= lastc; c = next_col(c)) {
+                Val v = r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 ? cell_value(sh, r, c) : (Val){V_EMPTY};
+                if (v.t == V_NUM) {
+                    float k = hi > lo ? (float)((v.n - lo) / (hi - lo)) : 0.5f;
+                    if (q->type == RULE_BAR) {
+                        float from = lo > 0 ? 0 : lo;
+                        float w = hi > from ? (float)((v.n - from) / (hi - from)) : 0;
+                        gfx_rect(x + 1, y + 2, (cw(c) - 3) * w, rh(r) - 4, RGB(155, 187, 230));
+                    } else {
+                        int R = k < 0.5f ? 248 + (int)((255 - 248) * k * 2) : 255 - (int)((255 - 99) * (k - 0.5f) * 2);
+                        int G = k < 0.5f ? 105 + (int)((235 - 105) * k * 2) : 235 - (int)((235 - 190) * (k - 0.5f) * 2);
+                        int Bl =
+                            k < 0.5f ? 107 + (int)((132 - 107) * k * 2) : 132 - (int)((132 - 123) * (k - 0.5f) * 2);
+                        gfx_rect(x, y, cw(c), rh(r), RGB(R, G, Bl));
+                    }
+                }
+                x += cw(c);
+            }
+            y += rh(r);
+        }
+    }
     /* gridlines */
     if (show_grid) {
         x = gx0;
@@ -2155,6 +2244,16 @@ static void draw_grid(void)
         gfx_rect(ax, ay, w, rh(ar), C_WHITE);
         gfx_frame(ax, ay, w, rh(ar), C_GREEN);
         float base = ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1;
+        const char *rest = ac_rest();
+        if (rest) {
+            float tw = gfx_text_w(0, fpx, ebuf), rw = gfx_text_w(0, fpx, rest);
+            if (ax + tw + rw + 8 > ax + w) {
+                gfx_rect(ax + w, ay, tw + rw + 8 - w, rh(ar), C_WHITE);
+                gfx_frame(ax, ay, tw + rw + 8, rh(ar), C_GREEN);
+            }
+            gfx_rect(ax + 3 + tw, ay + 2, rw, rh(ar) - 4, RGB(184, 212, 250));
+            gfx_text(0, fpx, rest, ax + 3 + tw, base, RGB(60, 60, 60));
+        }
         gfx_text(0, fpx, ebuf, ax + 3, base, RGB(0, 0, 0));
         char tmp[600];
         snprintf(tmp, sizeof tmp, "%.*s", ecur, ebuf);
@@ -2594,12 +2693,17 @@ static void edit_key(const input_key_event *ev)
         editing = 0;
         return;
     case 0x2A:
+        if (ac_rest()) { /* first press drops the suggestion */
+            ac_off = 1;
+            return;
+        }
         if (ecur > 0) {
             memmove(ebuf + ecur - 1, ebuf + ecur, n - ecur + 1);
             ecur--;
         }
         return;
     case 0x4C:
+        ac_off = 1;
         if (ecur < n) memmove(ebuf + ecur, ebuf + ecur + 1, n - ecur);
         return;
     case 0x50:
@@ -2631,6 +2735,7 @@ static void edit_key(const input_key_event *ev)
         n < (int)sizeof ebuf - 2) {
         memmove(ebuf + ecur + 1, ebuf + ecur, n - ecur + 1);
         ebuf[ecur++] = ev->ch;
+        ac_off = 0;
     }
 }
 

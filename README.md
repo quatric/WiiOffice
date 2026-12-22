@@ -14,11 +14,11 @@ Input: Wii Remote pointer, USB keyboard/mouse, and an on-screen keyboard
 ## Features
 
 - **All apps:** ribbon tabs, templates under File > New, save/open on the SD card, AutoRecover, keyboard shortcuts (F1 or the ? button lists them), in-app updates.
-- **Word:** styles, lists, margins and paragraph spacing, symbols, highlight, superscript and subscript, format painter, change case, find and replace, go to page, page numbers, word count.
-- **Excel:** about 125 functions, charts, sorting, find and replace, go to cell, fill series, remove duplicates, paste values and transposed, fit column width, freeze panes, selection totals in the status bar.
-- **PowerPoint:** themes, shapes, PNG and JPEG pictures, slide sorter, find and replace, fade/push/wipe transitions, slide show with laser pointer, pen, auto advance, blank screen and timer.
+- **Word:** styles, lists, margins and paragraph spacing, symbols, highlight, superscript and subscript, format painter, change case, find and replace, go to page, page numbers and headers, PNG and JPEG pictures, AutoCorrect, word count.
+- **Excel:** about 125 functions, charts, sorting, find and replace, go to cell, fill series, remove duplicates, paste values and transposed, fit column width, freeze panes, data bars and colour scales, AutoComplete, selection totals in the status bar.
+- **PowerPoint:** themes, shapes, PNG and JPEG pictures, slide sorter, find and replace, fade/push/wipe transitions, slide show with laser pointer, pen, auto advance, blank screen and timer, speaker notes, appear-on-click objects, hidden slides.
 
-To insert a picture, put the `.png` or `.jpg` file in `/WiiPoint` on the SD card, then Insert > Picture. AutoRecover copies are written every two minutes to `AutoRecover.docx`, `.xlsx` or `.pptx` in the app's folder.
+To insert a picture, put the `.png` or `.jpg` file in the app's folder (`/WiiWord` or `/WiiPoint`) on the SD card, then Insert > Picture. AutoRecover copies are written every two minutes to `AutoRecover.docx`, `.xlsx` or `.pptx` in the app's folder.
 
 ## Build
 
