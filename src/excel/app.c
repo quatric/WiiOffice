@@ -13,6 +13,7 @@
 #include <wiiupdate.h>
 #include "ui.h"
 #include "icons.h"
+#include "help.h"
 #include <strings.h>
 #include "sheet.h"
 #include "xlsx.h"
@@ -92,6 +93,14 @@ enum {
     CMD_ADDSHEET,
     CMD_SELALL,
     CMD_FIND,
+    CMD_REPLACE,
+    CMD_GOTO,
+    CMD_HELP,
+    CMD_AUTOFIT,
+    CMD_PASTEVAL,
+    CMD_SHEETSTEP,
+    CMD_SELCOL,
+    CMD_SELROW,
     CMD_TODAY,
     CMD_FORMAT_MENU
 };
@@ -403,6 +412,82 @@ static void build_template(int t)
 
 /* ------------------------------------------------------------- find */
 static char find_s[64];
+static int help_open, help_page, help_frame;
+
+static const HelpRow help_rows[] = {
+    {"Ctrl+N / O / S", "New, open, save"},
+    {"F12", "Save as"},
+    {"Ctrl+Z / Y", "Undo, redo"},
+    {"Ctrl+X / C / V", "Cut, copy, paste"},
+    {"Ctrl+Shift+V", "Paste values"},
+    {"Ctrl+A", "Select all"},
+    {"Ctrl+F / H", "Find, replace all"},
+    {"Ctrl+G / F5", "Go to cell"},
+    {"Ctrl+B / I / U", "Bold, italic, underline"},
+    {"Ctrl+D / R", "Fill down, right"},
+    {"Alt+=", "AutoSum"},
+    {"Ctrl+;", "Today's date"},
+    {"Ctrl+Shift+~", "General format"},
+    {"Ctrl+Shift+!", "Thousands format"},
+    {"Ctrl+Shift+$", "Currency format"},
+    {"Ctrl+Shift+%", "Percent format"},
+    {"Ctrl+Shift+#", "Date format"},
+    {"Ctrl+Shift+L E R", "Align left, centre, right"},
+    {"Ctrl+Space", "Select column"},
+    {"Shift+Space", "Select row"},
+    {"Ctrl++ / -", "Insert, delete rows"},
+    {"  (columns)", "with whole columns selected"},
+    {"Ctrl+Shift+W", "Fit column widths"},
+    {"Ctrl+PgUp / PgDn", "Previous, next sheet"},
+    {"Shift+F11", "New sheet"},
+    {"F2", "Edit cell"},
+    {"Enter / Tab", "Move down, right"},
+    {"Ctrl+arrows", "Jump to the edge"},
+    {"Shift+arrows", "Select"},
+    {"Home / Ctrl+Home", "Column A, cell A1"},
+    {"Delete", "Clear cells"},
+    {"Ctrl+Q", "Exit"},
+    {"F1", "This list"},
+};
+#define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
+
+static void go_to(const char *s)
+{
+    int r, c;
+    char t[16];
+    int n = 0;
+    for (; *s && n < 15; s++)
+        if (*s != ' ' && *s != '$') t[n++] = *s >= 'a' && *s <= 'z' ? *s - 32 : *s;
+    t[n] = 0;
+    if (ref_parse(t, &r, &c) != 0 || r < 0 || c < 0 || r >= MAXR || c >= MAXC) {
+        ui_toast("That is not a cell reference.");
+        return;
+    }
+    ar = sr = r;
+    ac = sc = c;
+    sel_chart = -1;
+    want_visible = 1;
+}
+
+/* a column as wide as its longest text */
+static void autofit(void)
+{
+    Sheet *sh = SH();
+    char t[600];
+    ckpt();
+    for (int c = cmin(); c <= cmax() && c < MAXC; c++) {
+        float w = 0;
+        for (int r = 0; r <= sh->maxr; r++) {
+            if (!sh->cells[r][c]) continue;
+            cell_display(sh, r, c, t, sizeof t);
+            int bold = style_get(sh->cells[r][c]->style).flags & S_B;
+            float tw = gfx_text_w(FACE(0, bold ? 1 : 0, 0), 12, t) + 10;
+            if (tw > w) w = tw;
+        }
+        if (w > 0) sh->colw[c] = w < 30 ? 30 : w > 400 ? 400 : w;
+    }
+    book_touch();
+}
 
 static void find_next(void)
 {
@@ -436,6 +521,66 @@ static void on_osk_find(const char *s)
 {
     snprintf(find_s, sizeof find_s, "%.63s", s);
     find_next();
+}
+
+static void on_osk_goto(const char *s)
+{
+    go_to(s);
+}
+
+static char repl_from[64];
+
+static void on_osk_with(const char *with)
+{
+    Sheet *sh = SH();
+    int count = 0, n = (int)strlen(repl_from);
+    if (!n) return;
+    for (int r = 0; r <= sh->maxr; r++)
+        for (int c = 0; c <= sh->maxc; c++) {
+            if (!sh->cells[r][c]) continue;
+            char in[600], out[600];
+            int len = 0, hit = 0;
+            cell_input_text(sh, r, c, in, sizeof in);
+            for (const char *p = in; *p && len < (int)sizeof out - 1;) {
+                if (!strncasecmp(p, repl_from, n)) {
+                    len += snprintf(out + len, sizeof out - len, "%s", with);
+                    p += n;
+                    hit = 1;
+                } else
+                    out[len++] = *p++;
+            }
+            if (!hit) continue;
+            out[len < (int)sizeof out ? len : (int)sizeof out - 1] = 0;
+            if (!count) ckpt();
+            sheet_set_input(sh, r, c, out);
+            count++;
+        }
+    if (count) book_touch();
+    static char msg[48];
+    snprintf(msg, sizeof msg, "Replaced in %d cell%s.", count, count == 1 ? "" : "s");
+    ui_toast(msg);
+}
+
+static void on_osk_replace(const char *s)
+{
+    snprintf(repl_from, sizeof repl_from, "%.63s", s);
+    if (repl_from[0]) ui_osk("Replace all with", "", 0, 63, on_osk_with);
+}
+
+static void select_sheet(int i)
+{
+    if (i < 0 || i >= B.n || i == B.active) return;
+    sview[B.active].top = top_row;
+    sview[B.active].left = left_col;
+    sview[B.active].ar = ar;
+    sview[B.active].ac = ac;
+    B.active = i;
+    top_row = sview[i].top;
+    left_col = sview[i].left;
+    ar = sr = sview[i].ar;
+    ac = sc = sview[i].ac;
+    sel_chart = -1;
+    editing = 0;
 }
 
 static void perform(int act, int arg)
@@ -1139,6 +1284,56 @@ static void do_cmd(int cmd, int arg)
     case CMD_RIBBON:
         ribbon_open = !ribbon_open;
         break;
+    case CMD_REPLACE:
+        ui_osk("Find what", "", 0, 63, on_osk_replace);
+        break;
+    case CMD_GOTO:
+        ui_osk("Go to cell", "", 0, 15, on_osk_goto);
+        break;
+    case CMD_HELP:
+        help_open = 1;
+        help_page = 0;
+        help_frame = ui.frame;
+        break;
+    case CMD_AUTOFIT:
+        autofit();
+        break;
+    case CMD_PASTEVAL:
+        if (clip.valid) { /* the numbers and text, without their formulas */
+            Sheet *sh = SH();
+            ckpt();
+            for (int i = 0; i < clip.nr; i++)
+                for (int j = 0; j < clip.nc; j++) {
+                    Cell *s = &clip.c[i * clip.nc + j];
+                    if (ar + i >= MAXR || ac + j >= MAXC) continue;
+                    char t[600];
+                    if (s->isf) {
+                        if (s->vt == V_STR && s->vs)
+                            snprintf(t, sizeof t, "%s", s->vs);
+                        else
+                            snprintf(t, sizeof t, "%.15g", s->vn);
+                    } else if (s->type == V_STR && s->text)
+                        snprintf(t, sizeof t, "%s", s->text);
+                    else if (s->type == V_NUM)
+                        snprintf(t, sizeof t, "%.15g", s->num);
+                    else
+                        t[0] = 0;
+                    if (t[0]) sheet_set_input(sh, ar + i, ac + j, t);
+                }
+            book_touch();
+        }
+        break;
+    case CMD_SHEETSTEP:
+        select_sheet(B.active + arg);
+        break;
+    case CMD_SELCOL:
+        sr = 0;
+        ar = MAXR - 1;
+        break;
+    case CMD_SELROW:
+        sc = 0;
+        ac = MAXC - 1;
+        break;
     case CMD_FIND:
         ui_osk("Find", find_s, 0, 63, on_osk_find);
         break;
@@ -1437,7 +1632,10 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 56, 56, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
         icon_find(x + 17, y + 12, RGB(80, 80, 80));
         gfx_text(0, 11, "Find", ui_cx(0, 11, "Find", x, 56), y + 52, C_TEXT);
-        x += 60;
+        if (ui_btn(x + 58, y, 70, 18, "Replace", 0, 10, 0, 1)) do_cmd(CMD_REPLACE, 0);
+        if (ui_btn(x + 58, y + 19, 70, 18, "Go to", 0, 10, 0, 1)) do_cmd(CMD_GOTO, 0);
+        if (ui_btn(x + 58, y + 38, 70, 18, "Fit width", 0, 10, 0, 1)) do_cmd(CMD_AUTOFIT, 0);
+        x += 132;
         ui_group_label(x0, x - x0, "Find");
     } else if (cur_tab == TAB_VIEW) {
         x0 = x;
@@ -2285,6 +2483,15 @@ static void jump(int dr, int dc, int extend) /* ctrl+arrow: to the edge of the d
 static void handle_key(const input_key_event *ev)
 {
     if (ui_modal_active() || ui_osk_active()) return;
+    if (help_open) {
+        if (ev->code == 0x4F && help_page + 1 < help_pages(NHELP))
+            help_page++;
+        else if (ev->code == 0x50 && help_page > 0)
+            help_page--;
+        else
+            help_open = 0;
+        return;
+    }
     if (backstage) {
         if (ev->code == 0x29) backstage = 0;
         return;
@@ -2300,6 +2507,15 @@ static void handle_key(const input_key_event *ev)
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+        if (shift && (c == 'v' || c == 'l' || c == 'e' || c == 'r' || c == 'w')) {
+            if (c == 'v')
+                do_cmd(CMD_PASTEVAL, 0);
+            else if (c == 'w')
+                do_cmd(CMD_AUTOFIT, 0);
+            else
+                do_cmd(CMD_ALIGN, c == 'l' ? AL_LEFT : c == 'e' ? AL_CENTER : AL_RIGHT);
+            return;
+        }
         switch (c) {
         case 's':
             do_cmd(CMD_SAVE, 0);
@@ -2337,6 +2553,44 @@ static void handle_key(const input_key_event *ev)
         case 'f':
             do_cmd(CMD_FIND, 0);
             return;
+        case 'h':
+            do_cmd(CMD_REPLACE, 0);
+            return;
+        case 'g':
+            do_cmd(CMD_GOTO, 0);
+            return;
+        case ';':
+            do_cmd(CMD_TODAY, 0);
+            return;
+        case ' ':
+            do_cmd(CMD_SELCOL, 0);
+            return;
+        case '~':
+        case '`':
+            do_cmd(CMD_NUMFMT, NF_GENERAL);
+            return;
+        case '!':
+            do_cmd(CMD_NUMFMT, NF_THOUSANDS2);
+            return;
+        case '$':
+            do_cmd(CMD_NUMFMT, NF_CURRENCY);
+            return;
+        case '%':
+            do_cmd(CMD_NUMFMT, NF_PERCENT0);
+            return;
+        case '#':
+            do_cmd(CMD_NUMFMT, NF_DATE);
+            return;
+        case '+':
+        case '=':
+            do_cmd(CMD_INSERT, !(rmin() == 0 && rmax() == MAXR - 1));
+            return;
+        case '-':
+            if (rmin() == 0 && rmax() == MAXR - 1)
+                do_cmd(CMD_DELETE, 0);
+            else
+                do_cmd(CMD_DELETE, 1);
+            return;
         case 'a':
             do_cmd(CMD_SELALL, 0);
             return;
@@ -2351,6 +2605,12 @@ static void handle_key(const input_key_event *ev)
             return;
         }
         switch (ev->code) {
+        case 0x4B:
+            do_cmd(CMD_SHEETSTEP, -1);
+            return;
+        case 0x4E:
+            do_cmd(CMD_SHEETSTEP, 1);
+            return;
         case 0x52:
             jump(-1, 0, shift);
             return;
@@ -2426,8 +2686,25 @@ static void handle_key(const input_key_event *ev)
     case 0x29:
         ui_popup_close();
         return;
+    case 0x3A:
+        do_cmd(CMD_HELP, 0);
+        return;
     case 0x3E:
-        do_cmd(CMD_SAVE, 0);
+        do_cmd(CMD_GOTO, 0);
+        return;
+    case 0x44:
+        if (shift) do_cmd(CMD_ADDSHEET, 0);
+        return;
+    case 0x45:
+        do_cmd(CMD_SAVEAS, 0);
+        return;
+    }
+    if (ev->ch == ' ' && shift) {
+        do_cmd(CMD_SELROW, 0);
+        return;
+    }
+    if (ev->ch == '=' && (ev->mods & INPUT_MOD_ALT)) {
+        do_cmd(CMD_AUTOSUM, 0);
         return;
     }
     if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
@@ -2611,7 +2888,7 @@ int main(int argc, char **argv)
             ui_layers_content(modal);
             backstage_draw();
         } else {
-            ui_layers_content(ui_overlay_active());
+            ui_layers_content(ui_overlay_active() || help_open);
             draw_grid();
             grid_pointer();
             /* vertical scroll over rows */
@@ -2629,6 +2906,7 @@ int main(int argc, char **argv)
             snprintf(title, sizeof title, "%s%s - " APP_NAME, path[0] ? ui_base(path) : "Book1",
                      book_modified ? " *" : "");
             (void)title;
+            if (q == 4) do_cmd(CMD_HELP, 0);
             if (q == 1)
                 do_cmd(CMD_SAVE, 0);
             else if (q == 2)
@@ -2650,6 +2928,10 @@ int main(int argc, char **argv)
             if (ribbon_open) ribbon_draw();
             draw_sheet_tabs();
             status_draw();
+            if (help_open) {
+                help_draw("WiiExcel keyboard shortcuts", C_GREEN, help_rows, NHELP, help_page);
+                if (ui.click_raw && ui.frame != help_frame) help_open = 0;
+            }
         }
         ui_end();
     }

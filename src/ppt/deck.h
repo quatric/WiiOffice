@@ -6,7 +6,7 @@
 #define COLOR_ACCENT 0x1000001u /* theme accent fill */
 #define COLOR_NONE   0x2000000u
 
-enum { OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW, OB_PIC };
+enum { OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW, OB_PIC, OB_DIAMOND, OB_PENTA, OB_HEXA, OB_STAR };
 enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
 enum { AL_L, AL_C, AL_R };
 enum { F_B = 1, F_I = 2, F_U = 4 };

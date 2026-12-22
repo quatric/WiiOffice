@@ -179,7 +179,7 @@ static float adv_at(const Para *p, int i, float xcur)
         return next - xcur;
     }
     if (c == '\n') return 0;
-    return gfx_adv_em(fmt_face(f), c) * (f.size2 / 2.0f);
+    return gfx_adv_em(fmt_face(f), c) * fmt_pt(f);
 }
 
 static void para_break(Para *p)
@@ -198,7 +198,7 @@ static void para_break(Para *p)
             u32 c = p->t[i];
             Fmt f = fmt_of(p->f[i]);
             int face = fmt_face(f);
-            float pt = f.size2 / 2.0f;
+            float pt = fmt_pt(f);
             float a = gfx_ascent_em(face) * pt, d = gfx_descent_em(face) * pt;
             if (c == '\n') {
                 end = i + 1;
@@ -233,7 +233,7 @@ static void para_break(Para *p)
         for (int k = start; k < end; k++) {
             Fmt f = fmt_of(p->f[k]);
             int face = fmt_face(f);
-            float pt = f.size2 / 2.0f;
+            float pt = fmt_pt(f);
             float a = gfx_ascent_em(face) * pt, d = gfx_descent_em(face) * pt;
             if (a > asc) asc = a;
             if (d > desc) desc = d;
@@ -244,7 +244,7 @@ static void para_break(Para *p)
         if (asc == 0) { /* empty line: use the format at the paragraph end */
             Fmt f = p->len ? fmt_of(p->f[p->len - 1]) : fmt_default();
             int face = fmt_face(f);
-            float pt = f.size2 / 2.0f;
+            float pt = fmt_pt(f);
             asc = gfx_ascent_em(face) * pt;
             desc = gfx_descent_em(face) * pt;
         }
@@ -915,7 +915,65 @@ static void fn_color(Fmt *f, void *arg)
 void ed_toggle(int flag)
 {
     int v = sel_all_have(flag) ? -flag : flag;
+    if (v > 0 && (flag == F_SUP || flag == F_SUB)) { /* one or the other */
+        int other = -(flag == F_SUP ? F_SUB : F_SUP);
+        apply_fmt(fn_flag, &other);
+    }
     apply_fmt(fn_flag, &v);
+}
+
+static void fn_set(Fmt *f, void *arg)
+{
+    *f = *(Fmt *)arg;
+}
+
+void ed_apply(Fmt f)
+{
+    apply_fmt(fn_set, &f);
+    curfmt = f;
+}
+
+void ed_clear_format(void)
+{
+    ed_apply(fmt_default());
+}
+
+static u32 up(u32 c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) ? c - 32 : c;
+}
+
+static u32 down(u32 c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) ? c + 32 : c;
+}
+
+void ed_change_case(void)
+{
+    Pos a, b;
+    if (!ed_has_sel()) { /* the word under the caret */
+        Pos e, s = word_bounds(caret, &e);
+        anchor = s;
+        caret = e;
+    }
+    ed_sel_range(&a, &b);
+    int lowers = 0, uppers = 0;
+    for (int pi = a.p; pi <= b.p; pi++) {
+        Para *p = &D.p[pi];
+        for (int i = pi == a.p ? a.i : 0; i < (pi == b.p ? b.i : p->len); i++) {
+            if (down(p->t[i]) != p->t[i]) uppers++;
+            if (up(p->t[i]) != p->t[i]) lowers++;
+        }
+    }
+    int mode = !uppers ? 1 : !lowers ? 2 : 0; /* all lower -> UPPER, all upper -> Title, mixed -> lower */
+    for (int pi = a.p; pi <= b.p; pi++) {
+        Para *p = &D.p[pi];
+        for (int i = pi == a.p ? a.i : 0; i < (pi == b.p ? b.i : p->len); i++) {
+            int first = i == 0 || p->t[i - 1] == ' ' || p->t[i - 1] == '\t' || p->t[i - 1] == '\n';
+            p->t[i] = mode == 1 || (mode == 2 && first) ? up(p->t[i]) : down(p->t[i]);
+        }
+        touch(pi);
+    }
 }
 
 static int sel_size(void)

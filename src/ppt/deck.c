@@ -675,6 +675,41 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         if (hasline) poly_outline(pts, 3, lw, lc, 1);
         break;
     }
+    case OB_DIAMOND:
+    case OB_PENTA:
+    case OB_HEXA: {
+        float pts[12];
+        int n = o->type == OB_DIAMOND ? 4 : o->type == OB_PENTA ? 5 : 6;
+        float turn = o->type == OB_HEXA ? 0 : -M_PI / 2;
+        for (int i = 0; i < n; i++) {
+            float a = turn + i * 2 * M_PI / n;
+            pts[i * 2] = x + w / 2 + cosf(a) * w / 2;
+            pts[i * 2 + 1] = y + h / 2 + sinf(a) * h / 2;
+        }
+        if (hasfill) gfx_poly(pts, n, fc);
+        if (hasline) poly_outline(pts, n, lw, lc, 1);
+        break;
+    }
+    case OB_STAR: { /* concave: filled as its five points and the pentagon between them */
+        float pts[20], in[10];
+        for (int i = 0; i < 10; i++) {
+            float a = -M_PI / 2 + i * M_PI / 5, r = i & 1 ? 0.2f : 0.5f;
+            pts[i * 2] = x + w / 2 + cosf(a) * w * r;
+            pts[i * 2 + 1] = y + h / 2 + sinf(a) * h * r * 1.05f;
+        }
+        if (hasfill) {
+            for (int i = 0; i < 5; i++) {
+                int t = i * 2, l = (t + 9) % 10, r = (t + 1) % 10;
+                float tri[6] = {pts[l * 2], pts[l * 2 + 1], pts[t * 2], pts[t * 2 + 1], pts[r * 2], pts[r * 2 + 1]};
+                gfx_poly(tri, 3, fc);
+                in[i * 2] = pts[r * 2];
+                in[i * 2 + 1] = pts[r * 2 + 1];
+            }
+            gfx_poly(in, 5, fc);
+        }
+        if (hasline) poly_outline(pts, 10, lw, lc, 1);
+        break;
+    }
     case OB_LINE:
     case OB_ARROW: {
         float pts[4] = {x, y, x + w, y + h};

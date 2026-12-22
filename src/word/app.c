@@ -20,6 +20,7 @@
 #include "doc.h"
 #include "docx.h"
 #include "icons.h"
+#include "help.h"
 
 #define APP_NAME    "WiiWord"
 #define APP_VERSION "0.4.0"
@@ -78,6 +79,13 @@ enum {
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
     CMD_SPACING,
+    CMD_FLAG,
+    CMD_CASE,
+    CMD_CLEARFMT,
+    CMD_PAINTER,
+    CMD_GOTO,
+    CMD_HELP,
+    CMD_DELWORD,
     CMD_UNDO,
     CMD_REDO,
     CMD_SELALL,
@@ -416,6 +424,46 @@ static void set_zoom(float z)
 
 /* ------------------------------------------------------- find and replace */
 static char find_s[64];
+static int help_open, help_page;
+static int painting; /* the format painter is loaded */
+static Fmt paint;
+
+static const HelpRow help_rows[] = {
+    {"Ctrl+N / O / S", "New, open, save"},
+    {"F12", "Save as"},
+    {"Ctrl+Z / Y", "Undo, redo"},
+    {"Ctrl+X / C / V", "Cut, copy, paste"},
+    {"Ctrl+A", "Select all"},
+    {"Ctrl+F / G / H", "Find, next, replace"},
+    {"Ctrl+B / I / U", "Bold, italic, underline"},
+    {"Ctrl+D", "Next font"},
+    {"Ctrl+] / [", "Bigger, smaller text"},
+    {"Ctrl+Shift+> <", "Bigger, smaller text"},
+    {"Ctrl+= / Shift +", "Subscript, superscript"},
+    {"Ctrl+Shift+H", "Highlight"},
+    {"Ctrl+Shift+X", "Strikethrough"},
+    {"Shift+F3", "Change case"},
+    {"Ctrl+Space", "Clear formatting"},
+    {"Ctrl+Shift+C / V", "Copy, paint format"},
+    {"Ctrl+L / E / R / J", "Align / justify"},
+    {"Ctrl+1 / 2 / 3", "Heading 1, 2, 3"},
+    {"Ctrl+0", "Normal style"},
+    {"Ctrl+Shift+L", "Bulleted list"},
+    {"Ctrl+Shift+N", "Numbered list"},
+    {"Ctrl+Enter", "Page break"},
+    {"Shift+Enter", "Line break"},
+    {"Ctrl+Backspace", "Delete word"},
+    {"Ctrl+Delete", "Delete next word"},
+    {"Ctrl+Left / Right", "Move by word"},
+    {"Ctrl+Home / End", "Start, end of document"},
+    {"Shift+arrows", "Select"},
+    {"F5", "Go to page"},
+    {"F7", "Word count"},
+    {"Ctrl++ / -", "Zoom in, out"},
+    {"Ctrl+Q", "Exit"},
+    {"F1", "This list"},
+};
+#define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
 
 static u32 lower(u32 c)
 {
@@ -652,6 +700,37 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_REDO:
         redo();
+        want_scroll = 1;
+        break;
+    case CMD_FLAG:
+        ck(0);
+        ed_toggle(arg);
+        break;
+    case CMD_CASE:
+        ck(0);
+        ed_change_case();
+        break;
+    case CMD_CLEARFMT:
+        ck(0);
+        ed_clear_format();
+        ed_style(ST_NORMAL);
+        break;
+    case CMD_PAINTER:
+        painting = !painting;
+        paint = curfmt;
+        if (painting) set_toast("Format copied: select text to paint it.");
+        break;
+    case CMD_GOTO:
+        osk_open(6, "Go to page", "", 0);
+        break;
+    case CMD_HELP:
+        help_open = 1;
+        help_page = 0;
+        break;
+    case CMD_DELWORD:
+        ck(0);
+        if (!ed_has_sel()) ed_move(arg ? MV_WORDR : MV_WORDL, 1);
+        ed_delete_sel();
         want_scroll = 1;
         break;
     case CMD_FIND:
@@ -929,6 +1008,20 @@ static void ribbon_draw(void)
         }
         x += 4 * 58;
         group_label(x0, x - x0, "Styles");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        if (btn(x, y, 30, 24, "x\u00b2", 0, 13, cur_flag(F_SUP), 1)) do_cmd(CMD_FLAG, F_SUP);
+        if (btn(x + 32, y, 30, 24, "x\u2082", 0, 13, cur_flag(F_SUB), 1)) do_cmd(CMD_FLAG, F_SUB);
+        if (btn(x + 64, y, 30, 24, NULL, 0, 13, cur_flag(F_HL), 1)) do_cmd(CMD_FLAG, F_HL);
+        gfx_rect(x + 69, y + 5, 20, 14, RGB(255, 240, 90));
+        gfx_text(0, 12, "ab", x + 72, y + 16, C_TEXT);
+        if (btn(x, y + 28, 30, 24, "Aa", 0, 13, 0, 1)) do_cmd(CMD_CASE, 0);
+        if (btn(x + 32, y + 28, 62, 24, "Clear", 0, 11, 0, 1)) do_cmd(CMD_CLEARFMT, 0);
+        if (btn(x + 96, y, 56, 24, "Painter", 0, 11, painting, 1)) do_cmd(CMD_PAINTER, 0);
+        if (btn(x + 96, y + 28, 56, 24, "Go to", 0, 11, 0, 1)) do_cmd(CMD_GOTO, 0);
+        x += 154;
+        group_label(x0, x - x0, "Tools");
     } else if (cur_tab == TAB_INSERT) {
         float x0 = x;
         if (btn(x, y, 72, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_PAGEBREAK, 0);
@@ -1049,6 +1142,8 @@ static void chrome_draw(void)
     icon_qat(IC_SAVE, qx + 4, 4, C_WHITE);
     icon_qat(IC_UNDO, qx + 28, 4, can_undo() ? C_WHITE : COL(255, 255, 255, 100));
     icon_qat(IC_REDO, qx + 52, 4, can_redo() ? C_WHITE : COL(255, 255, 255, 100));
+    if (btn(W - 26, 2, 22, 18, NULL, 0, 10, 0, 1)) do_cmd(CMD_HELP, 0);
+    gfx_text(FACE(0, 1, 0), 14, "?", W - 19, 16, C_WHITE);
     char t[200];
     snprintf(t, sizeof t, "%s%s - " APP_NAME, path[0] ? base_of(path) : "Document1", doc_modified ? " *" : "");
     gfx_text(0, 12, t, text_cx(0, 12, t, 0, W), 16, C_WHITE);
@@ -1145,7 +1240,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                 Fmt f = fmt_of(p->f[i]);
                 float adv = p->t[i] == '\t'   ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
                             : p->t[i] == '\n' ? 0
-                                              : gfx_adv_em(fmt_face(f), p->t[i]) * f.size2 / 2.0f;
+                                              : gfx_adv_em(fmt_face(f), p->t[i]) * fmt_pt(f);
                 if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
                 px += adv * zoom;
                 c += adv;
@@ -1158,7 +1253,9 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         u32 cp = p->t[i];
         Fmt f = fmt_of(p->f[i]);
         int face = fmt_face(f);
-        float pt = f.size2 / 2.0f;
+        float pt = fmt_pt(f);
+        float full = f.size2 / 2.0f;
+        float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0) * zoom;
         float adv;
         if (cp == '\t')
             adv = (floorf(xcur / 36.f) + 1.f) * 36.f - xcur;
@@ -1166,9 +1263,11 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             adv = 0;
         else
             adv = gfx_adv_em(face, cp) * pt;
+        if ((f.flags & F_HL) && cp != '\n' && !has_sel)
+            gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, RGB(255, 240, 90));
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
             u32 col = f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
-            gfx_glyph(face, (int)(pt * zoom + 0.5f), cp, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
+            gfx_glyph(face, (int)(pt * zoom + 0.5f), cp, (float)(int)(pen + 0.5f), (float)(int)(by + 0.5f), col);
         }
         if ((f.flags & F_U) && cp != '\n')
             gfx_rect(pen, base + 1.5f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
@@ -1443,6 +1542,15 @@ static void handle_key(const input_key_event *ev)
 {
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (osk) return;
+    if (help_open) {
+        if (ev->code == 0x4F && help_page + 1 < help_pages(NHELP))
+            help_page++;
+        else if (ev->code == 0x50 && help_page > 0)
+            help_page--;
+        else
+            help_open = 0;
+        return;
+    }
     if (modal.active) {
         if (ev->code == 0x28 || ev->code == 0x58)
             modal_resolve(0); /* Enter: Save */
@@ -1464,7 +1572,77 @@ static void handle_key(const input_key_event *ev)
     }
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+        if (shift) {
+            switch (c) {
+            case '>':
+            case '.':
+                do_cmd(CMD_SIZEUP, 0);
+                return;
+            case '<':
+            case ',':
+                do_cmd(CMD_SIZEDN, 0);
+                return;
+            case '+':
+                do_cmd(CMD_FLAG, F_SUP);
+                return;
+            case 'h':
+                do_cmd(CMD_FLAG, F_HL);
+                return;
+            case 'x':
+                do_cmd(CMD_STRIKE, 0);
+                return;
+            case 'l':
+                do_cmd(CMD_BULLET, 0);
+                return;
+            case 'n':
+                do_cmd(CMD_NUMBER, 0);
+                return;
+            case 'c':
+                do_cmd(CMD_PAINTER, 0);
+                return;
+            case 'v':
+                if (painting) {
+                    ck(0);
+                    ed_apply(paint);
+                    painting = 0;
+                }
+                return;
+            }
+        }
         switch (c) {
+        case ' ':
+            do_cmd(CMD_CLEARFMT, 0);
+            return;
+        case 'j':
+            do_cmd(CMD_ALIGN, AL_JUSTIFY);
+            return;
+        case 'd':
+            do_cmd(CMD_FONT, (curfmt.font + 1) & 3);
+            return;
+        case '=':
+            if (shift)
+                do_cmd(CMD_FLAG, F_SUP);
+            else
+                do_cmd(CMD_FLAG, F_SUB);
+            return;
+        case '+':
+            set_zoom(zoom + 0.1333f);
+            return;
+        case '-':
+            set_zoom(zoom - 0.1333f);
+            return;
+        case '0':
+            do_cmd(CMD_STYLE, ST_NORMAL);
+            return;
+        case '1':
+            do_cmd(CMD_STYLE, ST_H1);
+            return;
+        case '2':
+            do_cmd(CMD_STYLE, ST_H2);
+            return;
+        case '3':
+            do_cmd(CMD_STYLE, ST_H3);
+            return;
         case 'f':
             do_cmd(CMD_FIND, 0);
             return;
@@ -1545,10 +1723,18 @@ static void handle_key(const input_key_event *ev)
         }
         return;
     case 0x2A:
+        if (ctrl) {
+            do_cmd(CMD_DELWORD, 0);
+            return;
+        }
         ck(2);
         ed_backspace();
         return;
     case 0x4C:
+        if (ctrl) {
+            do_cmd(CMD_DELWORD, 1);
+            return;
+        }
         ck(2);
         ed_delete();
         return;
@@ -1591,8 +1777,20 @@ static void handle_key(const input_key_event *ev)
     case 0x29:
         popup_close();
         return;
+    case 0x3A:
+        do_cmd(CMD_HELP, 0);
+        return;
+    case 0x3C: /* F3 */
+        if (shift) do_cmd(CMD_CASE, 0);
+        return;
     case 0x3E:
-        do_cmd(CMD_SAVE, 0);
+        do_cmd(CMD_GOTO, 0);
+        return;
+    case 0x40:
+        do_cmd(CMD_COUNT, 0);
+        return;
+    case 0x45:
+        do_cmd(CMD_SAVEAS, 0);
         return;
     }
     if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
@@ -1647,9 +1845,14 @@ static void click_in_doc(void)
         }
     }
     if (dragging) {
-        if (!held_raw)
+        if (!held_raw) {
             dragging = 0;
-        else if (cursor_on && !dbl_click) {
+            if (painting && ed_has_sel()) {
+                ck(0);
+                ed_apply(paint);
+                painting = 0;
+            }
+        } else if (cursor_on && !dbl_click) {
             Pos p = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
             caret = p;
             if (my < view_y() + 6)
@@ -1791,7 +1994,7 @@ int main(int argc, char **argv)
             ui_click = (!modal.active && !osk) ? click_raw : 0;
             backstage_draw();
         } else {
-            int overlay = pn || modal.active || osk;
+            int overlay = pn || modal.active || osk || help_open;
             ui_click = overlay ? 0 : click_raw;
             click_in_doc();
             doc_draw();
@@ -1802,6 +2005,10 @@ int main(int argc, char **argv)
         ui_click = 0;
         popup_draw();
         modal_draw();
+        if (help_open) {
+            help_draw("WiiWord keyboard shortcuts", C_BLUE, help_rows, NHELP, help_page);
+            if (click_raw) help_open = 0;
+        }
         update_popup_draw(bd);
 
         /* on-screen keyboard */
@@ -1823,6 +2030,13 @@ int main(int argc, char **argv)
                     } else if (osk_purpose == 4) {
                         snprintf(find_s, sizeof find_s, "%.63s", buf);
                         then = 2;
+                    } else if (osk_purpose == 6) {
+                        int n = atoi(buf);
+                        if (n > doc_pages) n = doc_pages;
+                        if (n > 0) {
+                            caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
+                            want_scroll = 1;
+                        }
                     } else if (osk_purpose == 5) {
                         replace_all(buf);
                     } else if (osk_purpose == 1) {

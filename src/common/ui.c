@@ -169,6 +169,8 @@ int ui_titlebar(const char *title, const char **tabs, int n, int cur, int backst
     icon_qat(IC_UNDO, 32, 4, can_undo ? C_WHITE : COL(255, 255, 255, 100));
     icon_qat(IC_REDO, 56, 4, can_redo ? C_WHITE : COL(255, 255, 255, 100));
     gfx_text(0, 12, title, ui_cx(0, 12, title, 0, W), 16, C_WHITE);
+    if (ui_btn(W - 26, 2, 22, 18, NULL, 0, 10, 0, 1) && qa) *qa = 4;
+    gfx_text(FACE(0, 1, 0), 14, "?", W - 19, 16, C_WHITE);
     float tx = 4;
     for (int i = 0; i < n; i++) {
         float w = gfx_text_w(0, 12, tabs[i]) + 22, ty = TITLE_H;

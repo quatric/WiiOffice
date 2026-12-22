@@ -8,7 +8,13 @@ typedef struct {
     u16 size2;
     u32 color;
 } Fmt; /* size2 = half-points */
-enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8 };
+enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8, F_HL = 16, F_SUP = 32, F_SUB = 64 };
+
+/* the size text is set at: raised and lowered text is smaller */
+static inline float fmt_pt(Fmt f)
+{
+    return f.size2 / 2.0f * (f.flags & (F_SUP | F_SUB) ? 0.62f : 1.0f);
+}
 enum { ST_NORMAL, ST_TITLE, ST_H1, ST_H2, ST_H3, ST_COUNT };
 enum { AL_LEFT, AL_CENTER, AL_RIGHT, AL_JUSTIFY };
 
@@ -84,6 +90,9 @@ enum {
 void ed_move(int dir, int extend);
 void ed_select_all(void);
 void ed_toggle(int flag);
+void ed_clear_format(void);
+void ed_change_case(void); /* lower -> UPPER -> Title Case */
+void ed_apply(Fmt f);      /* format painter: give the selection this format */
 void ed_size_delta(int half_pts);
 void ed_size_set(int half_pts);
 void ed_font(int fam);

@@ -12,6 +12,8 @@
 #include <wiiosk.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "help.h"
+#include <strings.h>
 #include "deck.h"
 
 #define APP_NAME    "WiiPoint"
@@ -59,6 +61,13 @@ enum {
     CMD_THEME,
     CMD_BGMENU,
     CMD_BG,
+    CMD_CENTERH,
+    CMD_CENTERV,
+    CMD_CUTOBJ,
+    CMD_SORTER,
+    CMD_FINDTEXT,
+    CMD_REPLTEXT,
+    CMD_HELP,
     CMD_TRANS,
     CMD_TRANSALL,
     CMD_SHOW,
@@ -85,6 +94,41 @@ static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
 static int showing, show_idx;
 static int show_prev, show_t = 1000; /* the slide leaving, and frames into the transition */
 static u32 show_start;               /* ui.frame when the show began */
+static int show_num, show_blank;     /* slide number being typed; 1 black, 2 white screen */
+static int sorter, help_open, help_page, help_frame;
+
+static const HelpRow help_rows[] = {
+    {"Ctrl+N / O / S", "New, open, save"},
+    {"F12", "Save as"},
+    {"Ctrl+Z / Y", "Undo, redo"},
+    {"Ctrl+X / C / V", "Cut, copy, paste object"},
+    {"Ctrl+D", "Duplicate object"},
+    {"Ctrl+M", "New slide"},
+    {"Ctrl+B / I / U", "Bold, italic, underline"},
+    {"Ctrl+Shift+> <", "Bigger, smaller text"},
+    {"Ctrl+L / E / R", "Align text"},
+    {"Ctrl+] / [", "Bring front, send back"},
+    {"Ctrl+Shift+E / M", "Centre across, down"},
+    {"Ctrl+Up / Down", "Move slide earlier, later"},
+    {"Ctrl+F / H", "Find, replace all"},
+    {"Ctrl+Shift+S / F7", "Slide sorter"},
+    {"Tab", "Next object"},
+    {"Enter / F2", "Edit text"},
+    {"Arrows (+Shift)", "Nudge object"},
+    {"PgUp / PgDn", "Previous, next slide"},
+    {"Delete", "Delete object"},
+    {"Esc", "Deselect"},
+    {"F5 / Shift+F5", "Show from start, from here"},
+    {"In the show:", ""},
+    {"Space, N / P", "Next, previous"},
+    {"number then Enter", "Go to that slide"},
+    {"B / W", "Black, white screen"},
+    {"Home / End", "First, last slide"},
+    {"Esc", "End the show"},
+    {"Ctrl+Q", "Exit"},
+    {"F1", "This list"},
+};
+#define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
 static int osk_slide, osk_obj;
 
 static Slide *CS(void)
@@ -262,6 +306,99 @@ static void build_template(int t)
             s->o[1].p[k].bullet = 1;
         s->o[1].p[0].bullet = 1;
         obj_set_text(&s->o[1], templates[t].slides[i][1]);
+    }
+}
+
+static char find_s[64];
+
+static const char *find_nocase(const char *s, const char *what)
+{
+    int n = (int)strlen(what);
+    for (; *s; s++)
+        if (!strncasecmp(s, what, n)) return s;
+    return NULL;
+}
+
+static void on_osk_find(const char *w)
+{
+    snprintf(find_s, sizeof find_s, "%.63s", w);
+    if (!find_s[0]) return;
+    /* the next object after the selected one that holds the text */
+    for (int k = 0; k <= DK.n; k++) {
+        int i = (cur + k) % DK.n;
+        Slide *s = DK.s[i];
+        for (int j = k ? 0 : sel + 1; j < s->n; j++)
+            for (int p = 0; p < s->o[j].np; p++)
+                if (find_nocase(s->o[j].p[p].s, find_s)) {
+                    cur = i;
+                    sel = j;
+                    edit_obj = -1;
+                    want_thumb = 1;
+                    return;
+                }
+    }
+    ui_toast("No matches found.");
+}
+
+static void on_osk_with(const char *with)
+{
+    int count = 0, n = (int)strlen(find_s);
+    if (!n) return;
+    for (int i = 0; i < DK.n; i++)
+        for (int j = 0; j < DK.s[i]->n; j++)
+            for (int k = 0; k < DK.s[i]->o[j].np; k++) {
+                SPara *p = &DK.s[i]->o[j].p[k];
+                if (!find_nocase(p->s, find_s)) continue;
+                char out[2048];
+                int len = 0;
+                for (const char *c = p->s; *c && len < (int)sizeof out - 1;) {
+                    if (!strncasecmp(c, find_s, n)) {
+                        len += snprintf(out + len, sizeof out - len, "%s", with);
+                        c += n;
+                        if (!count++) ckpt();
+                    } else
+                        out[len++] = *c++;
+                }
+                out[len < (int)sizeof out ? len : (int)sizeof out - 1] = 0;
+                char *d = strdup(out);
+                if (d) {
+                    free(p->s);
+                    p->s = d;
+                }
+            }
+    if (count) deck_modified = 1, want_thumb = 1;
+    static char msg[48];
+    snprintf(msg, sizeof msg, "Replaced %d match%s.", count, count == 1 ? "" : "es");
+    ui_toast(msg);
+}
+
+static void on_osk_replace(const char *w)
+{
+    snprintf(find_s, sizeof find_s, "%.63s", w);
+    if (find_s[0]) ui_osk("Replace all with", "", 0, 63, on_osk_with);
+}
+
+/* every slide at once, to jump about in the deck */
+static void sorter_draw(void)
+{
+    float W = gfx_w(), H = gfx_h();
+    int cols = 4, rows = 4, per = cols * rows, first = cur / per * per;
+    gfx_rect(0, 0, W, H, RGB(70, 70, 74));
+    gfx_text(0, 14, "Slide sorter    arrows move, Ctrl+arrows reorder, Enter or click opens", 16, 22, C_WHITE);
+    float tw = (W - 20 * (cols + 1)) / cols, k = tw / DK.w, th = DK.h * k;
+    for (int i = first; i < DK.n && i < first + per; i++) {
+        float x = 20 + ((i - first) % cols) * (tw + 20), y = 36 + ((i - first) / cols) * (th + 24);
+        if (i == cur) gfx_rect(x - 3, y - 3, tw + 6, th + 6, C_ORANGE);
+        slide_render(DK.s[i], x, y, k, R_THUMB, NULL, 0, 0);
+        char t[8];
+        snprintf(t, sizeof t, "%d", i + 1);
+        gfx_text(0, 11, t, x, y + th + 14, C_WHITE);
+        if (ui.click_raw && ui_hover(x, y, tw, th)) {
+            cur = i;
+            sel = -1;
+            sorter = 0;
+            want_thumb = 1;
+        }
     }
 }
 
@@ -660,8 +797,10 @@ static const char *palette_names[10] = {"Gold",   "Orange", "Red",        "Green
                                         "Purple", "Gray",   "Light Gray", "Black", "White"};
 static const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 static const char *layout_names[4] = {"Title Slide", "Title and Content", "Title Only", "Blank"};
-static const char *shape_names[] = {"Text Box", "Rectangle", "Rounded Rectangle", "Oval", "Triangle", "Line", "Arrow"};
-static const int shape_types[] = {OB_TEXT, OB_RECT, OB_RRECT, OB_OVAL, OB_TRI, OB_LINE, OB_ARROW};
+static const char *shape_names[] = {"Text Box", "Rectangle", "Rounded Rectangle", "Oval",    "Triangle", "Line",
+                                    "Arrow",    "Diamond",   "Pentagon",          "Hexagon", "Star"};
+static const int shape_types[] = {OB_TEXT,  OB_RECT,    OB_RRECT, OB_OVAL, OB_TRI, OB_LINE,
+                                  OB_ARROW, OB_DIAMOND, OB_PENTA, OB_HEXA, OB_STAR};
 static float px_, py_;
 
 static Obj clipobj;
@@ -745,6 +884,7 @@ static void start_show(int from_start)
     showing = 1;
     show_idx = from_start ? 0 : cur;
     show_prev = -1;
+    show_num = show_blank = 0;
     show_t = 0;
     show_start = ui.frame;
     edit_obj = -1;
@@ -891,7 +1031,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_SHAPEMENU:
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 11; i++)
             ui_popup_add(shape_names[i], CMD_SHAPE, i, 0xFFFFFFFF, 0);
         break;
     case CMD_SHAPE:
@@ -924,6 +1064,38 @@ static void do_cmd(int cmd, int arg)
             DK.s[i]->trans = DK.s[cur]->trans;
         deck_modified = 1;
         ui_toast("Transition applied to every slide.");
+        break;
+    case CMD_CENTERH:
+    case CMD_CENTERV:
+        if (o) {
+            ckpt();
+            if (cmd == CMD_CENTERH)
+                o->x = (DK.w - o->w) / 2;
+            else
+                o->y = (DK.h - o->h) / 2;
+            deck_modified = 1;
+        }
+        break;
+    case CMD_CUTOBJ:
+        if (o) {
+            do_cmd(CMD_COPY, 0);
+            do_cmd(CMD_DELOBJ, 0);
+        }
+        break;
+    case CMD_SORTER:
+        stop_edit();
+        sorter = !sorter;
+        break;
+    case CMD_FINDTEXT:
+        ui_osk("Find", find_s, 0, 63, on_osk_find);
+        break;
+    case CMD_REPLTEXT:
+        ui_osk("Find what", "", 0, 63, on_osk_replace);
+        break;
+    case CMD_HELP:
+        help_open = 1;
+        help_page = 0;
+        help_frame = ui.frame;
         break;
     case CMD_SHOW:
         start_show(arg);
@@ -1164,6 +1336,12 @@ static void ribbon_draw(void)
             gfx_text(0, 10, lb, ui_cx(0, 10, lb, bx, 50), y + 47, C_TEXT);
         }
         x += 7 * 52 + 2;
+        if (ui_btn(x, y, 46, 52, "More v", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_SHAPEMENU, 0);
+        }
+        x += 48;
         ui_group_label(x0, x - x0, "Shapes");
         ui_vsep(x, y, 62);
         x += 4;
@@ -1553,6 +1731,30 @@ static void handle_key(const input_key_event *ev)
         if (ev->code == 0x29) ui_popup_close();
         return;
     }
+    if (help_open) {
+        if (ev->code == 0x4F && help_page + 1 < help_pages(NHELP))
+            help_page++;
+        else if (ev->code == 0x50 && help_page > 0)
+            help_page--;
+        else
+            help_open = 0;
+        return;
+    }
+    if (sorter) {
+        int step = ev->code == 0x4F ? 1 : ev->code == 0x50 ? -1 : ev->code == 0x51 ? 4 : ev->code == 0x52 ? -4 : 0;
+        if (step && cur + step >= 0 && cur + step < DK.n) {
+            if (ev->mods & INPUT_MOD_CTRL) {
+                ckpt();
+                slide_move(cur, cur + step);
+                deck_modified = 1;
+            }
+            cur += step;
+            sel = -1;
+            want_thumb = 1;
+        } else if (ev->code == 0x29 || ev->code == 0x28 || ev->code == 0x58 || ev->code == 0x40)
+            sorter = 0;
+        return;
+    }
     if (edit_obj >= 0 && !(ev->mods & INPUT_MOD_CTRL)) {
         edit_key(ev);
         return;
@@ -1560,7 +1762,60 @@ static void handle_key(const input_key_event *ev)
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+        if (shift) {
+            switch (c) {
+            case 's':
+                do_cmd(CMD_SORTER, 0);
+                return;
+            case 'e':
+                do_cmd(CMD_CENTERH, 0);
+                return;
+            case 'm':
+                do_cmd(CMD_CENTERV, 0);
+                return;
+            case '>':
+            case '.':
+                do_cmd(CMD_SIZE, 1);
+                return;
+            case '<':
+            case ',':
+                do_cmd(CMD_SIZE, -1);
+                return;
+            }
+        }
+        if (ev->code == 0x52) {
+            do_cmd(CMD_SLIDEUP, 0);
+            return;
+        }
+        if (ev->code == 0x51) {
+            do_cmd(CMD_SLIDEDOWN, 0);
+            return;
+        }
         switch (c) {
+        case 'x':
+            do_cmd(CMD_CUTOBJ, 0);
+            return;
+        case 'f':
+            do_cmd(CMD_FINDTEXT, 0);
+            return;
+        case 'h':
+            do_cmd(CMD_REPLTEXT, 0);
+            return;
+        case 'l':
+            do_cmd(CMD_ALIGN, AL_L);
+            return;
+        case 'e':
+            do_cmd(CMD_ALIGN, AL_C);
+            return;
+        case 'r':
+            do_cmd(CMD_ALIGN, AL_R);
+            return;
+        case ']':
+            do_cmd(CMD_FRONT, 0);
+            return;
+        case '[':
+            do_cmd(CMD_BACK, 0);
+            return;
         case 's':
             do_cmd(CMD_SAVE, 0);
             return;
@@ -1604,6 +1859,15 @@ static void handle_key(const input_key_event *ev)
         return;
     }
     switch (ev->code) {
+    case 0x3A:
+        do_cmd(CMD_HELP, 0);
+        return;
+    case 0x40:
+        do_cmd(CMD_SORTER, 0);
+        return;
+    case 0x45:
+        do_cmd(CMD_SAVEAS, 0);
+        return;
     case 0x3E:
         start_show(!shift);
         return; /* F5 */
@@ -1708,6 +1972,7 @@ static void show_run(void)
         }
     } else
         show_slide(show_idx, 0);
+    if (show_blank) gfx_rect(0, 0, W, H, show_blank == 1 ? RGB(0, 0, 0) : RGB(255, 255, 255));
     if (ui.cursor_on) { /* a laser pointer */
         gfx_rect(ui.mx - 7, ui.my - 3, 14, 6, COL(255, 0, 0, 60));
         gfx_rect(ui.mx - 3, ui.my - 7, 6, 14, COL(255, 0, 0, 60));
@@ -1727,14 +1992,35 @@ static void show_input(void)
     int was = show_idx;
     input_key_event ev;
     while (ui_key(&ev)) {
+        if (ev.code != 0x29) {
+            if (ev.ch == 'b' || ev.ch == 'B' || ev.ch == 'w' || ev.ch == 'W') {
+                int want = (ev.ch | 32) == 'b' ? 1 : 2;
+                show_blank = show_blank == want ? 0 : want;
+                continue;
+            }
+            if (show_blank) { /* any other key brings the slide back */
+                show_blank = 0;
+                continue;
+            }
+            if (ev.ch >= '0' && ev.ch <= '9') {
+                show_num = (show_num * 10 + ev.ch - '0') % 10000;
+                continue;
+            }
+            if ((ev.code == 0x28 || ev.code == 0x58) && show_num) {
+                show_idx = show_num > DK.n ? DK.n - 1 : show_num - 1;
+                show_num = 0;
+                continue;
+            }
+        }
         if (ev.code == 0x29)
             showing = 0;
-        else if (ev.code == 0x4F || ev.code == 0x51 || ev.code == 0x4E || ev.code == 0x2C || ev.code == 0x28) {
+        else if (ev.code == 0x4F || ev.code == 0x51 || ev.code == 0x4E || ev.code == 0x2C || ev.code == 0x28 ||
+                 ev.ch == 'n') {
             if (show_idx + 1 < DK.n)
                 show_idx++;
             else
                 showing = 0;
-        } else if (ev.code == 0x50 || ev.code == 0x52 || ev.code == 0x4B) {
+        } else if (ev.code == 0x50 || ev.code == 0x52 || ev.code == 0x4B || ev.code == 0x2A || ev.ch == 'p') {
             if (show_idx > 0) show_idx--;
         } else if (ev.code == 0x4A)
             show_idx = 0;
@@ -1928,11 +2214,12 @@ int main(int argc, char **argv)
             ui_layers_content(modal);
             backstage_draw();
         } else {
-            ui_layers_content(ui_overlay_active());
+            ui_layers_content(ui_overlay_active() || help_open || sorter);
             canvas_draw_and_point();
             thumbs_draw();
             int q = 0, clicked = ui_titlebar(path[0] ? ui_base(path) : "Presentation1", tab_names, NTABS, cur_tab,
                                              backstage, nu > 0, nr > 0, &q);
+            if (q == 4) do_cmd(CMD_HELP, 0);
             if (q == 1)
                 do_cmd(CMD_SAVE, 0);
             else if (q == 2)
@@ -1953,6 +2240,11 @@ int main(int argc, char **argv)
             }
             if (ribbon_open) ribbon_draw();
             status_draw();
+            if (sorter) sorter_draw();
+            if (help_open) {
+                help_draw("WiiPoint keyboard shortcuts", C_ORANGE, help_rows, NHELP, help_page);
+                if (ui.click_raw && ui.frame != help_frame) help_open = 0;
+            }
         }
         ui_end();
     }

@@ -1089,6 +1089,8 @@ static Val fn_text(Val v, const char *f)
     return vstr(o);
 }
 
+#include "fns.inc"
+
 static Val call_fn(const char *name, Val *a, int n)
 {
     int e = 0;
@@ -1431,6 +1433,10 @@ static Val call_fn(const char *name, Val *a, int n)
                 if (x.t == V_NUM && y.t == V_NUM) s += x.n * y.n;
             }
         return vnum(s);
+    }
+    {
+        Val out;
+        if (more_fn(name, a, n, &out)) return out;
     }
     return verr("#NAME?");
 }

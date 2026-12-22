@@ -57,7 +57,7 @@ static void ring(float x, float y, float r, float t, u32 c)
 {
     for (int i = 0; i < 20; i++) {
         float a = i * 6.2832f / 20, b = (i + 1) * 6.2832f / 20;
-        float p[8] = {x + cosf(a) * r, y + sinf(a) * r,           x + cosf(b) * r,       y + sinf(b) * r,
+        float p[8] = {x + cosf(a) * r,       y + sinf(a) * r,       x + cosf(b) * r,       y + sinf(b) * r,
                       x + cosf(b) * (r - t), y + sinf(b) * (r - t), x + cosf(a) * (r - t), y + sinf(a) * (r - t)};
         gfx_poly(p, 4, c);
     }

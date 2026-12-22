@@ -284,6 +284,14 @@ static void sl_start(void *ud, const char *el0, const char **a)
                 o->type = OB_OVAL;
             else if (!strcmp(g, "triangle") || !strcmp(g, "rtTriangle"))
                 o->type = OB_TRI;
+            else if (!strcmp(g, "diamond"))
+                o->type = OB_DIAMOND;
+            else if (!strcmp(g, "pentagon"))
+                o->type = OB_PENTA;
+            else if (!strcmp(g, "hexagon"))
+                o->type = OB_HEXA;
+            else if (!strcmp(g, "star5"))
+                o->type = OB_STAR;
             else if (!strcmp(g, "line") || !strcmp(g, "straightConnector1"))
                 o->type = OB_LINE;
             else if (!strcmp(g, "rect"))
@@ -859,8 +867,8 @@ static const char *NS =
 
 static void put_obj(Buf *b, const Obj *o, int id, int rid)
 {
-    static const char *geoms[] = {"rect",     "rect", "roundRect",          "ellipse",
-                                  "triangle", "line", "straightConnector1", "rect"};
+    static const char *geoms[] = {"rect", "rect",    "roundRect", "ellipse", "triangle", "line", "straightConnector1",
+                                  "rect", "diamond", "pentagon",  "hexagon", "star5"};
     if (o->type == OB_PIC) {
         if (!o->img) return;
         buf_f(

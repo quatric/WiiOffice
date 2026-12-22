@@ -472,6 +472,13 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->rf.flags |= F_S;
             else
                 s->rf.flags &= ~F_S;
+        } else if (!strcmp(el, "w:highlight")) {
+            const char *v = attr(a, "w:val");
+            if (v && strcmp(v, "none")) s->rf.flags |= F_HL;
+        } else if (!strcmp(el, "w:vertAlign")) {
+            const char *v = attr(a, "w:val");
+            if (v && !strcmp(v, "superscript")) s->rf.flags |= F_SUP;
+            if (v && !strcmp(v, "subscript")) s->rf.flags |= F_SUB;
         } else if (!strcmp(el, "w:sz")) {
             const char *v = attr(a, "w:val");
             if (v) {
@@ -663,6 +670,9 @@ static void put_rpr(Buf *b, Fmt f)
     if (f.flags & F_I) buf_s(b, "<w:i/>");
     if (f.flags & F_S) buf_s(b, "<w:strike/>");
     if (f.flags & F_U) buf_s(b, "<w:u w:val=\"single\"/>");
+    if (f.flags & F_HL) buf_s(b, "<w:highlight w:val=\"yellow\"/>");
+    if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
+    if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");
     if (f.color) {
         snprintf(t, sizeof t, "<w:color w:val=\"%06X\"/>", (unsigned)(f.color & 0xFFFFFF));
         buf_s(b, t);
