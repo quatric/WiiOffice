@@ -558,15 +558,21 @@ typedef struct {
 static void cx_start(void *ud, const char *el, const char **a)
 {
     CX *c = ud;
-    (void)a;
     const char *l = local(el);
     if (!strcmp(l, "barChart"))
         c->type = 0;
     else if (!strcmp(l, "lineChart"))
         c->type = 1;
-    else if (!strcmp(l, "pieChart") || !strcmp(l, "doughnutChart"))
+    else if (!strcmp(l, "pieChart"))
         c->type = 2;
-    else if (!strcmp(l, "f")) {
+    else if (!strcmp(l, "areaChart"))
+        c->type = 4;
+    else if (!strcmp(l, "doughnutChart"))
+        c->type = 5;
+    else if (!strcmp(l, "barDir")) {
+        for (int i = 0; a[i]; i += 2)
+            if (!strcmp(a[i], "val") && !strcmp(a[i + 1], "bar")) c->type = 3;
+    } else if (!strcmp(l, "f")) {
         c->in_f = 1;
         buf_clear(&c->f);
     }
@@ -1039,10 +1045,13 @@ static void write_chart(Buf *b, Chart *ch)
     buf_s(
         b,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><c:chart><c:autoTitleDeleted val=\"1\"/><c:plotArea><c:layout/>");
-    const char *tag = ch->type == 0 ? "barChart" : ch->type == 1 ? "lineChart" : "pieChart";
+    static const char *const tags[6] = {"barChart", "lineChart", "pieChart", "barChart", "areaChart", "doughnutChart"};
+    const char *tag = tags[ch->type >= 0 && ch->type < 6 ? ch->type : 0];
+    int round = ch->type == 2 || ch->type == 5;
     buf_f(b, "<c:%s>", tag);
     if (ch->type == 0) buf_s(b, "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>");
-    if (ch->type == 1) buf_s(b, "<c:grouping val=\"standard\"/>");
+    if (ch->type == 3) buf_s(b, "<c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>");
+    if (ch->type == 1 || ch->type == 4) buf_s(b, "<c:grouping val=\"standard\"/>");
     buf_s(b, "<c:varyColors val=\"0\"/>");
     int ncols = ch->c2 - ch->c1 + 1, first = ncols > 1 ? ch->c1 + 1 : ch->c1,
         dr1 = ncols > 1 || 1 ? ch->r1 + 1 : ch->r1;
@@ -1064,12 +1073,13 @@ static void write_chart(Buf *b, Chart *ch)
         char cn[8];
         col_name(c, cn);
         buf_f(b, ":$%s$%d</c:f></c:numRef></c:val></c:ser>", cn, ch->r2 + 1);
-        if (ch->type == 2) break;
+        if (round) break;
     }
     if (ch->type == 1) buf_s(b, "<c:marker val=\"1\"/>");
-    if (ch->type != 2) buf_s(b, "<c:axId val=\"111\"/><c:axId val=\"222\"/>");
+    if (ch->type == 5) buf_s(b, "<c:holeSize val=\"55\"/>");
+    if (!round) buf_s(b, "<c:axId val=\"111\"/><c:axId val=\"222\"/>");
     buf_f(b, "</c:%s>", tag);
-    if (ch->type != 2)
+    if (!round)
         buf_s(
             b,
             "<c:catAx><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"222\"/></c:catAx>"

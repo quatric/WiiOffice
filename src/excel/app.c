@@ -2181,6 +2181,9 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Editing");
     } else if (cur_tab == TAB_INSERT) {
         x0 = x;
+        static const char *more[3] = {"Bar", "Area", "Ring"};
+        for (int i = 0; i < 3; i++)
+            if (ui_btn(x + 170, y + i * 20, 44, 19, more[i], 0, 11, 0, 1)) do_cmd(CMD_CHART, 3 + i);
         static const char *cn[3] = {"Column", "Line", "Pie"};
         for (int i = 0; i < 3; i++) {
             float bx = x + i * 56;
@@ -2198,7 +2201,7 @@ static void ribbon_draw(void)
             }
             gfx_text(0, 11, cn[i], ui_cx(0, 11, cn[i], bx, 54), y + 50, C_TEXT);
         }
-        x += 170;
+        x += 218;
         ui_group_label(x0, x - x0, "Charts");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2344,7 +2347,8 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
     int ncols = ch->c2 - ch->c1 + 1, first = ncols > 1 ? ch->c1 + 1 : ch->c1;
     int dr1 = ch->r2 > ch->r1 ? ch->r1 + 1 : ch->r1, nrows = ch->r2 - dr1 + 1;
     int nser = ch->c2 - first + 1;
-    if (ch->type == 2 && nser > 1) nser = 1;
+    int round = ch->type == 2 || ch->type == 5; /* pie or doughnut */
+    if (round && nser > 1) nser = 1;
     if (nrows < 1 || nser < 1) return;
     if (nrows > 40) nrows = 40;
     char title[64];
@@ -2357,7 +2361,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
     if (tpx < 9) tpx = 9;
     if (tpx > 14) tpx = 14;
     gfx_text(0, tpx, title, x + (w - gfx_text_w(0, tpx, title)) / 2, y + tpx + 3, RGB(89, 89, 89));
-    float lx = x + 6, ty = y + tpx + 10, lw = (nser > 1 || ch->type == 2) ? 70 : 0;
+    float lx = x + 6, ty = y + tpx + 10, lw = (nser > 1 || round) ? 70 : 0;
     float px0 = x + 34, px1 = x + w - 8 - lw, py0 = ty + 4, py1 = y + h - 20;
     double mx = 0, mn = 0;
     for (int s = 0; s < nser; s++)
@@ -2369,7 +2373,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
             }
         }
     (void)lx;
-    if (ch->type == 2) {
+    if (round) {
         float cx = (px0 + px1) / 2, cy = (py0 + py1) / 2, rad = fminf(px1 - px0, py1 - py0) / 2 - 2;
         double tot = 0;
         for (int i = 0; i < nrows; i++) {
@@ -2398,6 +2402,18 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
             }
             a0 = a1;
         }
+        for (int q = 0; ch->type == 5 && q < 4; q++) { /* the hole */
+            float hole[2 * 10];
+            int n = 0;
+            hole[n++] = cx;
+            hole[n++] = cy;
+            for (int k = 0; k <= 8; k++) {
+                double a = (q + k / 8.0) * (M_PI / 2);
+                hole[n++] = cx + cosf(a) * rad * 0.55f;
+                hole[n++] = cy + sinf(a) * rad * 0.55f;
+            }
+            gfx_poly(hole, n / 2, RGB(255, 255, 255));
+        }
         for (int i = 0; i < nrows && i < 8; i++) {
             char t[40];
             if (ncols > 1)
@@ -2411,6 +2427,36 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
         return;
     }
     double top = nice_max(mx);
+    if (ch->type == 3) { /* bars lie on their side: names down the left */
+        float bx0 = x + 56, slot = (py1 - py0) / nrows;
+        for (int g = 0; g <= 4; g++) {
+            float gx = bx0 + (px1 - bx0) * g / 4;
+            gfx_line(gx, py0, gx, py1, RGB(217, 217, 217));
+            char t[24];
+            double val = top * g / 4;
+            snprintf(t, sizeof t, val == floor(val) ? "%.0f" : "%.1f", val);
+            gfx_text(0, 9, t, gx - gfx_text_w(0, 9, t) / 2, py1 + 11, RGB(89, 89, 89));
+        }
+        for (int i = 0; i < nrows; i++) {
+            char t[24];
+            if (ncols > 1)
+                cell_display(sh, dr1 + i, ch->c1, t, sizeof t);
+            else
+                snprintf(t, sizeof t, "%d", i + 1);
+            while (gfx_text_w(0, 9, t) > 46 && strlen(t) > 1)
+                t[strlen(t) - 1] = 0;
+            gfx_text(0, 9, t, bx0 - gfx_text_w(0, 9, t) - 3, py0 + slot * i + slot / 2 + 3, RGB(89, 89, 89));
+            for (int s = 0; s < nser; s++) {
+                Val v = cell_value(sh, dr1 + i, first + s);
+                if (v.t != V_NUM || v.n <= 0) continue;
+                float bh = slot * 0.7f / nser;
+                gfx_rect(bx0, py0 + slot * i + slot * 0.15f + bh * s, (float)(v.n / top) * (px1 - bx0), bh,
+                         series_col[s % 6]);
+            }
+        }
+        gfx_line(bx0, py0, bx0, py1, RGB(166, 166, 166));
+        goto legend;
+    }
     for (int g = 0; g <= 4; g++) {
         float gy = py1 - (py1 - py0) * g / 4;
         gfx_line(px0, gy, px1, gy, RGB(217, 217, 217));
@@ -2445,6 +2491,10 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
                     gfx_rect(bx, py1, bw, -hh, series_col[s % 6]);
             } else {
                 float cx = px0 + slot * i + slot / 2, cy = py1 - hh;
+                if (ch->type == 4 && has_prev) { /* area: fill down to the axis */
+                    float quad[8] = {lastx, lasty, cx, cy, cx, py1, lastx, py1};
+                    gfx_poly(quad, 4, series_col[s % 6]);
+                }
                 if (has_prev) {
                     gfx_line(lastx, lasty, cx, cy, series_col[s % 6]);
                     gfx_line(lastx, lasty + 1, cx, cy + 1, series_col[s % 6]);
@@ -2457,6 +2507,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
         }
     }
     gfx_line(px0, py1, px1, py1, RGB(166, 166, 166));
+legend:
     if (nser > 1)
         for (int s = 0; s < nser && s < 6; s++) {
             char t[40];
