@@ -132,6 +132,7 @@ typedef struct {
     int tcol, ntcols; /* columns repeated at the left of them */
     u8 turned;        /* how its pages stand: 0 as they best fit, 1 upright, 2 on their side */
     u8 fit;           /* shrunk until every column is on one page */
+    u8 grid_print;    /* the lines between cells are printed too */
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;

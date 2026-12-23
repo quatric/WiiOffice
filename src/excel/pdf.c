@@ -182,6 +182,16 @@ static int has_something(const Job *j, int across, int down)
     return 0;
 }
 
+/* the faint frame of a cell, when gridlines are printed */
+static void grid_box(PdfOut *o, const Sheet *sh, float x, float y, float w, float h)
+{
+    if (!sh->grid_print) return;
+    pdfw_box(o, x, y, w, 0.4f, 0xB0B0B0);
+    pdfw_box(o, x, y + h, w, 0.4f, 0xB0B0B0);
+    pdfw_box(o, x, y, 0.4f, h, 0xB0B0B0);
+    pdfw_box(o, x + w, y, 0.4f, h, 0xB0B0B0);
+}
+
 /* The cell at r,c, placed at x,y, among rows r0..r1 and columns c0..c1 of the page. A merged block
  * is drawn once, from its own first cell at its full size, cut to the part that falls here. */
 static void put_cell(PdfOut *o, Sheet *sh, int r, int c, float x, float y, int r0, int r1, int c0, int c1)
@@ -192,6 +202,7 @@ static void put_cell(PdfOut *o, Sheet *sh, int r, int c, float x, float y, int r
         if (r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2) m = q;
     }
     if (!m) {
+        grid_box(o, sh, x, y, col_pt(sh, c), row_pt(sh, r));
         cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
         return;
     }
@@ -211,6 +222,7 @@ static void put_cell(PdfOut *o, Sheet *sh, int r, int c, float x, float y, int r
         if (k >= r && k <= r1) seen_h += row_pt(sh, k);
     }
     PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x - 0.7f, o->high - y - seen_h - 0.7f, seen_w + 1.4f, seen_h + 1.4f);
+    grid_box(o, sh, x - left, y - up, wide, tall);
     cell_out(o, sh, m->r1, m->c1, x - left, y - up, wide, tall);
     PDFW_PUT(o, "Q\n");
 }

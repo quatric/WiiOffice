@@ -1977,7 +1977,7 @@ static void duplicate_sheet(void)
     to->nparea = from->nparea;
     to->trow = from->trow, to->ntrows = from->ntrows;
     to->tcol = from->tcol, to->ntcols = from->ntcols;
-    to->turned = from->turned, to->fit = from->fit;
+    to->turned = from->turned, to->fit = from->fit, to->grid_print = from->grid_print;
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
     to->nlinks = from->nlinks;
@@ -3975,9 +3975,16 @@ static void do_cmd(int cmd, int arg)
                                          : "Pages: landscape",
                      CMD_AREA, 4, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->fit ? "All columns on a page: on" : "All columns on a page", CMD_AREA, 5, 0xFFFFFFFF, 0);
+        ui_popup_add(SH()->grid_print ? "Print gridlines: on" : "Print gridlines", CMD_AREA, 8, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
         ckpt();
+        if (arg == 8) {
+            SH()->grid_print = !SH()->grid_print;
+            book_touch();
+            ui_toast(SH()->grid_print ? "PDF pages will show gridlines" : "PDF pages will not show gridlines");
+            break;
+        }
         if (arg >= 6) { /* the columns at the left of every page */
             SH()->tcol = cmin();
             SH()->ntcols = arg == 6 ? cmax() - cmin() + 1 : 0;
