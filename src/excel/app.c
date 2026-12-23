@@ -173,7 +173,8 @@ static int ecur;
 static int sel_chart = -1;
 /* what the pointer is dragging on the grid */
 static int drag;
-enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH };
+enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH, D_FILL };
+static int fill_r1, fill_c1, fill_r2, fill_c2; /* what the fill handle was dragged from */
 static struct {
     int top, left, ar, ac;
 } sview[MAXSHEETS];
@@ -644,6 +645,8 @@ static const HelpRow help_rows[] = {
     {"Enter / Tab", "Move down, right"},
     {"Ctrl+arrows", "Jump to the edge"},
     {"Ctrl+End", "Last used cell"},
+    {"Drag the fill handle", "Copy or continue a series"},
+    {"Double-click it", "Fill down beside the data"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -2180,6 +2183,34 @@ static void paste_transposed(void)
     book_touch();
 }
 
+/* what one cell holds, copied to another; formulas move their references along */
+static void copy_cell(Sheet *sh, int fr, int fc, int r, int c)
+{
+    Cell *s = sheet_cell(sh, fr, fc, 0);
+    if (!s) {
+        sheet_clear_cell(sh, r, c);
+        return;
+    }
+    Cell *d = sheet_cell(sh, r, c, 1);
+    if (!d) return;
+    free(d->text);
+    free(d->vs);
+    *d = *s;
+    d->vs = NULL;
+    d->gen = 0;
+    if (s->isf && s->text) {
+        d->text = shift_formula(s->text, r - fr, c - fc);
+        if (!d->text) {
+            d->isf = 0;
+            d->type = V_EMPTY;
+        }
+    } else {
+        d->isf = 0;
+        d->text = s->text ? strdup(s->text) : NULL;
+        if (s->text && !d->text) d->type = V_EMPTY;
+    }
+}
+
 static void do_fill(int down)
 {
     Sheet *sh = SH();
@@ -2190,30 +2221,49 @@ static void do_fill(int down)
         for (int c = c1; c <= c2; c++) {
             int fr = down ? r1 : r, fc = down ? c : c1;
             if (r == fr && c == fc) continue;
-            Cell *s = sheet_cell(sh, fr, fc, 0);
-            if (!s) {
-                sheet_clear_cell(sh, r, c);
-                continue;
-            }
-            Cell *d = sheet_cell(sh, r, c, 1);
-            if (!d) continue;
-            free(d->text);
-            free(d->vs);
-            *d = *s;
-            d->vs = NULL;
-            d->gen = 0;
-            if (s->isf && s->text) {
-                d->text = shift_formula(s->text, r - fr, c - fc);
-                if (!d->text) {
-                    d->isf = 0;
-                    d->type = V_EMPTY;
-                }
-            } else {
-                d->isf = 0;
-                d->text = s->text ? strdup(s->text) : NULL;
-                if (s->text && !d->text) d->type = V_EMPTY;
+            copy_cell(sh, fr, fc, r, c);
+        }
+    book_touch();
+}
+
+static int cell_nonempty(int r, int c);
+
+/* carry the source block on to row r2 or column c2: a run of numbers keeps its step, anything else repeats */
+static void fill_to(int r2, int c2)
+{
+    Sheet *sh = SH();
+    int down = r2 > fill_r2;
+    if (!down && c2 <= fill_c2) return;
+    ckpt();
+    int lines = down ? fill_c2 - fill_c1 : fill_r2 - fill_r1;
+    int n = down ? fill_r2 - fill_r1 + 1 : fill_c2 - fill_c1 + 1;
+    int end = down ? r2 : c2, last = down ? fill_r2 : fill_c2, first = down ? fill_r1 : fill_c1;
+    for (int l = 0; l <= lines; l++) {
+        int series = n > 1;
+        double v0 = 0, v1 = 0;
+        for (int k = 0; k < n && series; k++) {
+            int r = down ? fill_r1 + k : fill_r1 + l, c = down ? fill_c1 + l : fill_c1 + k;
+            Cell *x = sh->cells[r][c];
+            Val v = cell_value(sh, r, c);
+            series = x && !x->isf && v.t == V_NUM;
+            if (k == 0) v0 = v.n;
+            v1 = v.n;
+        }
+        for (int at = last + 1; at <= end; at++) {
+            int from = first + (at - first) % n;
+            int r = down ? at : fill_r1 + l, c = down ? fill_c1 + l : at;
+            int sr_ = down ? from : r, sc_ = down ? c : from;
+            copy_cell(sh, sr_, sc_, r, c);
+            if (series) {
+                u16 st = sh->cells[r][c] ? sh->cells[r][c]->style : 0;
+                char t[40];
+                snprintf(t, sizeof t, "%.15g", v0 + (v1 - v0) / (n - 1) * (at - first));
+                sheet_set_input(sh, r, c, t);
+                sheet_set_style(sh, r, c, st);
             }
         }
+    }
+    sheet_extent(sh);
     book_touch();
 }
 
@@ -4286,6 +4336,25 @@ static void grid_pointer(void)
                 drag_idx = hitc;
                 drag_chart_x = sh->charts[hitc].x;
                 drag_chart_y = sh->charts[hitc].y;
+            } else if (sel_chart < 0 && !editing && row_shown(rmax()) && col_shown(cmax()) &&
+                       fabsf(mx - (cell_sx(cmax()) + cw(cmax()))) <= 5 &&
+                       fabsf(my - (cell_sy(rmax()) + rh(rmax()))) <= 5) {
+                static unsigned last_handle_frame;
+                int twice = ui.frame - last_handle_frame < 25;
+                last_handle_frame = ui.frame;
+                fill_r1 = rmin(), fill_r2 = rmax(), fill_c1 = cmin(), fill_c2 = cmax();
+                drag = D_FILL;
+                if (twice) { /* down as far as the column beside it goes */
+                    int beside = fill_c1 > 0 && cell_nonempty(fill_r1, fill_c1 - 1) ? fill_c1 - 1 : fill_c2 + 1;
+                    int end = fill_r2;
+                    while (beside < MAXC && end + 1 < MAXR && cell_nonempty(end + 1, beside))
+                        end++;
+                    drag = D_NONE;
+                    if (end > fill_r2) {
+                        fill_to(end, fill_c2);
+                        sr = fill_r1, sc = fill_c1, ar = end, ac = fill_c2;
+                    }
+                }
             } else {
                 int c = hit_col(mx), r = hit_row(my);
                 if (c >= 0 && r >= 0) {
@@ -4321,6 +4390,7 @@ static void grid_pointer(void)
     }
     if (drag) {
         if (!ui.held) {
+            if (drag == D_FILL) fill_to(rmax(), cmax());
             drag = D_NONE;
             if (sh->nchart) {
             }
@@ -4335,6 +4405,18 @@ static void grid_pointer(void)
                 if (my < gy0 + 4 && top_row > 0) top_row--;
                 if (my > gy0 + gh - 4 && top_row < MAXR - 2) top_row++;
                 if (mx < gx0 + 4 && left_col > 0 && ui.frame % 6 == 0) left_col--;
+                if (mx > gx0 + gw - 4 && left_col < MAXC - 2 && ui.frame % 6 == 0) left_col++;
+                break;
+            }
+            case D_FILL: { /* grows downwards or to the right, whichever the pointer has gone further */
+                int c = hit_col(mx), r = hit_row(my);
+                if (r >= 0 && c >= 0) {
+                    float below = my - (cell_sy(fill_r2) + rh(fill_r2)), right = mx - (cell_sx(fill_c2) + cw(fill_c2));
+                    sr = fill_r1, sc = fill_c1;
+                    ar = r > fill_r2 && below > 6 && below >= right ? r : fill_r2;
+                    ac = c > fill_c2 && right > 6 && right > below ? c : fill_c2;
+                }
+                if (my > gy0 + gh - 4 && top_row < MAXR - 2) top_row++;
                 if (mx > gx0 + gw - 4 && left_col < MAXC - 2 && ui.frame % 6 == 0) left_col++;
                 break;
             }
