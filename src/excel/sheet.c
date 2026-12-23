@@ -1218,32 +1218,176 @@ static int group_order(const void *a, const void *b)
     return cmp_vals(((const Group *)a)->key, ((const Group *)b)->key);
 }
 
-/* GROUPBY(categories, values, SUM, [headers], [totals]): a row for each category, then one for the lot. One column of
-   each, and the summing named bare. */
-static __attribute__((noinline)) Val parse_groupby(Parser *p)
+/* an argument that may be left out, as between two commas */
+static void optional_number(Parser *p, int *to, int *e)
 {
-    static const char *const how[] = {"SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT"};
-    Val keys = parse_cmp(p);
-    if (p->err || keys.t != V_RANGE || !sep(p)) goto bad;
-    Val values = parse_cmp(p);
-    if (p->err || values.t != V_RANGE || !sep(p)) goto bad;
     skip_ws(p);
-    int kind = -1;
-    for (int i = 0; i < 7 && kind < 0; i++) {
+    if (*p->p == ',' || *p->p == ';' || *p->p == ')') return;
+    Val v = parse_cmp(p);
+    if (v.t != V_EMPTY) *to = whole(as_num(v, e));
+}
+
+/* the summing GROUPBY and PIVOTBY are given by name alone; -1 when it isn't one of them */
+static int bare_summing(Parser *p)
+{
+    static const char *const how[] = {"SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "PERCENTOF"};
+    skip_ws(p);
+    for (int i = 0; i < 8; i++) {
         size_t len = strlen(how[i]);
         const char *end = p->p + len;
         if (strncasecmp(p->p, how[i], len)) continue;
         while (*end == ' ')
             end++;
-        if (*end == ',' || *end == ';' || *end == ')') kind = i, p->p = end;
+        if (*end == ',' || *end == ';' || *end == ')') {
+            p->p = end;
+            return i;
+        }
     }
+    return -1;
+}
+
+typedef struct {
+    int filled, numbers;
+    double sum, least, most, product;
+} Sums;
+
+static double summed(const Sums *q, int kind, double whole_sum)
+{
+    return kind == 0   ? q->sum
+           : kind == 1 ? (q->numbers ? q->sum / q->numbers : 0)
+           : kind == 2 ? q->numbers
+           : kind == 3 ? q->filled
+           : kind == 4 ? q->most
+           : kind == 5 ? q->least
+           : kind == 6 ? q->product
+                       : (whole_sum ? q->sum / whole_sum : 0);
+}
+
+static void sums_add(Sums *s, Val x)
+{
+    if (x.t != V_EMPTY) s->filled++;
+    if (x.t != V_NUM) return;
+    s->least = s->numbers ? fmin(s->least, x.n) : x.n;
+    s->most = s->numbers ? fmax(s->most, x.n) : x.n;
+    s->product = s->numbers ? s->product * x.n : x.n;
+    s->sum += x.n;
+    s->numbers++;
+}
+
+static int val_order(const void *a, const void *b)
+{
+    return cmp_vals(*(const Val *)a, *(const Val *)b);
+}
+
+/* PIVOTBY(down, across, values, SUM, [headers], [row totals], [row order], [column totals]): a table with a row for
+   each word of the first column, a column for each of the second, and what they sum to where they cross. */
+static __attribute__((noinline)) Val parse_pivotby(Parser *p)
+{
+    Val from[3];
+    for (int k = 0; k < 3; k++) {
+        from[k] = parse_cmp(p);
+        if (p->err || from[k].t != V_RANGE || !sep(p)) goto bad;
+    }
+    int kind = bare_summing(p);
+    if (kind < 0) goto bad;
+    int opt[4] = {-1, 1, 1, 1}, e = 0; /* headers, row totals, row order (only as it is), column totals */
+    for (int k = 0; k < 4; k++) {
+        skip_ws(p);
+        if (!sep(p)) break;
+        optional_number(p, &opt[k], &e);
+        if (p->err) goto bad;
+    }
+    skip_ws(p);
+    if (p->err || e || *p->p != ')' || opt[2] != 1) goto bad;
+    p->p++;
+    Rng d = rng_stack[(int)from[0].n], c = rng_stack[(int)from[1].n], v = rng_stack[(int)from[2].n];
+    int rows = d.r2 - d.r1 + 1;
+    if (d.c1 != d.c2 || c.c1 != c.c2 || v.c1 != v.c2 || rows != c.r2 - c.r1 + 1 || rows != v.r2 - v.r1 + 1)
+        return verr("#VALUE!");
+    int first = opt[0] > 0 || (opt[0] < 0 && rows > 1 && at_of(&v, 0, 0).t == V_STR && at_of(&v, 1, 0).t == V_NUM);
+    enum { DOWN = 100, ACROSS = 40 };
+    Val *key = calloc(DOWN + ACROSS, sizeof *key);
+    Sums *t = calloc((DOWN + 1) * (ACROSS + 1), sizeof *t); /* the last row and column are the totals */
+    Val res = verr("#NUM!");
+    int nd = 0, na = 0;
+    if (!key || !t) goto done;
+    Val *down = key, *across = key + DOWN;
+    for (int pass = 0; pass < 2; pass++) { /* first the words, put in order; then the figures */
+        for (int r = first; r < rows; r++) {
+            Val kd = at_of(&d, r, 0), ka = at_of(&c, r, 0), x = at_of(&v, r, 0);
+            if (kd.t == V_EMPTY && ka.t == V_EMPTY && x.t == V_EMPTY) continue;
+            if (kd.t == V_ERR || ka.t == V_ERR || x.t == V_ERR) {
+                res = kd.t == V_ERR ? kd : ka.t == V_ERR ? ka : x;
+                goto done;
+            }
+            int i = 0, j = 0;
+            while (i < nd && cmp_vals(down[i], kd))
+                i++;
+            while (j < na && cmp_vals(across[j], ka))
+                j++;
+            if (!pass) {
+                if ((i == nd && nd == DOWN) || (j == na && na == ACROSS)) goto done;
+                if (i == nd) down[nd++] = kd;
+                if (j == na) across[na++] = ka;
+                continue;
+            }
+            sums_add(&t[i * (ACROSS + 1) + j], x);
+            sums_add(&t[i * (ACROSS + 1) + ACROSS], x);
+            sums_add(&t[DOWN * (ACROSS + 1) + j], x);
+            sums_add(&t[DOWN * (ACROSS + 1) + ACROSS], x);
+        }
+        if (!pass) {
+            qsort(down, nd, sizeof *down, val_order);
+            qsort(across, na, sizeof *across, val_order);
+        }
+    }
+    int high = 1 + nd + (opt[1] != 0), wide = 1 + na + (opt[3] != 0);
+    res = verr("#VALUE!");
+    if (!nd || !list_fits(high, wide)) goto done;
+    double all = t[DOWN * (ACROSS + 1) + ACROSS].sum;
+    for (int r = 0; r < high; r++) {
+        int i = r == 0 ? -1 : r - 1 < nd ? r - 1 : DOWN;
+        for (int k = 0; k < wide; k++) {
+            int j = k == 0 ? -1 : k - 1 < na ? k - 1 : ACROSS;
+            const Val *word = i < 0 && j >= 0 && j < ACROSS ? &across[j]
+                              : j < 0 && i >= 0 && i < DOWN ? &down[i]
+                                                            : NULL;
+            if (word)
+                list_put(r, k, word->n, word->t == V_STR ? word->s : NULL);
+            else if (i < 0 || j < 0)
+                list_put(r, k, 0, i == DOWN || j == ACROSS ? "Total" : "");
+            else {
+                const Sums *q = &t[i * (ACROSS + 1) + j];
+                list_put(r, k, summed(q, kind, all), q->filled ? NULL : "");
+            }
+        }
+    }
+    res = list_done(high, wide);
+done:
+    free(key);
+    free(t);
+    return res;
+bad:
+    p->err = 1;
+    return verr("#VALUE!");
+}
+
+/* GROUPBY(categories, values, SUM, [headers], [totals]): a row for each category, then one for the lot. One column of
+   each, and the summing named bare. */
+static __attribute__((noinline)) Val parse_groupby(Parser *p)
+{
+    Val keys = parse_cmp(p);
+    if (p->err || keys.t != V_RANGE || !sep(p)) goto bad;
+    Val values = parse_cmp(p);
+    if (p->err || values.t != V_RANGE || !sep(p)) goto bad;
+    int kind = bare_summing(p);
     if (kind < 0) goto bad;
     int headers = -1, totals = 1, e = 0;
     skip_ws(p);
     if (sep(p)) {
-        Val v = parse_cmp(p);
-        if (v.t != V_EMPTY) headers = whole(as_num(v, &e));
-        if (sep(p)) totals = whole(as_num(parse_cmp(p), &e));
+        optional_number(p, &headers, &e);
+        skip_ws(p);
+        if (sep(p)) optional_number(p, &totals, &e);
         skip_ws(p);
     }
     if (p->err || e || *p->p != ')') goto bad;
@@ -1299,13 +1443,8 @@ static __attribute__((noinline)) Val parse_groupby(Parser *p)
     else {
         for (int i = 0; i < out; i++) {
             const Group *q = &g[i];
-            double n = kind == 0   ? q->sum
-                       : kind == 1 ? (q->numbers ? q->sum / q->numbers : 0)
-                       : kind == 2 ? q->numbers
-                       : kind == 3 ? q->filled
-                       : kind == 4 ? q->most
-                       : kind == 5 ? q->least
-                                   : q->product;
+            Sums t = {q->filled, q->numbers, q->sum, q->least, q->most, q->product};
+            double n = summed(&t, kind, all->sum);
             list_put(i, 0, q->key.n, q->key.t == V_STR ? q->key.s : NULL);
             list_put(i, 1, n, NULL);
         }
@@ -1412,6 +1551,7 @@ static Val parse_primary_inner(Parser *p)
             p->p = e + 1;
             if (!strcasecmp(id, "LET")) return parse_let(p);
             if (!strcasecmp(id, "GROUPBY")) return parse_groupby(p);
+            if (!strcasecmp(id, "PIVOTBY")) return parse_pivotby(p);
             if (!strcasecmp(id, "MAP") || !strcasecmp(id, "REDUCE") || !strcasecmp(id, "SCAN") ||
                 !strcasecmp(id, "BYROW") || !strcasecmp(id, "BYCOL") || !strcasecmp(id, "MAKEARRAY"))
                 return parse_lambda_call(p, id);
@@ -1808,7 +1948,7 @@ static Val fn_regex(const char *name, Val *a, int n)
         out = vbool(got);
     else if (swap) {
         /* occurrence: 0 every one, 2 the second, -1 the last */
-        int which = (int)v[3].n, total = 0, len = (int)strlen(text);
+        int which = (int)fmax(-1000, fmin(1000, v[3].n)), total = 0, len = (int)strlen(text);
         if (which < 0) {
             for (int from = 0, m[REX_GROUPS * 2]; from <= len && rex_find(r, text, from, m) == 1; total++)
                 from = m[1] > m[0] ? m[1] : m[1] + 1;
@@ -1849,7 +1989,7 @@ static Val fn_regex(const char *name, Val *a, int n)
     } else if (!got)
         out = verr("#N/A");
     else {
-        int mode = (int)v[2].n, len = (int)strlen(text), groups = rex_groups(r);
+        int mode = (int)fmax(-1, fmin(3, v[2].n)), len = (int)strlen(text), groups = rex_groups(r);
         char piece[256];
         if (mode == 0) {
             snprintf(piece, sizeof piece, "%.*s", at[1] - at[0], text + at[0]);

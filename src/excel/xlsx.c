@@ -1957,7 +1957,9 @@ static void write_formula(Buf *b, const char *f)
                                         "GROUPBY",
                                         "REGEXTEST",
                                         "REGEXEXTRACT",
-                                        "REGEXREPLACE"};
+                                        "REGEXREPLACE",
+                                        "PIVOTBY",
+                                        "PERCENTOF"};
     char quote = 0;
     static char names[16][32];
     int nnames = let_names(f, names);

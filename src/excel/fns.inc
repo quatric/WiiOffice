@@ -884,6 +884,24 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         RET(vstr(t));
     }
+    if (IS("PERCENTOF")) { /* what the first figures are of the second */
+        WANT(2);
+        double sum[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {
+            if (a[k].t == V_RANGE) {
+                Rng g = rng_stack[(int)a[k].n];
+                for (int r = 0; r <= g.r2 - g.r1; r++)
+                    for (int c = 0; c <= g.c2 - g.c1; c++) {
+                        Val x = at_of(&g, r, c);
+                        if (x.t == V_ERR) RET(x);
+                        if (x.t == V_NUM) sum[k] += x.n;
+                    }
+            } else
+                sum[k] = ARG(k);
+        }
+        if (e) RET(verr("#VALUE!"));
+        RET(sum[1] ? vnum(sum[0] / sum[1]) : verr("#DIV/0!"));
+    }
     if (IS("EXACT")) {
         WANT(2);
         arg_text(a[0], t, sizeof t);
