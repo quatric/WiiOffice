@@ -3845,6 +3845,13 @@ int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int d
         else
             sh->trow = r1, sh->ntrows = r2 - r1 + 1;
     }
+    if (sh->ntcols && !x.down && x.lo == 0 && x.hi == MAXR - 1) { /* whole columns moved */
+        int c1 = sh->tcol, c2 = c1 + sh->ntcols - 1, r1 = 0, r2 = 0;
+        if (shift_rect(&x, &r1, &c1, &r2, &c2))
+            sh->ntcols = 0;
+        else
+            sh->tcol = c1, sh->ntcols = c2 - c1 + 1;
+    }
     SHIFT_LIST(rules, nrule);
     SHIFT_LIST(lists, nlists);
     int si = 0;
@@ -3948,7 +3955,7 @@ typedef struct {
     int nmerge;
     Merge parea[1];
     int nparea;
-    int trow, ntrows;
+    int trow, ntrows, tcol, ntcols;
     u8 turned, fit;
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
@@ -3995,6 +4002,7 @@ BookSnap *book_snap(void)
         memcpy(d->parea, sh->parea, sizeof d->parea);
         d->nparea = sh->nparea;
         d->trow = sh->trow, d->ntrows = sh->ntrows;
+        d->tcol = sh->tcol, d->ntcols = sh->ntcols;
         d->turned = sh->turned, d->fit = sh->fit;
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
@@ -4051,6 +4059,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->parea, d->parea, sizeof sh->parea);
         sh->nparea = d->nparea;
         sh->trow = d->trow, sh->ntrows = d->ntrows;
+        sh->tcol = d->tcol, sh->ntcols = d->ntcols;
         sh->turned = d->turned, sh->fit = d->fit;
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;

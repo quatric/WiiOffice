@@ -129,6 +129,7 @@ typedef struct {
     Merge parea[1]; /* the part that Export PDF prints, when there is one */
     int nparea;
     int trow, ntrows; /* rows repeated at the top of every page it prints */
+    int tcol, ntcols; /* columns repeated at the left of them */
     u8 turned;        /* how its pages stand: 0 as they best fit, 1 upright, 2 on their side */
     u8 fit;           /* shrunk until every column is on one page */
     Note notes[MAXNOTES];

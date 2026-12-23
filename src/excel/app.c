@@ -1933,6 +1933,7 @@ static void duplicate_sheet(void)
     memcpy(to->parea, from->parea, sizeof to->parea);
     to->nparea = from->nparea;
     to->trow = from->trow, to->ntrows = from->ntrows;
+    to->tcol = from->tcol, to->ntcols = from->ntcols;
     to->turned = from->turned, to->fit = from->fit;
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
@@ -3924,6 +3925,8 @@ static void do_cmd(int cmd, int arg)
         if (SH()->nparea) ui_popup_add("Clear print area", CMD_AREA, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Repeat these rows", CMD_AREA, 2, 0xFFFFFFFF, 0);
         if (SH()->ntrows) ui_popup_add("Stop repeating rows", CMD_AREA, 3, 0xFFFFFFFF, 0);
+        ui_popup_add("Repeat these columns", CMD_AREA, 6, 0xFFFFFFFF, 0);
+        if (SH()->ntcols) ui_popup_add("Stop repeating columns", CMD_AREA, 7, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->turned == 0   ? "Pages: automatic"
                      : SH()->turned == 1 ? "Pages: portrait"
                                          : "Pages: landscape",
@@ -3932,6 +3935,13 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_AREA:
         ckpt();
+        if (arg >= 6) { /* the columns at the left of every page */
+            SH()->tcol = cmin();
+            SH()->ntcols = arg == 6 ? cmax() - cmin() + 1 : 0;
+            book_touch();
+            ui_toast(arg == 6 ? "These columns will start every PDF page" : "No columns are repeated now");
+            break;
+        }
         if (arg >= 4) { /* how the pages are made */
             if (arg == 4)
                 SH()->turned = (SH()->turned + 1) % 3;

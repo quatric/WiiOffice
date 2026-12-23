@@ -21,6 +21,7 @@ typedef struct {
     int col0[ACROSS], row0[512]; /* where each starts */
     int lastc, lastr;
     float scale;                                           /* below 1 when shrunk to take every column */
+    float tw;                                              /* the width the repeated columns take */
     float th;                                              /* how tall the repeated rows are, 0 for none */
     int used[1024], nused;                                 /* the pages with something on them */
     void (*chart)(PdfOut *o, Chart *ch, float w, float h); /* draws one at the origin, as on screen */
@@ -100,6 +101,17 @@ static int has_something(const Job *j, int across, int down)
     return 0;
 }
 
+/* one row of a page: the repeated columns if it has them, then its own */
+static void row_out(PdfOut *o, const Job *j, int r, int from, int upto, float tw, float y)
+{
+    Sheet *sh = j->sh;
+    float x = EDGE;
+    for (int c = sh->tcol; tw && c < sh->tcol + sh->ntcols; x += col_pt(sh, c), c++)
+        if (col_pt(sh, c)) cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
+    for (int c = from; c <= upto; x += col_pt(sh, c), c++)
+        if (col_pt(sh, c)) cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
+}
+
 static void draw_page(PdfOut *o, int k, void *ud)
 {
     const Job *j = ud;
@@ -115,20 +127,12 @@ static void draw_page(PdfOut *o, int k, void *ud)
     }
     float y = EDGE;
     float th = j->th && j->row0[down] >= sh->trow + sh->ntrows ? j->th : 0; /* not where they are already */
+    float tw = j->tw && j->col0[across] >= sh->tcol + sh->ntcols ? j->tw : 0;
     if (th)
-        for (int r = sh->trow; r < sh->trow + sh->ntrows; y += row_pt(sh, r), r++) {
-            float x = EDGE;
-            for (int c = j->col0[across]; row_pt(sh, r) && c <= c1; x += col_pt(sh, c), c++)
-                if (col_pt(sh, c)) cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
-        }
-    for (int r = j->row0[down]; r <= r1; y += row_pt(sh, r), r++) {
-        if (!row_pt(sh, r)) continue;
-        float x = EDGE;
-        for (int c = j->col0[across]; c <= c1; x += col_pt(sh, c), c++) {
-            if (!col_pt(sh, c)) continue;
-            cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
-        }
-    }
+        for (int r = sh->trow; r < sh->trow + sh->ntrows; y += row_pt(sh, r), r++)
+            if (row_pt(sh, r)) row_out(o, j, r, j->col0[across], c1, tw, y);
+    for (int r = j->row0[down]; r <= r1; y += row_pt(sh, r), r++)
+        if (row_pt(sh, r)) row_out(o, j, r, j->col0[across], c1, tw, y);
     /* where this page's cells start on the sheet, and how far they go, in points */
     float left = 0, top = 0, wide = 0, deep = 0;
     for (int c = 0; c <= c1; c++)
@@ -141,9 +145,9 @@ static void draw_page(PdfOut *o, int k, void *ud)
         /* the part of it that falls among this page's cells */
         if (x + ch->w * SCALE <= 0 || y + ch->h * SCALE <= 0 || x >= wide || y >= deep) continue;
         float high = o->high;
-        PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", EDGE - 1, high - EDGE - th - deep - 1, wide + 2, deep + 2);
+        PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", EDGE + tw - 1, high - EDGE - th - deep - 1, wide + 2, deep + 2);
         /* the screen's pixels, scaled and moved to where it goes */
-        PDFW_PUT(o, "q %.2f 0 0 %.2f %.2f %.2f cm\n", SCALE, SCALE, EDGE + x, high - EDGE - th - y);
+        PDFW_PUT(o, "q %.2f 0 0 %.2f %.2f %.2f cm\n", SCALE, SCALE, EDGE + tw + x, high - EDGE - th - y);
         o->high = 0;
         j->chart(o, ch, ch->w, ch->h);
         pdfw_unclip(o);
@@ -198,8 +202,15 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     j.h = paper_h / j.scale;
     float used = 0;
     j.ncols = j.nrows = 1;
+    for (int c = sh->tcol; c < sh->tcol + sh->ntcols && c < MAXC; c++)
+        j.tw += col_pt(sh, c);
+    if (j.tw > (j.w - 2 * EDGE) / 2) j.tw = 0; /* too wide to be worth repeating */
+    float across = j.w - 2 * EDGE;
     for (int c = firstc; c <= j.lastc; used += col_pt(sh, c), c++)
-        if (used && used + col_pt(sh, c) > j.w - 2 * EDGE && j.ncols < ACROSS) j.col0[j.ncols++] = c, used = 0;
+        if (used && used + col_pt(sh, c) > across && j.ncols < ACROSS) {
+            j.col0[j.ncols++] = c, used = 0;
+            across = j.w - 2 * EDGE - (c >= sh->tcol + sh->ntcols ? j.tw : 0);
+        }
     for (int r = sh->trow; r < sh->trow + sh->ntrows && r < MAXR; r++)
         j.th += row_pt(sh, r);
     if (j.th > (j.h - 2 * EDGE) / 2) j.th = 0; /* too tall to be worth repeating */

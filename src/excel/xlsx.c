@@ -51,9 +51,9 @@ typedef struct {
         char name[32], ref[64];
     } names[MAXNAMES];
     int nnames, in_name;
-    char area[MAXSHEETS][64];   /* each sheet's print area, as written */
-    char titles[MAXSHEETS][64]; /* and its repeated rows and columns */
-    int in_area, in_titles;     /* the sheet being read, plus one */
+    char area[MAXSHEETS][64];    /* each sheet's print area, as written */
+    char titles[MAXSHEETS][200]; /* and its repeated rows and columns */
+    int in_area, in_titles;      /* the sheet being read, plus one */
 } WbInfo;
 
 static void wb_start(void *ud, const char *el, const char **a)
@@ -97,7 +97,7 @@ static void wb_chars(void *ud, const char *t, int n)
                 : w->in_titles ? w->titles[w->in_titles - 1]
                                : w->names[w->nnames].ref;
     int have = (int)strlen(ref);
-    if (have + n < 64) memcpy(ref + have, t, n), ref[have + n] = 0;
+    if (have + n < (w->in_titles ? 200 : 64)) memcpy(ref + have, t, n), ref[have + n] = 0;
 }
 /* 'My Sheet'!$A$1:$B$4 */
 static void load_name(const char *name, const char *ref)
@@ -1421,9 +1421,20 @@ int xlsx_load(const char *path)
         B.s[i]->parea[0] = (Merge){r1, c1, r2, c2};
         B.s[i]->nparea = 1;
     }
-    for (int i = 0; i < B.n; i++) /* rows are written $1:$2; repeated columns are not kept */
+    for (int i = 0; i < B.n; i++) /* rows are written $1:$2 and columns $A:$B */
         for (const char *p = info->titles[i]; (p = strstr(p, "!$")) != NULL; p += 2) {
             int a, b;
+            char from[4], upto[4];
+            if (sscanf(p, "!$%3[A-Z]:$%3[A-Z]", from, upto) == 2) {
+                int r1, c1, r2, c2;
+                char one[8], two[8];
+                snprintf(one, sizeof one, "%s1", from);
+                snprintf(two, sizeof two, "%s1", upto);
+                if (!ref_parse(one, &r1, &c1) && !ref_parse(two, &r2, &c2) && c1 >= 0 && c2 >= c1 && c2 < MAXC) {
+                    B.s[i]->tcol = c1;
+                    B.s[i]->ntcols = c2 - c1 + 1;
+                }
+            }
             if (sscanf(p, "!$%d:$%d", &a, &b) == 2 && a >= 1 && b >= a && b <= MAXR) {
                 B.s[i]->trow = a - 1;
                 B.s[i]->ntrows = b - a + 1;
@@ -2288,21 +2299,33 @@ int xlsx_save(const char *path)
     buf_s(&wbx, "</sheets>");
     int areas = 0;
     for (int i = 0; i < B.n; i++)
-        areas += B.s[i]->nparea + (B.s[i]->ntrows > 0);
+        areas += B.s[i]->nparea + (B.s[i]->ntrows || B.s[i]->ntcols);
     if (B.nnames || areas) {
         buf_s(&wbx, "<definedNames>");
         for (int i = 0; i < B.n; i++) {
             const Sheet *ts = B.s[i];
-            if (!ts->ntrows) continue;
+            if (!ts->ntrows && !ts->ntcols) continue;
             char sheet[80];
             int k = 0;
             for (const char *p = ts->name; *p && k < 76; p++) {
                 sheet[k++] = *p;
                 if (*p == '\'') sheet[k++] = '\'';
             }
-            buf_f(&wbx, "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"%d\">'", i);
-            buf_esc(&wbx, sheet, k);
-            buf_f(&wbx, "'!$%d:$%d</definedName>", ts->trow + 1, ts->trow + ts->ntrows);
+            buf_f(&wbx, "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"%d\">", i);
+            if (ts->ntcols) {
+                char c1[8], c2[8];
+                col_name(ts->tcol, c1);
+                col_name(ts->tcol + ts->ntcols - 1, c2);
+                buf_s(&wbx, "'");
+                buf_esc(&wbx, sheet, k);
+                buf_f(&wbx, "'!$%s:$%s", c1, c2);
+            }
+            if (ts->ntrows) {
+                buf_s(&wbx, ts->ntcols ? ",'" : "'");
+                buf_esc(&wbx, sheet, k);
+                buf_f(&wbx, "'!$%d:$%d", ts->trow + 1, ts->trow + ts->ntrows);
+            }
+            buf_s(&wbx, "</definedName>");
         }
         for (int i = 0; i < B.n; i++) {
             if (!B.s[i]->nparea) continue;
