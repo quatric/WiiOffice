@@ -564,6 +564,10 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "tabColor")) {
         const char *rgb = attr(a, "rgb");
         if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
+    } else if (!strcmp(l, "sheetView")) {
+        const char *grid = attr(a, "showGridLines"), *head = attr(a, "showRowColHeaders");
+        x->sh->no_grid = grid && (grid[0] == '0' || grid[0] == 'f');
+        x->sh->no_head = head && (head[0] == '0' || head[0] == 'f');
     } else if (!strcmp(l, "pane")) {
         const char *state = attr(a, "state");
         if (state && !strncmp(state, "frozen", 6)) {
@@ -1487,7 +1491,10 @@ int xlsx_save(const char *path)
             if (sh->tab) buf_f(&sx, "<sheetPr><tabColor rgb=\"FF%06X\"/></sheetPr>", sh->tab & 0xFFFFFF);
             buf_f(&sx, "<dimension ref=\"A1:%s\"/>", last);
         }
-        buf_s(&sx, "<sheetViews><sheetView workbookViewId=\"0\">");
+        buf_s(&sx, "<sheetViews><sheetView");
+        if (sh->no_grid) buf_s(&sx, " showGridLines=\"0\"");
+        if (sh->no_head) buf_s(&sx, " showRowColHeaders=\"0\"");
+        buf_s(&sx, " workbookViewId=\"0\">");
         if (sh->frozen_r || sh->frozen_c) {
             char corner[16];
             ref_str(sh->frozen_r, sh->frozen_c, corner);

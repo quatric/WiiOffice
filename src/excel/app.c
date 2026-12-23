@@ -157,7 +157,7 @@ static char path[256];
 static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
 static float zoom = 1.0f;
-static int show_grid = 1, show_head = 1, show_formulas;
+static int show_formulas;
 static int editing, edit_enter;
 static char ebuf[600];
 static int ecur;
@@ -174,6 +174,8 @@ static Sheet *SH(void)
 {
     return B.s[B.active];
 }
+#define show_grid (!SH()->no_grid)
+#define show_head (!SH()->no_head)
 static int view_top(void)
 {
     return TITLE_H + TAB_H + (ribbon_open ? RIB_H : 0);
@@ -2504,10 +2506,12 @@ static void do_cmd(int cmd, int arg)
         show_formulas = !show_formulas;
         break;
     case CMD_GRID:
-        show_grid = !show_grid;
+        SH()->no_grid = !SH()->no_grid;
+        book_touch();
         break;
     case CMD_HEAD:
-        show_head = !show_head;
+        SH()->no_head = !SH()->no_head;
+        book_touch();
         break;
     case CMD_RIBBON:
         ribbon_open = !ribbon_open;
