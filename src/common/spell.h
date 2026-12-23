@@ -12,4 +12,8 @@ void spell_ignore(const char *word); /* for as long as the app is open */
 /* words one slip away from this one, written as it was; how many */
 int spell_suggest(const char *word, char out[][SPELL_LEN], int max);
 
+/* The next word from byte `from` of a line of UTF-8 text that the list doesn't have: 1, with where it starts and
+ * ends and the word itself. Words in other alphabets and web and mail addresses are passed over. */
+int spell_next(const char *text, int from, int *start, int *end, char word[SPELL_LEN]);
+
 #endif

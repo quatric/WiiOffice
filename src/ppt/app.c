@@ -24,6 +24,7 @@
 #include "recent.h"
 #include <strings.h>
 #include "deck.h"
+#include "spell.h"
 #include "utf8step.h"
 
 #define APP_NAME    "WiiPoint"
@@ -112,6 +113,9 @@ enum {
     CMD_CENTERV,
     CMD_CUTOBJ,
     CMD_EDITMENU,
+    CMD_SPELL,
+    CMD_SPELLPICK,
+    CMD_SPELLSKIP,
     CMD_SORTER,
     CMD_GOTOSLIDE,
     CMD_FINDTEXT,
@@ -231,7 +235,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+Up / Down", "Move slide to the start, end"},
     {"Ctrl+F / H", "Find, replace"},
     {"F4 / Shift+F4", "Replace in this box, or skip"},
-    {"Ctrl+Shift+S / F7", "Slide sorter"},
+    {"Ctrl+Shift+S", "Slide sorter"},
+    {"F7", "Spelling"},
     {"Tab", "Next object"},
     {"In a cell: arrows, Del", "Move, erase (F2 to start)"},
     {"Tab in the last cell", "New table row"},
@@ -513,6 +518,63 @@ static void find_next(void)
                 }
     }
     ui_toast("No matches found.");
+}
+
+/* the word being offered a correction: where it is, and what could go there */
+static struct {
+    int slide, obj, para, start, end;
+    char word[SPELL_LEN], with[6][SPELL_LEN];
+} spelling;
+
+/* on to the next word the list doesn't have, from byte `from` of a paragraph and round to it again */
+static void spell_from(int slide, int obj, int para, int from)
+{
+    for (int k = 0; k <= DK.n; k++) {
+        int i = (slide + k) % DK.n;
+        Slide *s = DK.s[i];
+        for (int j = k ? 0 : obj; j < s->n; j++)
+            for (int p = !k && j == obj ? para : 0; p < s->o[j].np; p++) {
+                int at = !k && j == obj && p == para ? from : 0;
+                if (!s->o[j].p[p].s || !spell_next(s->o[j].p[p].s, at, &spelling.start, &spelling.end, spelling.word))
+                    continue;
+                spelling.slide = cur = i;
+                spelling.obj = sel = j;
+                spelling.para = p;
+                edit_obj = -1;
+                want_thumb = 1;
+                static char msg[96];
+                int n = spell_suggest(spelling.word, spelling.with, 6);
+                snprintf(msg, sizeof msg, "Not in the word list: %s%s", spelling.word, n ? "" : " (no suggestions)");
+                ui_toast(msg);
+                ui_popup_open(gfx_w() - 220, 130);
+                for (int q = 0; q < n; q++)
+                    ui_popup_add(spelling.with[q], CMD_SPELLPICK, q, 0xFFFFFFFF, 0);
+                ui_popup_add("Ignore All", CMD_SPELLSKIP, 0, 0xFFFFFFFF, 0);
+                return;
+            }
+    }
+    ui_toast("No spelling mistakes found.");
+}
+
+static void spell_pick(int which)
+{
+    int i = spelling.slide, j = spelling.obj, k = spelling.para;
+    if (i >= DK.n || j >= DK.s[i]->n || k >= DK.s[i]->o[j].np) return;
+    SPara *p = &DK.s[i]->o[j].p[k];
+    int len = p->s ? (int)strlen(p->s) : 0, add = (int)strlen(spelling.with[which]);
+    if (spelling.end > len) return;
+    char *d = malloc(len + add + 1);
+    if (!d) return;
+    ckpt();
+    p = &DK.s[i]->o[j].p[k];
+    memcpy(d, p->s, spelling.start);
+    memcpy(d + spelling.start, spelling.with[which], add);
+    strcpy(d + spelling.start + add, p->s + spelling.end);
+    free(p->s);
+    p->s = d;
+    deck_modified = 1;
+    want_thumb = 1;
+    spell_from(i, j, k, spelling.start + add);
 }
 
 static void on_osk_find(const char *w)
@@ -3149,6 +3211,7 @@ static void do_cmd(int cmd, int arg)
         }
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Find...", CMD_FINDTEXT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Spelling...", CMD_SPELL, 0, 0xFFFFFFFF, 0);
         ui_popup_add(find_case ? "Match case: on" : "Match case: off", CMD_FINDCASE, 0, 0xFFFFFFFF, 0);
         ui_popup_add(find_whole ? "Whole words: on" : "Whole words: off", CMD_FINDWHOLE, 0, 0xFFFFFFFF, 0);
         ui_popup_add(autocorrect ? "AutoCorrect: on" : "AutoCorrect: off", CMD_AUTOFIX, 0, 0xFFFFFFFF, 0);
@@ -3228,6 +3291,19 @@ static void do_cmd(int cmd, int arg)
     case CMD_FINDCASE:
         find_case = !find_case;
         ui_toast(find_case ? "Find now minds capitals." : "Find ignores capitals.");
+        break;
+    case CMD_SPELL:
+        if (!spell_load())
+            ui_toast("words.txt is missing from the app's folder.");
+        else
+            spell_from(cur, sel > 0 ? sel : 0, 0, 0);
+        break;
+    case CMD_SPELLPICK:
+        if (arg >= 0 && arg < 6) spell_pick(arg);
+        break;
+    case CMD_SPELLSKIP:
+        spell_ignore(spelling.word);
+        spell_from(spelling.slide, spelling.obj, spelling.para, spelling.end);
         break;
     case CMD_FINDTEXT:
         ui_osk("Find", find_s, 0, 63, on_osk_find);
@@ -4737,8 +4813,8 @@ static void handle_key(const input_key_event *ev)
     case 0x3A:
         do_cmd(CMD_HELP, 0);
         return;
-    case 0x40:
-        do_cmd(CMD_SORTER, 0);
+    case 0x40: /* F7, as in Office */
+        do_cmd(CMD_SPELL, 0);
         return;
     case 0x45:
         do_cmd(CMD_SAVEAS, 0);

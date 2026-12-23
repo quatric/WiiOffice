@@ -69,12 +69,15 @@ static int listed(const char *s)
 /* listed, or an everyday form of a word that is: plurals, tenses, comparisons, British spellings */
 static int known(const char *s, int depth)
 {
-    static const char *const rule[][2] = {
-        {"'s", ""},     {"'ll", ""},   {"'re", ""},  {"'ve", ""},    {"'d", ""},     {"'m", ""},    {"s'", "s"},
-        {"s", ""},      {"es", ""},    {"ies", "y"}, {"ed", ""},     {"ed", "e"},    {"ied", "y"},  {"ing", ""},
-        {"ing", "e"},   {"er", ""},    {"er", "e"},  {"ier", "y"},   {"est", ""},    {"est", "e"},  {"iest", "y"},
-        {"ly", ""},     {"ily", "y"},  {"ness", ""}, {"iness", "y"}, {"ment", ""},   {"ful", ""},   {"less", ""},
-        {"our", "or"},  {"ise", "ize"}, {"tre", "ter"}, {"isation", "ization"},      {"ying", "ie"}};
+    static const char *const rule[][2] = {{"'s", ""},     {"'ll", ""},    {"'re", ""},    {"'ve", ""},
+                                          {"'d", ""},     {"'m", ""},     {"s'", "s"},    {"s", ""},
+                                          {"es", ""},     {"ies", "y"},   {"ed", ""},     {"ed", "e"},
+                                          {"ied", "y"},   {"ing", ""},    {"ing", "e"},   {"er", ""},
+                                          {"er", "e"},    {"ier", "y"},   {"est", ""},    {"est", "e"},
+                                          {"iest", "y"},  {"ly", ""},     {"ily", "y"},   {"ness", ""},
+                                          {"iness", "y"}, {"ment", ""},   {"ful", ""},    {"less", ""},
+                                          {"our", "or"},  {"ise", "ize"}, {"tre", "ter"}, {"isation", "ization"},
+                                          {"ying", "ie"}};
     if (listed(s)) return 1;
     int n = (int)strlen(s);
     if (depth >= 2) return 0;
@@ -190,4 +193,66 @@ int spell_suggest(const char *w, char out[][SPELL_LEN], int max)
             }
     }
     return n;
+}
+
+/* bytes of a letter at s, or 0: ASCII, and the accented Latin letters so their words are seen whole */
+static int letter_at(const unsigned char *s)
+{
+    if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == '_') return 1;
+    return *s >= 0xC3 && *s <= 0xC9 && (s[1] & 0xC0) == 0x80 ? 2 : 0;
+}
+
+static int apostrophe_at(const unsigned char *s)
+{
+    if (*s == '\'') return 1;
+    return s[0] == 0xE2 && s[1] == 0x80 && s[2] == 0x99 ? 3 : 0; /* the curly one */
+}
+
+static int in_address(const char *text, int at)
+{
+    int a = at, b = at;
+    while (a > 0 && !strchr(" \t\n", text[a - 1]))
+        a--;
+    while (text[b] && !strchr(" \t\n", text[b]))
+        b++;
+    for (int i = a; i < b; i++)
+        if (text[i] == '@' || (i + 2 < b && !strncmp(text + i, "://", 3))) return 1;
+    return b - a > 4 && !strncmp(text + a, "www.", 4);
+}
+
+int spell_next(const char *text, int from, int *start, int *end, char word[SPELL_LEN])
+{
+    const unsigned char *s = (const unsigned char *)text;
+    int n = (int)strlen(text), i = from < 0 || from > n ? n : from;
+    while (i > 0 && i < n && letter_at(s + i) && letter_at(s + i - 1) == 1)
+        i--; /* started inside a word */
+    while (i < n) {
+        int k = letter_at(s + i);
+        if (!k) {
+            i++;
+            continue;
+        }
+        int j = i, len = 0, plain = 1;
+        for (;;) {
+            if ((k = letter_at(s + j))) {
+                if (k > 1 || len >= SPELL_LEN - 1)
+                    plain = 0;
+                else
+                    word[len++] = text[j];
+                j += k;
+            } else if ((k = apostrophe_at(s + j)) && letter_at(s + j + k)) {
+                if (len < SPELL_LEN - 1) word[len++] = '\'';
+                j += k;
+            } else
+                break;
+        }
+        word[len] = 0;
+        if (plain && !spell_ok(word) && !in_address(text, i)) {
+            *start = i;
+            *end = j;
+            return 1;
+        }
+        i = j;
+    }
+    return 0;
 }

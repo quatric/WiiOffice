@@ -2655,7 +2655,7 @@ int ed_spell_next(char *out, int size)
         int pi = (start + turn) % D.n;
         const Para *p = &D.p[pi];
         int i = turn == 0 ? from.i : 0, stop = turn == D.n ? from.i : p->len;
-        while (i > 0 && i <= p->len && i < p->len && word_letter(p->t[i - 1]) && turn == 0)
+        while (i > 0 && i < p->len && word_letter(p->t[i]) && word_letter(p->t[i - 1]) && turn == 0)
             i--; /* the caret was inside a word */
         while (i < stop) {
             if (!word_letter(p->t[i])) {
