@@ -92,6 +92,7 @@ enum {
     CMD_DELBLANK,
     CMD_TRIM,
     CMD_SPILL,
+    CMD_TRACE,
     CMD_SUBTOTAL,
     CMD_AUTOSUM,
     CMD_AUTOMENU,
@@ -191,6 +192,7 @@ static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
 static float zoom = 1.0f;
 static int show_formulas;
+static int show_trace; /* outline what the current cell reads, and what reads it */
 static int editing, edit_enter;
 static char ebuf[600];
 static int ecur;
@@ -3568,6 +3570,10 @@ static void do_cmd(int cmd, int arg)
         }
         break;
     }
+    case CMD_TRACE:
+        show_trace = !show_trace;
+        ui_toast(show_trace ? "Blue: what this cell reads. Red: what reads it." : "Trace off.");
+        break;
     case CMD_FORMULAS:
         show_formulas = !show_formulas;
         break;
@@ -4325,7 +4331,8 @@ static void ribbon_draw(void)
             py_ = y + 52;
             do_cmd(CMD_NAMEMENU, 0);
         }
-        if (ui_btn(x + 138, y, 56, 52, "Spill Out", 0, 11, 0, 1)) do_cmd(CMD_SPILL, 0);
+        if (ui_btn(x + 138, y, 56, 24, "Spill Out", 0, 11, 0, 1)) do_cmd(CMD_SPILL, 0);
+        if (ui_btn(x + 138, y + 28, 56, 24, "Trace", 0, 11, show_trace, 1)) do_cmd(CMD_TRACE, 0);
         x += 198;
         ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
@@ -4922,6 +4929,83 @@ static int num_order(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+/* the next cell or range a formula names on its own sheet, from *p on; 0 when there are no more */
+static int next_ref(const char **p, const char *start, int *r1, int *c1, int *r2, int *c2)
+{
+    for (const char *s = *p; *s; s++) {
+        if (*s == '"' || *s == '\'') { /* words, or another sheet's name */
+            char q = *s;
+            while (s[1] && s[1] != q)
+                s++;
+            if (s[1]) s++;
+            continue;
+        }
+        if (!isalpha((unsigned char)*s) && *s != '$') continue;
+        const char *e = s;
+        while (isalnum((unsigned char)*e) || *e == '$' || *e == '_' || *e == '.')
+            e++;
+        int elsewhere = s > start && s[-1] == '!', len = (int)(e - s);
+        char id[16];
+        if (len < 16 && *e != '(' && *e != '!' && !(s > start && (isalnum((unsigned char)s[-1]) || s[-1] == '_'))) {
+            memcpy(id, s, len);
+            id[len] = 0;
+            if (ref_parse(id, r1, c1) == 0) {
+                *r2 = *r1, *c2 = *c1;
+                if (*e == ':') {
+                    const char *f = e + 1, *g = f;
+                    while (isalnum((unsigned char)*g) || *g == '$')
+                        g++;
+                    if (g - f < 16) {
+                        memcpy(id, f, g - f);
+                        id[g - f] = 0;
+                        if (ref_parse(id, r2, c2) == 0)
+                            e = g;
+                        else
+                            *r2 = *r1, *c2 = *c1;
+                    }
+                }
+                *p = e;
+                if (!elsewhere) return 1;
+            }
+        }
+        s = e - 1;
+    }
+    return 0;
+}
+
+static void trace_frame(int r, int c, u32 col)
+{
+    if (r < 0 || r >= MAXR || c < 0 || c >= MAXC || !row_shown(r) || !col_shown(c) || !rh(r) || !cw(c)) return;
+    float x = cell_sx(c), y = cell_sy(r);
+    if (x > grid_x0() + grid_w() || y > grid_y0() + grid_h()) return;
+    gfx_frame(x + 1, y + 1, cw(c) - 2, rh(r) - 2, col);
+    gfx_frame(x + 2, y + 2, cw(c) - 4, rh(r) - 4, col);
+}
+
+static void draw_trace(Sheet *sh)
+{
+    int r1, c1, r2, c2;
+    Cell *act = sheet_cell(sh, ar, ac, 0);
+    if (act && act->isf) {
+        int drawn = 0;
+        for (const char *p = act->text; next_ref(&p, act->text, &r1, &c1, &r2, &c2);)
+            for (int r = r1 < r2 ? r1 : r2; r <= (r1 < r2 ? r2 : r1) && drawn < 600; r++)
+                for (int c = c1 < c2 ? c1 : c2; c <= (c1 < c2 ? c2 : c1); c++, drawn++)
+                    trace_frame(r, c, RGB(30, 90, 230));
+    }
+    for (int r = 0; r < MAXR; r++)
+        for (int c = 0; c < MAXC; c++) {
+            Cell *x = sh->cells[r][c];
+            if (!x || !x->isf) continue;
+            for (const char *p = x->text; next_ref(&p, x->text, &r1, &c1, &r2, &c2);)
+                if (ar >= (r1 < r2 ? r1 : r2) && ar <= (r1 < r2 ? r2 : r1) && ac >= (c1 < c2 ? c1 : c2) &&
+                    ac <= (c1 < c2 ? c2 : c1)) {
+                    trace_frame(r, c, RGB(220, 40, 40));
+                    break;
+                }
+        }
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -5258,6 +5342,7 @@ static void draw_grid(void)
             }
         }
     }
+    if (show_trace) draw_trace(sh);
     if (sel_chart < 0) {
         gfx_frame(sx1, sy1, sx2 - sx1, sy2 - sy1, C_GREEN);
         gfx_frame(sx1 + 1, sy1 + 1, sx2 - sx1 - 2, sy2 - sy1 - 2, C_GREEN);
