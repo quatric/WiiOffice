@@ -540,6 +540,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Alt+V", "Paste text without formatting"},
     {"Drag selected text", "Move it"},
     {"Click in the left margin", "Select the line"},
+    {"Double-click there", "Select the paragraph"},
     {"Ctrl+Alt+C R T E", "Type \u00a9 \u00ae \u2122 \u20ac"},
     {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
@@ -2552,9 +2553,19 @@ static void click_in_doc(void)
     static int dragging;
     if (ui_click && in && !painting && in_margin(mx)) {
         line_at(mx, my, &margin_from, &margin_to);
+        static unsigned margin_frame;
+        static int margin_para = -1;
+        int twice = margin_para == margin_from.p && frame - margin_frame < 25;
+        margin_frame = frame;
+        margin_para = margin_from.p;
         anchor = margin_from;
         caret = margin_to;
         margin_drag = 1;
+        if (twice) { /* the whole paragraph */
+            anchor = (Pos){margin_from.p, 0};
+            caret = (Pos){margin_from.p, D.p[margin_from.p].len};
+            margin_drag = 0;
+        }
         ui_click = 0;
         click_raw = 0;
     }
