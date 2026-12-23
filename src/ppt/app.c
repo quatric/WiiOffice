@@ -2941,6 +2941,38 @@ static void handle_key(const input_key_event *ev)
             sorter = 0;
         return;
     }
+    /* typing in a cell: copy, cut and paste act on its text, not on the whole table */
+    if (table_sel() && edit_obj < 0 && (ev->mods & INPUT_MOD_CTRL) && tcaret_key == tcell + 1000 * cur) {
+        Obj *t = table_sel();
+        char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+        if (tcell < t->rows * t->cols && (c == 'c' || c == 'x' || (c == 'v' && cut_text))) {
+            char buf[200];
+            const char *s = t->p[tcell].s;
+            int len = (int)strlen(s);
+            if (tcaret > len) tcaret = len;
+            if (c != 'v') {
+                free(cut_text);
+                cut_text = strdup(s);
+                if (c == 'x') {
+                    ckpt();
+                    cell_set(table_sel(), tcell, "");
+                    tcaret = 0;
+                }
+            } else { /* lines copied from a text box arrive as lines here too */
+                int n = snprintf(buf, sizeof buf, "%.*s%s", tcaret, s, cut_text);
+                if (n > 190) n = 190;
+                while (n > 0 && ((u8)buf[n] & 0xC0) == 0x80)
+                    n--;
+                for (char *q = buf; q < buf + n; q++)
+                    if (*q == '\r') *q = '\n';
+                snprintf(buf + n, sizeof buf - n, "%s", s + tcaret);
+                tcaret = n;
+                ckpt();
+                cell_set(table_sel(), tcell, buf);
+            }
+            return;
+        }
+    }
     if (table_sel() && edit_obj < 0 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
         Obj *t = table_sel();
         int cells = t->rows * t->cols;
