@@ -1953,7 +1953,8 @@ static void write_formula(Buf *b, const char *f)
                                         "SCAN",
                                         "BYROW",
                                         "BYCOL",
-                                        "MAKEARRAY"};
+                                        "MAKEARRAY",
+                                        "GROUPBY"};
     char quote = 0;
     static char names[16][32];
     int nnames = let_names(f, names);

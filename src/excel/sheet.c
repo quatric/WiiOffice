@@ -1204,6 +1204,119 @@ bad:
     return verr("#VALUE!");
 }
 
+static int cmp_vals(Val a, Val b);
+
+typedef struct {
+    Val key;
+    double sum, least, most, product;
+    int numbers, filled;
+} Group;
+
+static int group_order(const void *a, const void *b)
+{
+    return cmp_vals(((const Group *)a)->key, ((const Group *)b)->key);
+}
+
+/* GROUPBY(categories, values, SUM, [headers], [totals]): a row for each category, then one for the lot. One column of
+   each, and the summing named bare. */
+static __attribute__((noinline)) Val parse_groupby(Parser *p)
+{
+    static const char *const how[] = {"SUM", "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT"};
+    Val keys = parse_cmp(p);
+    if (p->err || keys.t != V_RANGE || !sep(p)) goto bad;
+    Val values = parse_cmp(p);
+    if (p->err || values.t != V_RANGE || !sep(p)) goto bad;
+    skip_ws(p);
+    int kind = -1;
+    for (int i = 0; i < 7 && kind < 0; i++) {
+        size_t len = strlen(how[i]);
+        const char *end = p->p + len;
+        if (strncasecmp(p->p, how[i], len)) continue;
+        while (*end == ' ')
+            end++;
+        if (*end == ',' || *end == ';' || *end == ')') kind = i, p->p = end;
+    }
+    if (kind < 0) goto bad;
+    int headers = -1, totals = 1, e = 0;
+    skip_ws(p);
+    if (sep(p)) {
+        Val v = parse_cmp(p);
+        if (v.t != V_EMPTY) headers = whole(as_num(v, &e));
+        if (sep(p)) totals = whole(as_num(parse_cmp(p), &e));
+        skip_ws(p);
+    }
+    if (p->err || e || *p->p != ')') goto bad;
+    p->p++;
+    Rng k = rng_stack[(int)keys.n], v = rng_stack[(int)values.n];
+    int rows = k.r2 - k.r1 + 1;
+    if (k.c1 != k.c2 || v.c1 != v.c2 || rows != v.r2 - v.r1 + 1) return verr("#VALUE!");
+    /* a word over numbers is a heading */
+    int first = headers > 0 || (headers < 0 && rows > 1 && at_of(&v, 0, 0).t == V_STR && at_of(&v, 1, 0).t == V_NUM);
+    enum { MOST = 500 };
+    Group *g = calloc(MOST + 1, sizeof *g);
+    if (!g) return verr("#NUM!");
+    int ng = 0;
+    Group *all = &g[MOST];
+    for (int r = first; r < rows; r++) {
+        Val key = at_of(&k, r, 0), x = at_of(&v, r, 0);
+        if (key.t == V_EMPTY && x.t == V_EMPTY) continue;
+        if (key.t == V_ERR || x.t == V_ERR) {
+            free(g);
+            return key.t == V_ERR ? key : x;
+        }
+        int i = 0;
+        while (i < ng && cmp_vals(g[i].key, key))
+            i++;
+        if (i == ng) {
+            if (ng == MOST) {
+                free(g);
+                return verr("#NUM!");
+            }
+            g[ng++].key = key;
+        }
+        for (Group *into = &g[i];; into = all) {
+            if (x.t != V_EMPTY) into->filled++;
+            if (x.t == V_NUM) {
+                into->least = into->numbers ? fmin(into->least, x.n) : x.n;
+                into->most = into->numbers ? fmax(into->most, x.n) : x.n;
+                into->product = into->numbers ? into->product * x.n : x.n;
+                into->sum += x.n;
+                into->numbers++;
+            }
+            if (into == all) break;
+        }
+    }
+    qsort(g, ng, sizeof *g, group_order);
+    if (totals && ng) {
+        all->key = vstr("Total");
+        g[ng] = *all;
+    }
+    int out = ng + (totals && ng ? 1 : 0);
+    Val res;
+    if (!out || !list_fits(out, 2))
+        res = verr("#VALUE!");
+    else {
+        for (int i = 0; i < out; i++) {
+            const Group *q = &g[i];
+            double n = kind == 0   ? q->sum
+                       : kind == 1 ? (q->numbers ? q->sum / q->numbers : 0)
+                       : kind == 2 ? q->numbers
+                       : kind == 3 ? q->filled
+                       : kind == 4 ? q->most
+                       : kind == 5 ? q->least
+                                   : q->product;
+            list_put(i, 0, q->key.n, q->key.t == V_STR ? q->key.s : NULL);
+            list_put(i, 1, n, NULL);
+        }
+        res = list_done(out, 2);
+    }
+    free(g);
+    return res;
+bad:
+    p->err = 1;
+    return verr("#VALUE!");
+}
+
 static Val parse_primary_inner(Parser *p)
 {
     skip_ws(p);
@@ -1297,6 +1410,7 @@ static Val parse_primary_inner(Parser *p)
         if (*e == '(') { /* function */
             p->p = e + 1;
             if (!strcasecmp(id, "LET")) return parse_let(p);
+            if (!strcasecmp(id, "GROUPBY")) return parse_groupby(p);
             if (!strcasecmp(id, "MAP") || !strcasecmp(id, "REDUCE") || !strcasecmp(id, "SCAN") ||
                 !strcasecmp(id, "BYROW") || !strcasecmp(id, "BYCOL") || !strcasecmp(id, "MAKEARRAY"))
                 return parse_lambda_call(p, id);
