@@ -1010,6 +1010,7 @@ int docx_load(const char *path)
             const char *pz = strstr(sect, "<w:pgSz");
             const char *pm = strstr(sect, "<w:pgMar");
             PG.border = strstr(sect, "<w:pgBorders") != NULL;
+            PG.linenums = strstr(sect, "<w:lnNumType") != NULL;
             const char *pc = strstr(sect, "<w:cols ");
             const char *num = pc ? strstr(pc, "w:num=\"") : NULL;
             PG.two = num && num < strchr(pc, '>') && atoi(num + 7) >= 2;
@@ -1292,6 +1293,7 @@ int docx_save(const char *path)
         }
         buf_s(&doc, "</w:pgBorders>");
     }
+    if (PG.linenums) buf_s(&doc, "<w:lnNumType w:countBy=\"1\" w:restart=\"continuous\"/>");
     if (PG.two) buf_s(&doc, "<w:cols w:num=\"2\" w:space=\"480\"/>");
     buf_s(&doc, "</w:sectPr></w:body></w:document>");
 

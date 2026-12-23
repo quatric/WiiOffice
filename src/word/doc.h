@@ -65,6 +65,7 @@ typedef struct {
                      /* a number centred at the foot of every page */
     u32 bg;          /* page colour 0xRRGGBB with the top byte set; 0 is white */
     int border;      /* a box around every page */
+    int linenums;    /* every line numbered in the margin, on through the document */
     char footer[80]; /* text centred at the foot of every page */
     int two;         /* the text runs in two columns */
 } Page;

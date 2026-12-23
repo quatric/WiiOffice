@@ -105,6 +105,7 @@ enum {
     CMD_MARKS,
     CMD_PAGEBG,
     CMD_PAGEBORDER,
+    CMD_LINENUMS,
     CMD_SETBG,
     CMD_SAVE,
     CMD_SAVEAS,
@@ -962,6 +963,10 @@ static void do_cmd(int cmd, int arg)
         PG.border = !PG.border;
         doc_modified = 1;
         break;
+    case CMD_LINENUMS:
+        PG.linenums = !PG.linenums;
+        doc_modified = 1;
+        break;
     case CMD_SETBG:
         PG.bg = arg ? (u32)arg | 0x1000000 : 0;
         doc_modified = 1;
@@ -1469,7 +1474,8 @@ static void ribbon_draw(void)
             py_ = y + 54;
             do_cmd(CMD_PAGEBG, 0);
         }
-        if (btn(x + 78, y, 56, 52, "Border", 0, 11, PG.border, 1)) do_cmd(CMD_PAGEBORDER, 0);
+        if (btn(x + 78, y, 56, 25, "Border", 0, 11, PG.border, 1)) do_cmd(CMD_PAGEBORDER, 0);
+        if (btn(x + 78, y + 27, 56, 25, "Line No.", 0, 11, PG.linenums, 1)) do_cmd(CMD_LINENUMS, 0);
         x += 138;
         vsep(x, y, 62);
         x += 6;
@@ -1838,6 +1844,9 @@ static void doc_draw(void)
     /* first visible paragraph */
     Pos first = view_to_pos(0, (scroll_y - 10) / zoom);
     int p0 = first.p > 0 && !PG.two ? first.p - 1 : 0; /* columns are not in order down the screen */
+    int lineno = 0; /* lines above the first one drawn; table cells are not numbered */
+    for (int pi = 0; PG.linenums && pi < p0; pi++)
+        if (!D.p[pi].tbl) lineno += D.p[pi].nln;
     for (int pi = p0; pi < D.n; pi++) {
         Para *p = &D.p[pi];
         if (!p->nln) continue;
@@ -1853,8 +1862,16 @@ static void doc_draw(void)
             for (int k = 0; k <= p->tbl; k++)
                 gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
         }
-        for (int li = 0; li < p->nln; li++)
+        for (int li = 0; li < p->nln; li++) {
             draw_line(pi, p, li, pl, sa, sb, has_sel);
+            if (PG.linenums && !p->tbl) {
+                char num[12];
+                int px = (int)(9 * zoom + 0.5f);
+                snprintf(num, sizeof num, "%d", ++lineno);
+                gfx_text(0, px, num, pl + (PG.ml + p->ln[li].cx0 - 6) * zoom - gfx_text_w(0, px, num),
+                         sy(p->ln[li].absy + p->ln[li].h * 0.75f), RGB(128, 128, 128));
+            }
+        }
         if (p->hr) {
             const Ln *last = &p->ln[p->nln - 1];
             gfx_rect(pl + (PG.ml + last->cx0) * zoom, sy(last->absy + last->h) + 2, col_width() * zoom, 2,
