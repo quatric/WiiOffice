@@ -2105,12 +2105,67 @@ static void pdf_slide(PdfOut *o, int page, void *ud)
     gfx_to_pdf(NULL);
 }
 
-/* a notes page, on upright A4: the slide above, its speaker notes wrapped below */
-#define NOTE_PT 12.0f
+/* Notes pages, on upright A4: the slide above with its speaker notes wrapped below, the rest of long notes on
+   pages of their own */
+#define NOTE_PT    12.0f
+#define NOTE_LEAD  (NOTE_PT * 1.35f)
+#define NOTE_PAGES 800
+static struct {
+    int slide, line; /* which slide's notes, and the first line of them on the page */
+} note_page[NOTE_PAGES];
+
+/* where the notes start under the slide, and how many lines fit from a height down */
+static float note_top(void)
+{
+    return 48 + DK.h * (595 - 96) / DK.w + 30;
+}
+
+static int note_room(float y)
+{
+    return (int)((842 - 40 - y) / NOTE_LEAD);
+}
+
+/* wraps a slide's notes, writing lines from..from+count at y down when there is a page; returns how many there are */
+static int note_lines(PdfOut *o, const char *notes, int from, int count, float y)
+{
+    char line[600];
+    int len = 0, word = 0, lines = 0; /* what is on the line, and where its last word starts */
+    float wide = 0, at_word = 0;
+    for (const char *p = notes ? notes : ""; *p || len;) {
+        const char *start = p;
+        u32 cp = *p ? gfx_utf8_next(&p) : 0;
+        if (cp && cp != '\n') {
+            int n = (int)(p - start);
+            if (len + n < (int)sizeof line - 1) memcpy(line + len, start, n), len += n;
+            wide += gfx_adv_em(FACE(0, 0, 0), cp) * NOTE_PT;
+            if (cp == ' ') word = len, at_word = wide;
+            if (wide <= 595 - 96 || cp == ' ') continue;
+        }
+        int cut = cp && cp != '\n' && word ? word : len; /* a wrapped line ends before its last word */
+        if (o && lines >= from && lines < from + count) {
+            char kept = line[cut];
+            line[cut] = 0;
+            pdfw_label(o, line, NOTE_PT, 48, y + (lines - from) * NOTE_LEAD, 0, 0, 0);
+            line[cut] = kept;
+        }
+        lines++;
+        memmove(line, line + cut, len - cut);
+        len -= cut;
+        wide = len ? wide - at_word : 0; /* what is carried over starts the next line */
+        word = 0;
+    }
+    return lines;
+}
+
 static void pdf_notes(PdfOut *o, int page, void *ud)
 {
-    const int *which = ud;
-    const Slide *s = DK.s[which[page]];
+    (void)ud;
+    const Slide *s = DK.s[note_page[page].slide];
+    int from = note_page[page].line;
+    if (from) { /* more of the notes, the whole page to themselves */
+        note_lines(o, s->notes, from, note_room(60), 60);
+        return;
+    }
     float k = (595 - 96) / DK.w, high = DK.h * k, page_high = o->high;
     PDFW_PUT(o, "q %.4f 0 0 %.4f 48 %.2f cm\n", k, k, page_high - 48);
     o->high = 0; /* the slide's own units, measured down from its top */
@@ -2122,32 +2177,22 @@ static void pdf_notes(PdfOut *o, int page, void *ud)
     o->high = page_high;
     PDFW_PUT(o, "Q\n");
     pdfw_frame(o, 48, 48, 595 - 96, high, 0x808080FF);
-    float y = 48 + high + 30;
-    char line[600];
-    int len = 0, word = 0; /* what is on the line, and where its last word starts */
-    float wide = 0, at_word = 0;
-    for (const char *p = s->notes ? s->notes : ""; y < page_high - 40;) {
-        const char *from = p;
-        u32 cp = *p ? gfx_utf8_next(&p) : 0;
-        if (cp && cp != '\n') {
-            int n = (int)(p - from);
-            if (len + n < (int)sizeof line - 1) memcpy(line + len, from, n), len += n;
-            wide += gfx_adv_em(FACE(0, 0, 0), cp) * NOTE_PT;
-            if (cp == ' ') word = len, at_word = wide;
-            if (wide <= 595 - 96 || cp == ' ') continue;
-        }
-        int cut = cp && cp != '\n' && word ? word : len; /* a wrapped line ends before its last word */
-        char kept = line[cut];
-        line[cut] = 0;
-        pdfw_label(o, line, NOTE_PT, 48, y, 0, 0, 0);
-        line[cut] = kept;
-        memmove(line, line + cut, len - cut);
-        len -= cut;
-        wide = cut == word && len ? wide - at_word : 0;
-        word = 0;
-        y += NOTE_PT * 1.35f;
-        if (!cp) break;
+    note_lines(o, s->notes, 0, note_room(note_top()), note_top());
+}
+
+/* which pages the notes of these slides come to */
+static int note_pages(const int *which, int n)
+{
+    int pages = 0;
+    for (int i = 0; i < n && pages < NOTE_PAGES; i++) {
+        int lines = note_lines(NULL, DK.s[which[i]]->notes, 0, 0, 0), at = 0;
+        do {
+            note_page[pages].slide = which[i];
+            note_page[pages++].line = at;
+            at += at ? note_room(60) : note_room(note_top());
+        } while (at < lines && pages < NOTE_PAGES);
     }
+    return pages;
 }
 
 static int pdf_export(const char *file, int notes)
@@ -2165,7 +2210,7 @@ static int pdf_export(const char *file, int notes)
     }
     int reveal = deck_reveal;
     deck_reveal = -1; /* with everything that would appear on a click */
-    int ok = pages && (notes ? pdfw_save(file, pages, 595, 842, pdf_notes, which, pics, npics)
+    int ok = pages && (notes ? pdfw_save(file, note_pages(which, pages), 595, 842, pdf_notes, NULL, pics, npics)
                              : pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics));
     deck_reveal = reveal;
     return ok;
@@ -2790,7 +2835,11 @@ static void do_cmd(int cmd, int arg)
         add_picture(arg);
         break;
     case CMD_NOTES:
-        ui_osk("Speaker notes", DK.s[cur]->notes ? DK.s[cur]->notes : "", OSK_FLAG_MULTILINE, 1000, on_osk_notes);
+        if (DK.s[cur]->notes && strlen(DK.s[cur]->notes) >= OSK_MAX_CHARS) /* the keyboard would cut them off */
+            ui_toast("These notes are too long to edit here");
+        else
+            ui_osk("Speaker notes", DK.s[cur]->notes ? DK.s[cur]->notes : "", OSK_FLAG_MULTILINE, OSK_MAX_CHARS,
+                   on_osk_notes);
         break;
     case CMD_HIDESLIDE:
         ckpt();

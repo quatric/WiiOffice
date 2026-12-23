@@ -873,26 +873,28 @@ static void read_extras(Slide *s, const char *sx, long n)
 /* the text of the body placeholder of a notes page */
 static char *read_notes(const char *sx, long n)
 {
+    static const struct {
+        const char *code;
+        char c;
+    } ent[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
     const char *end = sx + n, *c = find_in(sx, end, "type=\"body\"");
     if (!c) return NULL;
     const char *stop = find_in(c, end, "</p:sp>");
     if (!stop) return NULL;
-    char *out = malloc(1024);
+    char *out = malloc(stop - c + 1); /* never longer than the XML it comes from */
     int len = 0;
     if (!out) return NULL;
-    while (c < stop && len < 1000) {
-        if (!strncmp(c, "<a:t>", 5)) {
-            for (c += 5; c < stop && *c != '<' && len < 1000;) {
-                if (!strncmp(c, "&amp;", 5))
-                    out[len++] = '&', c += 5;
-                else if (!strncmp(c, "&lt;", 4))
-                    out[len++] = '<', c += 4;
-                else if (!strncmp(c, "&gt;", 4))
-                    out[len++] = '>', c += 4;
-                else
-                    out[len++] = *c++;
+    while (c < stop) {
+        if (stop - c >= 5 && !strncmp(c, "<a:t>", 5)) {
+            for (c += 5; c < stop && *c != '<';) {
+                int k = 0;
+                while (k < 5 &&
+                       ((size_t)(stop - c) < strlen(ent[k].code) || strncmp(c, ent[k].code, strlen(ent[k].code))))
+                    k++;
+                out[len++] = k < 5 ? ent[k].c : *c;
+                c += k < 5 ? strlen(ent[k].code) : 1;
             }
-        } else if (!strncmp(c, "</a:p>", 6)) {
+        } else if (stop - c >= 6 && !strncmp(c, "</a:p>", 6)) {
             out[len++] = '\n';
             c += 6;
         } else
