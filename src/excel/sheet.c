@@ -510,6 +510,8 @@ void val_text(const Val *v, u8 nf, char *out, int n)
 }
 
 /* --------------------------------------------------------- formulas */
+static Sheet *working_sheet;
+static const Cell *working; /* the cell whose formula is being worked out, for ROW() and COLUMN() */
 typedef struct {
     const char *p;
     Sheet *sh;
@@ -2488,6 +2490,10 @@ static Val call_fn(const char *name, Val *a, int n)
             Rng g = rng_stack[(int)a[0].n];
             return vnum(!strcasecmp(name, "ROW") ? g.r1 + 1 : g.c1 + 1);
         }
+        if (!n && working) /* cells move when rows do, so where this one is gets looked up */
+            for (int r = 0; r < MAXR; r++)
+                for (int c = 0; c < MAXC; c++)
+                    if (working_sheet->cells[r][c] == working) return vnum(!strcasecmp(name, "ROW") ? r + 1 : c + 1);
         return verr("#N/A");
     }
     if (!strcasecmp(name, "SUMIF") || !strcasecmp(name, "COUNTIF") || !strcasecmp(name, "AVERAGEIF")) {
@@ -2726,7 +2732,11 @@ static __attribute__((noinline)) int try_cell(Sheet *sh, Cell *x, Val *res)
     x->busy = 1;
     chain++;
     int outer = list_made; /* what other cells do is their own affair */
+    const Cell *outer_cell = working;
+    Sheet *outer_sheet = working_sheet;
+    working = x, working_sheet = sh;
     *res = eval_formula(sh, x->text);
+    working = outer_cell, working_sheet = outer_sheet;
     list_made = outer;
     chain--;
     x->busy = 0;

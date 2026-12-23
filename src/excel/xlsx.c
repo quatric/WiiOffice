@@ -193,6 +193,59 @@ static void resolve(const char *base, const char *target, char *out, int n)
     snprintf(out, n, "%s", tmp);
 }
 
+/* a character written as _xHHHH_ is how the file spells what XML cannot hold */
+static int coded(const char *s)
+{
+    if (s[0] != '_' || s[1] != 'x') return 0;
+    for (int i = 2; i < 6; i++)
+        if (!isxdigit((unsigned char)s[i])) return 0;
+    return s[6] == '_';
+}
+
+static void decode_text(char *s)
+{
+    char *w = s;
+    for (const char *r = s; *r;) {
+        unsigned u = 0;
+        if (coded(r)) sscanf(r + 2, "%4x", &u);
+        if (!u || (u >= 0xD800 && u < 0xE000)) {
+            *w++ = *r++;
+            continue;
+        }
+        r += 7;
+        if (u == '\r') continue;
+        if (u < 0x80)
+            *w++ = u;
+        else if (u < 0x800)
+            *w++ = 0xC0 | u >> 6, *w++ = 0x80 | (u & 63);
+        else
+            *w++ = 0xE0 | u >> 12, *w++ = 0x80 | (u >> 6 & 63), *w++ = 0x80 | (u & 63);
+    }
+    *w = 0;
+}
+
+/* 2026-03-05T14:30:00, or just one half of it, as the day number a sheet keeps; 0 if it is neither */
+static int iso_serial(const char *s, double *out)
+{
+    int y = 0, m = 0, d = 0, h = 0, mi = 0;
+    double sec = 0, days = 0;
+    const char *time = strchr(s, 'T');
+    if (sscanf(s, "%d-%d-%d", &y, &m, &d) == 3) {
+        if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) return 0;
+        long yy = y - (m <= 2), era = yy / 400, yoe = yy - era * 400;
+        long doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+        days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 + 25569;
+        time = time ? time + 1 : NULL;
+    } else
+        time = s;
+    if (time && sscanf(time, "%d:%d:%lf", &h, &mi, &sec) >= 2 && h >= 0 && h < 24 && mi >= 0 && mi < 60)
+        days += (h * 3600 + mi * 60 + sec) / 86400.0;
+    else if (!y)
+        return 0;
+    *out = days;
+    return 1;
+}
+
 /* ================================================================ shared strings */
 typedef struct {
     char **s;
@@ -233,6 +286,7 @@ static void ss_end(void *ud, const char *el)
             s->cap = nc;
         }
         char *copy = strdup(s->cur.b ? (char *)s->cur.b : "");
+        if (copy) decode_text(copy);
         if (copy) s->s[s->n++] = copy;
         s->in_si = 0;
     }
@@ -516,7 +570,7 @@ typedef struct {
     SS *ss;
     u16 *xf2style;
     int nxf;
-    int in_c, in_v, in_f, in_t, in_is, r, c, row_ht_set;
+    int in_c, in_v, in_f, in_t, in_is, in_rph, r, c, row_ht_set;
     char type[16];
     u16 style;
     Buf v, f, t;
@@ -811,7 +865,9 @@ static void sx_start(void *ud, const char *el, const char **a)
         if ((v = attr(a, "si"))) x->si = atoi(v);
     } else if (x->in_c && !strcmp(l, "is"))
         x->in_is = 1;
-    else if (x->in_c && x->in_is && !strcmp(l, "t"))
+    else if (x->in_c && !strcmp(l, "rPh"))
+        x->in_rph = 1;
+    else if (x->in_c && x->in_is && !x->in_rph && !strcmp(l, "t"))
         x->in_t = 1;
     else if (!strcmp(l, "drawing")) {
         v = attr(a, "r:id");
@@ -891,6 +947,8 @@ static void sx_end(void *ud, const char *el)
         x->in_t = 0;
     else if (!strcmp(l, "is"))
         x->in_is = 0;
+    else if (!strcmp(l, "rPh"))
+        x->in_rph = 0;
     else if (!strcmp(l, "c")) {
         x->in_c = 0;
         if (x->r < 0 || x->r >= MAXR || x->c < 0 || x->c >= MAXC) {
@@ -934,9 +992,18 @@ static void sx_end(void *ud, const char *el)
         } else if (!strcmp(x->type, "str") || !strcmp(x->type, "e")) {
             c->type = V_STR;
             c->text = strdup(vt);
+            if (c->text) decode_text(c->text);
         } else if (!strcmp(x->type, "inlineStr")) {
             c->type = V_STR;
             c->text = strdup(x->t.b ? (char *)x->t.b : "");
+            if (c->text) decode_text(c->text);
+        } else if (!strcmp(x->type, "d") && iso_serial(vt, &c->num)) {
+            c->type = V_NUM;
+            CStyle st = style_get(c->style);
+            if (st.numfmt == NF_GENERAL) {
+                st.numfmt = c->num < 1 ? NF_TIME : NF_DATE;
+                c->style = style_intern(st);
+            }
         } else if (!strcmp(x->type, "b")) {
             c->type = V_NUM;
             c->num = atoi(vt) ? 1 : 0;
@@ -2182,7 +2249,14 @@ int xlsx_save(const char *path)
                 else if (x->type == V_STR) {
                     const char *t = x->text ? x->text : "";
                     buf_s(&sx, " t=\"inlineStr\"><is><t xml:space=\"preserve\">");
-                    buf_esc(&sx, t, strlen(t));
+                    const char *done = t;
+                    for (const char *u = t; *u; u++)
+                        if (coded(u)) { /* typed as it stands, so it must not be read as a code */
+                            buf_esc(&sx, done, u - done);
+                            buf_s(&sx, "_x005F_");
+                            done = u;
+                        }
+                    buf_esc(&sx, done, strlen(done));
                     buf_s(&sx, "</t></is></c>");
                 } else
                     buf_s(&sx, "/>");
