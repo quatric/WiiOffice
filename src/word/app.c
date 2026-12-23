@@ -405,8 +405,12 @@ static void osk_open(int purpose, const char *title, const char *initial, unsign
 
 /* ----------------------------------------------------- edit grouping */
 static int last_kind, last_edit_frame;
+static Pos edited = {-1, 0}; /* where the last change was made, for Shift+F5 */
+static int edit_due;         /* one is being made: note where the caret ends up */
+
 static void ck(int kind)
 {
+    edit_due = 1;
     if (kind == 0 || kind != last_kind || frame - last_edit_frame > 90) undo_checkpoint();
     last_kind = kind;
     last_edit_frame = frame;
@@ -563,6 +567,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Home / End", "Start, end of document"},
     {"Shift+arrows", "Select"},
     {"F5", "Go to page"},
+    {"Shift+F5", "Back to the last change"},
     {"F7", "Word count"},
     {"Ctrl+Alt+M", "Comment on a paragraph"},
     {"F6", "Jump to a heading"},
@@ -1790,6 +1795,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
 
 static void doc_draw(void)
 {
+    if (edit_due) edited = caret, edit_due = 0;
     int vy = view_y(), vh = view_h(), vw = view_w();
     gfx_rect(0, vy, gfx_w(), vh, C_WORK);
     gfx_clip(0, vy, vw, vh);
@@ -2443,7 +2449,15 @@ static void handle_key(const input_key_event *ev)
         if (shift) do_cmd(CMD_CASE, 0);
         return;
     case 0x3E:
-        do_cmd(CMD_GOTO, 0);
+        if (!shift)
+            do_cmd(CMD_GOTO, 0);
+        else if (edited.p >= 0 && D.n) {
+            Pos p = edited;
+            if (p.p >= D.n) p.p = D.n - 1;
+            if (p.i > D.p[p.p].len) p.i = D.p[p.p].len;
+            caret = anchor = p;
+            want_scroll = 1;
+        }
         return;
     case 0x3F:
         do_cmd(CMD_HEADINGS, 0);
