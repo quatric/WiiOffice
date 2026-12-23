@@ -3,6 +3,7 @@
 #include <strings.h>
 #include <math.h>
 #include "doc.h"
+#include "spell.h"
 #include "autofix.h"
 #include "gfx.h"
 
@@ -2615,6 +2616,89 @@ static void number_contents(int at, const int *head, int n)
         }
         doc_layout();
     }
+}
+
+/* ------------------------------------------------------------ spelling */
+/* a letter that can be part of a word; a curly apostrophe counts as a straight one */
+static int word_letter(u32 c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+           (c >= 0xC0 && c < 0x250 && c != 0xD7 && c != 0xF7);
+}
+
+static int apostrophe(u32 c)
+{
+    return c == '\'' || c == 0x2019;
+}
+
+/* part of an address: the run without spaces it sits in has "://", "@" or starts "www." */
+static int in_address(const Para *p, int from)
+{
+    int a = from, b = from;
+    while (a > 0 && p->t[a - 1] != ' ' && p->t[a - 1] != '\t' && p->t[a - 1] != '\n')
+        a--;
+    while (b < p->len && p->t[b] != ' ' && p->t[b] != '\t' && p->t[b] != '\n')
+        b++;
+    for (int i = a; i < b; i++)
+        if (p->t[i] == '@' || (i + 2 < b && p->t[i] == ':' && p->t[i + 1] == '/' && p->t[i + 2] == '/')) return 1;
+    return b - a > 4 && p->t[a] == 'w' && p->t[a + 1] == 'w' && p->t[a + 2] == 'w' && p->t[a + 3] == '.';
+}
+
+/* Selects the next word the list doesn't have, from the caret on and round to where it began. */
+int ed_spell_next(char *out, int size)
+{
+    Pos from;
+    Pos to;
+    ed_sel_range(&from, &to);
+    int start = from.p;
+    for (int turn = 0; turn <= D.n; turn++) {
+        int pi = (start + turn) % D.n;
+        const Para *p = &D.p[pi];
+        int i = turn == 0 ? from.i : 0, stop = turn == D.n ? from.i : p->len;
+        while (i > 0 && i <= p->len && i < p->len && word_letter(p->t[i - 1]) && turn == 0)
+            i--; /* the caret was inside a word */
+        while (i < stop) {
+            if (!word_letter(p->t[i])) {
+                i++;
+                continue;
+            }
+            int j = i + 1;
+            while (j < p->len &&
+                   (word_letter(p->t[j]) || (apostrophe(p->t[j]) && j + 1 < p->len && word_letter(p->t[j + 1]))))
+                j++;
+            char w[64];
+            int n = 0, plain = j - i < 46;
+            for (int k = i; k < j && plain; k++) {
+                u32 c = apostrophe(p->t[k]) ? '\'' : p->t[k];
+                Fmt f = fmt_of(p->f[k]);
+                if (c >= 0x80 || f.foot || f.link)
+                    plain = 0; /* other alphabets, note numbers and link text are left alone */
+                else
+                    w[n++] = (char)c;
+            }
+            w[n] = 0;
+            if (plain && !spell_ok(w) && !in_address(p, i)) {
+                anchor = (Pos){pi, i};
+                caret = (Pos){pi, j};
+                snprintf(out, size, "%s", w);
+                return 1;
+            }
+            i = j;
+        }
+    }
+    return 0;
+}
+
+/* the selected word becomes this one, keeping its look */
+void ed_spell_replace(const char *with)
+{
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    if (a.p != b.p || a.i >= D.p[a.p].len) return;
+    Fmt was = curfmt, f = fmt_of(D.p[a.p].f[a.i]);
+    curfmt = f;
+    ed_insert_utf8(with);
+    curfmt = was;
 }
 
 int ed_insert_contents(void)

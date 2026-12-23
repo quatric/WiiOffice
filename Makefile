@@ -63,6 +63,7 @@ package: $(TARGET).dol
 	@cp meta/$(TARGET).xml dist/apps/$(TARGET)/meta.xml
 	@cp meta/icon.png dist/apps/$(TARGET)/icon.png
 	@cp fonts/*.ttf dist/apps/$(TARGET)/fonts/
+	@cp assets/words.txt dist/apps/$(TARGET)/words.txt
 
 bundle:
 	@$(MAKE) --no-print-directory APP=suite package

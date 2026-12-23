@@ -6,6 +6,7 @@
 #include <fat.h>
 #include <input_wii.h>
 #include <wiiosk.h>
+#include "spell.h"
 #include "ui.h"
 
 int word_main(int, char **);
@@ -30,6 +31,11 @@ static int run(int argc, char **argv)
         if (sl && sl > argv[0]) snprintf(fontdir, sizeof fontdir, "%.*s/fonts", (int)(sl - argv[0]), argv[0]);
     }
     fatInitDefault();
+    {
+        char list[320];
+        snprintf(list, sizeof list, "%.*s/words.txt", (int)strlen(fontdir) - 6, fontdir); /* beside the fonts folder */
+        spell_set_file(list);
+    }
     if (gfx_init(fontdir) != 0) {
         printf("Fonts not found in %s\n", fontdir);
         for (;;)

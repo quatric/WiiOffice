@@ -18,6 +18,7 @@
 #include <wiiupdate.h>
 #include "gfx.h"
 #include "doc.h"
+#include "spell.h"
 #include "docx.h"
 #include "pdf.h"
 #include "icons.h"
@@ -84,6 +85,9 @@ enum {
     CMD_REPLONE,
     CMD_REPLACE,
     CMD_COUNT,
+    CMD_SPELL,
+    CMD_SPELLPICK,
+    CMD_SPELLSKIP,
     CMD_COMMENT,
     CMD_NEXTCOMMENT,
     CMD_NOCOMMENTS,
@@ -598,6 +602,7 @@ static void set_zoom(float z)
 
 /* ------------------------------------------------------- find and replace */
 static char find_s[64];
+static char spell_list[8][SPELL_LEN], spell_word[64];
 static int note_at_end; /* the note about to be written goes at the end */
 static int help_open, help_page;
 static int painting; /* the format painter is loaded */
@@ -653,7 +658,8 @@ static const HelpRow help_rows[] = {
     {"Shift+arrows", "Select"},
     {"F5", "Go to page"},
     {"Shift+F5", "Back to the last change"},
-    {"F7", "Word count"},
+    {"F7", "Spelling"},
+    {"Ctrl+Shift+G", "Word count"},
     {"F9", "Update the contents list"},
     {"Ctrl+Alt+M", "Comment on a paragraph"},
     {"Ctrl+Alt+F / D", "Footnote, endnote"},
@@ -1215,6 +1221,42 @@ static void do_cmd(int cmd, int arg)
             return;
         }
         set_toast("There are no comments.");
+        break;
+    case CMD_SPELL: {
+        static char msg[96];
+        char w[64];
+        if (!spell_load()) {
+            set_toast("words.txt is missing from the app's folder.");
+            break;
+        }
+        popup_close();
+        if (!ed_spell_next(w, sizeof w)) {
+            set_toast("No spelling mistakes found.");
+            break;
+        }
+        want_scroll = 1;
+        int n = spell_suggest(w, spell_list, 6);
+        snprintf(spell_word, sizeof spell_word, "%s", w);
+        snprintf(msg, sizeof msg, "Not in the word list: %s%s", w, n ? "" : " (no suggestions)");
+        set_toast(msg);
+        for (int i = 0; i < n; i++)
+            popup_add(spell_list[i], CMD_SPELLPICK, i, 0xFFFFFFFF, 0);
+        popup_add("Ignore All", CMD_SPELLSKIP, 0, 0xFFFFFFFF, 0);
+        px_ = gfx_w() - 220; /* clear of the start of the line, where the word likely is */
+        py_ = TITLE_H + TAB_H + RIB_H + 10;
+        break;
+    }
+    case CMD_SPELLPICK:
+        if (arg >= 0 && arg < 8) {
+            ck(0);
+            ed_spell_replace(spell_list[arg]);
+            do_cmd(CMD_SPELL, 0); /* and on to the next */
+        }
+        break;
+    case CMD_SPELLSKIP:
+        spell_ignore(spell_word);
+        caret = anchor = (Pos){caret.p, caret.i};
+        do_cmd(CMD_SPELL, 0);
         break;
     case CMD_COUNT:
         show_word_count();
@@ -1953,6 +1995,8 @@ static void ribbon_draw(void)
         group_label(x0, x - x0, "Lines");
     } else if (cur_tab == TAB_REVIEW) {
         float x0 = x;
+        if (btn(x, y, 56, 56, "Spelling", 0, 11, 0, 1)) do_cmd(CMD_SPELL, 0);
+        x += 60;
         if (btn(x, y, 72, 56, NULL, 0, 12, 0, 1)) do_cmd(CMD_COUNT, 0);
         icon_wordcount(x + 24, y + 10);
         gfx_text(0, 11, "Word Count", text_cx(0, 11, "Word Count", x, 72), y + 54, C_TEXT);
@@ -2888,7 +2932,7 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_FIND, 0);
             return;
         case 'g':
-            do_cmd(CMD_FINDNEXT, 0);
+            do_cmd(shift ? CMD_COUNT : CMD_FINDNEXT, 0);
             return;
         case 'h':
             do_cmd(CMD_REPLACE, 0);
@@ -3092,8 +3136,8 @@ static void handle_key(const input_key_event *ev)
     case 0x3F:
         do_cmd(CMD_HEADINGS, 0);
         return;
-    case 0x40:
-        do_cmd(CMD_COUNT, 0);
+    case 0x40: /* F7, as in Office */
+        do_cmd(CMD_SPELL, 0);
         return;
     case 0x42: /* F9: bring the contents list up to date */
         ck(0);

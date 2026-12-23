@@ -1,0 +1,193 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "spell.h"
+
+#define MAXIGNORE 200
+
+static char file[320] = "/apps/WiiOffice/words.txt";
+static char *blob; /* the whole list, each line end turned into a terminator */
+static char **word;
+static int nword;
+static char ignored[MAXIGNORE][SPELL_LEN];
+static int nignored;
+
+void spell_set_file(const char *path)
+{
+    snprintf(file, sizeof file, "%s", path);
+}
+
+int spell_load(void)
+{
+    if (nword) return 1;
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    rewind(f);
+    if (n <= 0 || n > 8 * 1024 * 1024 || !(blob = malloc(n + 1)) || (long)fread(blob, 1, n, f) != n) {
+        fclose(f);
+        free(blob);
+        blob = NULL;
+        return 0;
+    }
+    fclose(f);
+    blob[n] = 0;
+    long lines = 0;
+    for (long i = 0; i < n; i++)
+        lines += blob[i] == '\n';
+    if (!(word = malloc((lines + 1) * sizeof *word))) {
+        free(blob);
+        blob = NULL;
+        return 0;
+    }
+    for (char *p = blob; *p;) {
+        word[nword++] = p;
+        char *end = strchr(p, '\n');
+        if (!end) break;
+        *end = 0;
+        if (end > p && end[-1] == '\r') end[-1] = 0;
+        p = end + 1;
+    }
+    return nword > 0;
+}
+
+static int by_word(const void *key, const void *at)
+{
+    return strcmp(key, *(char *const *)at);
+}
+
+static int listed(const char *s)
+{
+    if (bsearch(s, word, nword, sizeof *word, by_word)) return 1;
+    for (int i = 0; i < nignored; i++)
+        if (!strcmp(ignored[i], s)) return 1;
+    return 0;
+}
+
+/* listed, or an everyday form of a word that is: plurals, tenses, comparisons, British spellings */
+static int known(const char *s, int depth)
+{
+    static const char *const rule[][2] = {
+        {"'s", ""},     {"'ll", ""},   {"'re", ""},  {"'ve", ""},    {"'d", ""},     {"'m", ""},    {"s'", "s"},
+        {"s", ""},      {"es", ""},    {"ies", "y"}, {"ed", ""},     {"ed", "e"},    {"ied", "y"},  {"ing", ""},
+        {"ing", "e"},   {"er", ""},    {"er", "e"},  {"ier", "y"},   {"est", ""},    {"est", "e"},  {"iest", "y"},
+        {"ly", ""},     {"ily", "y"},  {"ness", ""}, {"iness", "y"}, {"ment", ""},   {"ful", ""},   {"less", ""},
+        {"our", "or"},  {"ise", "ize"}, {"tre", "ter"}, {"isation", "ization"},      {"ying", "ie"}};
+    if (listed(s)) return 1;
+    int n = (int)strlen(s);
+    if (depth >= 2) return 0;
+    if (n > 3 && !strcmp(s + n - 3, "n't")) {
+        char t[SPELL_LEN];
+        snprintf(t, sizeof t, "%.*s", n - 3, s);
+        return !strcmp(t, "ca") || !strcmp(t, "wo") || !strcmp(t, "sha") || listed(t);
+    }
+    for (int i = 0; i < (int)(sizeof rule / sizeof rule[0]); i++) {
+        int k = (int)strlen(rule[i][0]);
+        /* "I'm", "I'd": before an apostrophe one letter is enough */
+        if (n - k < (rule[i][0][0] == '\'' ? 1 : 2) || strcmp(s + n - k, rule[i][0])) continue;
+        char t[SPELL_LEN + 8];
+        snprintf(t, sizeof t, "%.*s%s", n - k, s, rule[i][1]);
+        if (known(t, depth + 1)) return 1;
+        /* stopped, running, bigger: the letter was doubled */
+        int m = n - k;
+        if (!rule[i][1][0] && m > 2 && t[m - 1] == t[m - 2] && !strchr("aeiou", t[m - 1]) &&
+            (rule[i][0][0] == 'e' || rule[i][0][0] == 'i')) {
+            t[m - 1] = 0;
+            if (known(t, depth + 1)) return 1;
+        }
+    }
+    /* colour, favourite: a British "our" in the middle */
+    const char *our = strstr(s, "our");
+    if (our && our > s) {
+        char t[SPELL_LEN];
+        snprintf(t, sizeof t, "%.*sor%s", (int)(our - s), s, our + 3);
+        if (known(t, depth + 1)) return 1;
+    }
+    return 0;
+}
+
+/* 0 when the word isn't one to look up; else it is put into low in small letters */
+static int lower_of(const char *w, char *low)
+{
+    int n = 0, small = 0;
+    for (; w[n]; n++) {
+        unsigned char c = w[n];
+        if (n >= SPELL_LEN - 1 || c >= 0x80 || (c >= '0' && c <= '9') || c == '_') return 0;
+        small |= c >= 'a' && c <= 'z';
+        low[n] = c >= 'A' && c <= 'Z' ? c + 32 : c;
+    }
+    low[n] = 0;
+    return n > 1 && small; /* single letters and ALL CAPITALS pass */
+}
+
+/* everyday slips that an old dictionary, or working out a plural or tense, would let through */
+static int slip(const char *s)
+{
+    static const char *const slips[] = {"thier",     "occured",   "occuring", "recieved",  "recieving", "untill",
+                                        "wich",      "seperated", "definate", "begining",  "writting",  "comming",
+                                        "occassion", "alot",      "becuase",  "wierd",     "tommorow",  "tommorrow",
+                                        "adress",    "goverment", "truely",   "arguement", "enviroment"};
+    for (int i = 0; i < (int)(sizeof slips / sizeof slips[0]); i++)
+        if (!strcmp(s, slips[i])) return 1;
+    return 0;
+}
+
+int spell_ok(const char *w)
+{
+    char low[SPELL_LEN];
+    if (!nword || !lower_of(w, low)) return 1;
+    for (int i = 0; i < nignored; i++)
+        if (!strcmp(ignored[i], low)) return 1;
+    return !slip(low) && known(low, 0);
+}
+
+void spell_ignore(const char *w)
+{
+    char low[SPELL_LEN];
+    if (nignored < MAXIGNORE && lower_of(w, low)) snprintf(ignored[nignored++], SPELL_LEN, "%s", low);
+}
+
+static void offer(const char *t, const char *as, int strict, char out[][SPELL_LEN], int max, int *n)
+{
+    if (*n >= max || strlen(t) < 2 || slip(t) || !(strict ? listed(t) : known(t, 0))) return;
+    char got[SPELL_LEN];
+    snprintf(got, sizeof got, "%s", t);
+    if (as[0] >= 'A' && as[0] <= 'Z' && got[0] >= 'a' && got[0] <= 'z') got[0] -= 32;
+    for (int i = 0; i < *n; i++)
+        if (!strcmp(out[i], got)) return;
+    snprintf(out[(*n)++], SPELL_LEN, "%s", got);
+}
+
+int spell_suggest(const char *w, char out[][SPELL_LEN], int max)
+{
+    char low[SPELL_LEN], t[SPELL_LEN + 2];
+    int n = 0, len;
+    if (!nword || !lower_of(w, low)) return 0;
+    len = (int)strlen(low);
+    /* the likeliest slips first; then the same again allowing plurals and the like */
+    for (int strict = 1; strict >= 0; strict--) {
+        for (int i = 0; i + 1 < len; i++) { /* two letters the wrong way round */
+            snprintf(t, sizeof t, "%s", low);
+            t[i] = low[i + 1], t[i + 1] = low[i];
+            offer(t, w, strict, out, max, &n);
+        }
+        for (int i = 0; i <= len; i++) /* one left out */
+            for (char c = 'a'; c <= 'z'; c++) {
+                snprintf(t, sizeof t, "%.*s%c%s", i, low, c, low + i);
+                offer(t, w, strict, out, max, &n);
+            }
+        for (int i = 0; i < len; i++) { /* one too many */
+            snprintf(t, sizeof t, "%.*s%s", i, low, low + i + 1);
+            offer(t, w, strict, out, max, &n);
+        }
+        for (int i = 0; i < len; i++) /* one wrong */
+            for (char c = 'a'; c <= 'z'; c++) {
+                snprintf(t, sizeof t, "%s", low);
+                t[i] = c;
+                offer(t, w, strict, out, max, &n);
+            }
+    }
+    return n;
+}
