@@ -3,6 +3,7 @@
 #include <string.h>
 #include <math.h>
 #include "deck.h"
+#include "spell.h"
 #include "image.h"
 #include "gfx.h"
 
@@ -47,6 +48,7 @@ static u32 cp_at(const char *t, int i, int *next)
 
 /* ------------------------------------------------------------- model */
 int deck_reveal = -1;
+const Obj *deck_typing;
 float deck_fly = 1;
 
 static void slide_free(Slide *s)
@@ -1251,6 +1253,10 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                 gfx_glyph(face, (int)(px + 0.5f), 0x2022, at, base, col);
         }
         float pen = lx;
+        /* the unknown words of this line, one at a time, once Spelling has been used */
+        int from = 0, to = 0;
+        char word[SPELL_LEN];
+        int look = (flags & R_SPELL) && spell_ready() && spell_next(p->s, l->start, &from, &to, word);
         for (int c = l->start, nx; c < l->end; c = nx) {
             u32 ch = cp_at(p->s, c, &nx);
             if (ch == '\n') continue;
@@ -1259,6 +1265,12 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                 gfx_glyph(face, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
             if (p->flags & F_U) gfx_rect(pen, base + 1.5f, adv, 1, col);
             if (p->flags & F_S) gfx_rect(pen, base - px * 0.28f, adv, 1, col);
+            while (look && c >= to)
+                look = spell_next(p->s, to, &from, &to, word);
+            /* not under the word still being typed */
+            if (look && c >= from && !(o == deck_typing && cp == l->para && ci == to))
+                for (float dx = 0; dx < adv; dx += 2)
+                    gfx_rect(pen + dx, base + 2 + (((int)(pen + dx) >> 1) & 1) * 2, 2, 1.5f, RGB(220, 40, 40));
             pen += adv;
         }
     }

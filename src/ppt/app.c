@@ -4009,7 +4009,8 @@ static void canvas_draw_and_point(void)
     gfx_rect(sx + 3, sy + 3, DK.w * k, DK.h * k, RGB(180, 180, 180));
     Slide *s = CS();
     int blink = (ui.frame / 30) % 2 == 0;
-    slide_render(s, sx, sy, k, 0, edit_obj >= 0 && blink ? &s->o[edit_obj] : NULL, ep, eidx);
+    deck_typing = edit_obj >= 0 ? &s->o[edit_obj] : NULL;
+    slide_render(s, sx, sy, k, R_SPELL, edit_obj >= 0 && blink ? &s->o[edit_obj] : NULL, ep, eidx);
     gfx_clip((int)ax, (int)ay, (int)aw, (int)ah);
     for (int gx = 40; snap_grid && gx < DK.w; gx += 40)
         for (int gy = 40; gy < DK.h; gy += 40)

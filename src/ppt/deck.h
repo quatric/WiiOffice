@@ -153,7 +153,8 @@ int obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx); /* loca
 int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h);
 
 /* rendering. k = pixels per point; (ox,oy) = slide top-left in pixels */
-enum { R_THUMB = 1 };
+extern const Obj *deck_typing;     /* the box being typed in, whose unfinished word is not marked */
+enum { R_THUMB = 1, R_SPELL = 2 }; /* R_SPELL: underline unknown words, in the editing view */
 void slide_render(const Slide *s, float ox, float oy, float k, int flags, const Obj *editing, int cp, int ci);
 void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, int cp, int ci);
 float font_adv(int face, u32 cp, float pt);
