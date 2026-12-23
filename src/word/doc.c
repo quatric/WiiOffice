@@ -104,6 +104,7 @@ static void para_copy_props(Para *d, const Para *s)
     d->align = s->align;
     d->spread = s->spread;
     d->indent = s->indent;
+    d->first = s->first;
 
     d->tbl = s->tbl;
 
@@ -308,6 +309,8 @@ static void para_break(Para *p)
     int start = 0, hard = 0;
     do {
         float x = 0, brkx = 0;
+        float lead = !start && p->first && !p->list ? 36 : 0; /* the first line's indent */
+        float room = avail - lead > 20 ? avail - lead : 20;
         int brk = -1;
         hard = 0;
         float asc = 0, desc = 0;
@@ -324,7 +327,7 @@ static void para_break(Para *p)
                 break;
             }
             float adv = adv_at(p, i, x);
-            if (x + adv > avail + 0.01f && i > start && c != ' ') {
+            if (x + adv > room + 0.01f && i > start && c != ' ') {
                 if (brk >= 0) {
                     end = brk;
                     i = brk;
@@ -379,8 +382,9 @@ static void para_break(Para *p)
         l->w = wvis;
         l->asc = asc * LINE_MULT;
         l->h = (asc + desc) * LINE_MULT * (p->spread ? p->spread / 10.0f : 1);
-        l->x = p->align == AL_CENTER ? (avail - wvis) / 2 : p->align == AL_RIGHT ? avail - wvis : 0;
+        l->x = p->align == AL_CENTER ? (room - wvis) / 2 : p->align == AL_RIGHT ? room - wvis : 0;
         if (l->x < 0) l->x = 0;
+        l->x += lead;
         l->absy = 0;
         /* skip the spaces the break left at the start of the next line */
         start = end;
@@ -1293,6 +1297,15 @@ void ed_pagebreak(void)
     ed_newline();
     D.p[caret.p].pagebreak = 1;
     touch(caret.p);
+}
+
+int ed_first_line(int on)
+{
+    Para *p = &D.p[caret.p];
+    if (caret.i || ed_has_sel() || p->tbl || p->list || p->pic || p->first == on) return 0;
+    p->first = on;
+    touch(caret.p);
+    return 1;
 }
 
 void ed_toggle_line(void)

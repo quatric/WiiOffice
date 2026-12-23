@@ -85,6 +85,7 @@ enum {
     CMD_FUNCMENU,
     CMD_ZOOM,
     CMD_GRID,
+    CMD_FORMULAS,
     CMD_HEAD,
     CMD_RIBBON,
     CMD_EDIT_OSK,
@@ -138,7 +139,7 @@ static char path[256];
 static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
 static float zoom = 1.0f;
-static int show_grid = 1, show_head = 1;
+static int show_grid = 1, show_head = 1, show_formulas;
 static int editing, edit_enter;
 static char ebuf[600];
 static int ecur;
@@ -516,6 +517,7 @@ static const HelpRow help_rows[] = {
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
     {"Ctrl+F3", "Named ranges"},
+    {"Ctrl+`", "Show formulas"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
     {"Ctrl+Shift+$", "Currency format"},
@@ -1954,6 +1956,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_ZOOM:
         set_zoom(arg / 100.0f);
         break;
+    case CMD_FORMULAS:
+        show_formulas = !show_formulas;
+        break;
     case CMD_GRID:
         show_grid = !show_grid;
         break;
@@ -2534,6 +2539,7 @@ static void ribbon_draw(void)
         x += 4;
         x0 = x;
         if (ui_btn(x, y, 90, 18, "Gridlines", 0, 10, show_grid, 1)) do_cmd(CMD_GRID, 0);
+        if (ui_btn(x + 92, y, 62, 18, "Formulas", 0, 10, show_formulas, 1)) do_cmd(CMD_FORMULAS, 0);
         if (ui_btn(x, y + 19, 90, 18, "Headings", 0, 10, show_head, 1)) do_cmd(CMD_HEAD, 0);
         if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, FR || FC, 1)) do_cmd(CMD_FREEZE, 0);
         x += 94;
@@ -2848,6 +2854,10 @@ static void draw_grid(void)
                 char t[128];
                 Val v = cell_value(sh, r, c);
                 val_text(&v, st.numfmt, t, sizeof t);
+                if (show_formulas && cell->isf) {
+                    cell_input_text(sh, r, c, t, sizeof t);
+                    v.t = V_STR;
+                }
                 if (t[0]) {
                     int face = FACE(0, st.flags & S_B, st.flags & S_I);
                     float tw = gfx_text_w(face, fpx, t);
@@ -3696,8 +3706,13 @@ static void handle_key(const input_key_event *ev)
         case ' ':
             do_cmd(CMD_SELCOL, 0);
             return;
-        case '~':
         case '`':
+            if (!(ev->mods & INPUT_MOD_SHIFT)) {
+                do_cmd(CMD_FORMULAS, 0);
+                return;
+            }
+            /* fall through */
+        case '~':
             do_cmd(CMD_NUMFMT, NF_GENERAL);
             return;
         case '!':

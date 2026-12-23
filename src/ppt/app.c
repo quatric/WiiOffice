@@ -1846,6 +1846,7 @@ static void thumbs_draw(void)
 
 /* canvas interaction */
 enum { D_NONE, D_MOVE, D_SIZE };
+static int guide_x, guide_y; /* the dragged object is centred on the slide this way */
 static int drag, drag_h;
 static float d_mx, d_my, d_ox, d_oy, d_ow, d_oh;
 static int last_click_frame = -100, last_click_obj = -2;
@@ -1910,6 +1911,8 @@ static void canvas_draw_and_point(void)
     int blink = (ui.frame / 30) % 2 == 0;
     slide_render(s, sx, sy, k, 0, edit_obj >= 0 && blink ? &s->o[edit_obj] : NULL, ep, eidx);
     gfx_clip((int)ax, (int)ay, (int)aw, (int)ah);
+    if (drag == D_MOVE && guide_x) gfx_rect(sx + DK.w * k / 2, sy, 1, DK.h * k, RGB(255, 60, 200));
+    if (drag == D_MOVE && guide_y) gfx_rect(sx, sy + DK.h * k / 2, DK.w * k, 1, RGB(255, 60, 200));
     /* placeholder prompts and guides */
     if (table_sel()) {
         Obj *t = table_sel();
@@ -2047,6 +2050,10 @@ static void canvas_draw_and_point(void)
         else if (drag == D_MOVE) {
             o->x = floorf(d_ox + px - d_mx + 0.5f);
             o->y = floorf(d_oy + py - d_my + 0.5f);
+            guide_x = fabsf(o->x + o->w / 2 - DK.w / 2) < 9;
+            guide_y = fabsf(o->y + o->h / 2 - DK.h / 2) < 9;
+            if (guide_x) o->x = floorf((DK.w - o->w) / 2 + 0.5f);
+            if (guide_y) o->y = floorf((DK.h - o->h) / 2 + 0.5f);
             deck_modified = 1;
         } else if (drag == D_SIZE) {
             if (o->type == OB_LINE || o->type == OB_ARROW) {

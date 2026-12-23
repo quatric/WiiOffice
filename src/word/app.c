@@ -547,6 +547,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl++ / -", "Zoom in, out"},
     {"Ctrl+Q", "Exit"},
     {"Insert > Picture", "PNG or JPEG from /WiiWord"},
+    {"Tab at line start", "Indent the first line"},
     {"Tab, in a table", "Next cell, or a new row"},
     {"Alt+F H N P R W", "Ribbon tabs"},
     {"F1", "This list"},
@@ -2047,6 +2048,7 @@ static void handle_key(const input_key_event *ev)
             return;
         }
         ck(2);
+        if (ed_first_line(0)) return; /* first take the indent away */
         ed_backspace();
         return;
     case 0x4C:
@@ -2058,6 +2060,11 @@ static void handle_key(const input_key_event *ev)
         ed_delete();
         return;
     case 0x2B:
+        /* Tab at the start of a written line indents its first line, as in Word */
+        if (!shift && D.p[caret.p].len && caret.i == 0) {
+            ck(0);
+            if (ed_first_line(1)) return;
+        }
         if (D.p[caret.p].tbl) {
             ck(0);
             ed_table_tab(shift);

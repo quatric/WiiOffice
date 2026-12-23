@@ -36,6 +36,7 @@ typedef struct {
     u8 spread; /* line spacing in tenths; 0 is single */
     u8 indent; /* steps of half an inch */
     u8 hr;     /* a line across the page under it */
+    u8 first;  /* its first line starts half an inch in */
 
     u8 tbl;     /* a table row of this many cells, separated by tabs */
     float rowh; /* its height, set by layout */
@@ -158,6 +159,7 @@ int doc_word_count(void);
 int doc_sel_words(void);
 int ed_insert_contents(void); /* 0 when there are no headings */
 int ed_sort_paras(void);      /* the selected paragraphs A to Z, or all; 0 if a table or picture is in the way */
+int ed_first_line(int on);    /* 0 when the caret is not at the start of a paragraph that can take it */
 void ed_toggle_line(void);    /* a line under the caret's paragraph */
 void ed_move_para(int by);    /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
