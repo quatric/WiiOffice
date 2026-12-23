@@ -594,7 +594,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             NUMRET(exp(lgamma((df + 1) / 2) - lgamma(df / 2) - (df + 1) / 2 * log(1 + x * x / df)) / sqrt(df * M_PI));
         }
         if (IS("T.DIST.RT")) NUMRET(dist_below(1, -x, df, 0));
-        int tails = IS("TDIST") ? (int)floor(ARG(2)) : 2;
+        int tails = IS("TDIST") ? whole(floor(ARG(2))) : 2;
         if (x < 0 || tails < 1 || tails > 2) RET(verr("#NUM!"));
         NUMRET(tails * dist_below(1, -x, df, 0));
     }
@@ -1286,7 +1286,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("T.TEST") || IS("TTEST") || IS("F.TEST") || IS("FTEST")) {
         int student = name[0] == 'T';
         WANT(student ? 4 : 2);
-        int tails = student ? (int)floor(ARG(2)) : 2, type = student ? (int)floor(ARG(3)) : 0;
+        int tails = student ? whole(floor(ARG(2))) : 2, type = student ? whole(floor(ARG(3))) : 0;
         if (student && (tails < 1 || tails > 2 || type < 1 || type > 3)) RET(verr("#NUM!"));
         Nums x = nums_of(a, 0, 1), y = nums_of(a, 1, 2);
         if (type == 1) { /* paired: one sample, of the differences */
@@ -1372,7 +1372,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         Val key = to_scalar(a[0]);
         Rng g = rng_stack[(int)a[1].n];
         int down = g.c1 == g.c2, len = down ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1;
-        int mode = n > 2 ? (int)ARG(2) : 0, back = n > 3 && ARG(3) < 0, best = -1;
+        int mode = n > 2 ? IARG(2) : 0, back = n > 3 && ARG(3) < 0, best = -1;
         Val near_ = key;
         for (int k = 0; k < len; k++) {
             int i = back ? len - 1 - k : k;
@@ -1662,7 +1662,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         long want = count ? 0 : labs((long)to), s = (long)from;
         if (count) {
             for (;; s += step) {
-                int dow = (s + 6) % 7, holiday = 0;
+                int dow = (int)((s % 7 + 13) % 7), holiday = 0; /* days before 1900 count back too */
                 for (int i = 0; i < off.n; i++)
                     holiday |= floor(off.v[i]) == (double)s;
                 if (!(rest >> dow & 1) && !holiday) days++;
@@ -1765,7 +1765,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("DEC2BIN") || IS("DEC2HEX") || IS("DEC2OCT")) {
         WANT(1);
         double x = floor(ARG(0));
-        if (e || x < 0 || x > (IS("DEC2BIN") ? 511 : IS("DEC2OCT") ? 536870911.0 : 4294967295.0)) RET(verr("#NUM!"));
+        if (e || !(x >= 0) || x > (IS("DEC2BIN") ? 511 : IS("DEC2OCT") ? 536870911.0 : 4294967295.0)) RET(verr("#NUM!"));
         unsigned v = (unsigned)x, base = IS("DEC2BIN") ? 2 : IS("DEC2OCT") ? 8 : 16;
         char rev[40];
         int k = 0, len = 0;
@@ -1812,7 +1812,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("PERCENTILE.EXC") || IS("QUARTILE.EXC")) {
         WANT(2);
         Nums l = nums_of(a, 0, 1);
-        double k = IS("QUARTILE.EXC") ? (int)ARG(1) / 4.0 : ARG(1), at = k * (l.n + 1);
+        double k = IS("QUARTILE.EXC") ? IARG(1) / 4.0 : ARG(1), at = k * (l.n + 1);
         Val v = verr("#NUM!");
         qsort(l.v, l.n, sizeof *l.v, cmp_double);
         if (k > 0 && k < 1 && at >= 1 && at <= l.n) {
@@ -1856,7 +1856,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         Rng db = rng_stack[(int)a[0].n], cr = rng_stack[(int)a[2].n];
         int cols = db.c2 - db.c1 + 1, rows = db.r2 - db.r1 + 1, crows = cr.r2 - cr.r1 + 1, ccols = cr.c2 - cr.c1 + 1;
         Val want = to_scalar(a[1]);
-        int field = want.t == V_NUM ? (int)want.n - 1 : -1;
+        int field = want.t == V_NUM ? whole(want.n) - 1 : -1;
         for (int c = 0; want.t == V_STR && c < cols; c++) {
             Val h = rng_at(a[0], 0, c);
             if (h.t == V_STR && !strcasecmp(h.s, want.s)) field = c;
