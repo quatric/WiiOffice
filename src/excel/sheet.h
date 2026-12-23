@@ -42,7 +42,7 @@ typedef struct {
     u8 valign; /* 0 bottom, 1 top, 2 middle */
     u8 indent; /* steps in from the side the text is aligned to */
 } CStyle;      /* colors 0xRRGGBB; color 0 = auto */
-enum { BD_L = 1, BD_T = 2, BD_R = 4, BD_B = 8, BD_ALL = 15 };
+enum { BD_L = 1, BD_T = 2, BD_R = 4, BD_B = 8, BD_ALL = 15, BD_DBL = 16 /* the bottom one is two lines */ };
 
 typedef struct {
     u8 type; /* V_EMPTY / V_NUM / V_STR for constants; formulas set isf */

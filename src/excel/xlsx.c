@@ -323,8 +323,9 @@ static void st_start(void *ud, const char *el, const char **a)
         s->borders[s->nborders] = 0;
     } else if (s->in_border &&
                (!strcmp(l, "left") || !strcmp(l, "right") || !strcmp(l, "top") || !strcmp(l, "bottom"))) {
-        if (attr(a, "style"))
-            s->borders[s->nborders] |= l[0] == 'l' ? BD_L : l[0] == 't' ? BD_T : l[0] == 'r' ? BD_R : BD_B;
+        const char *how = attr(a, "style");
+        if (how) s->borders[s->nborders] |= l[0] == 'l' ? BD_L : l[0] == 't' ? BD_T : l[0] == 'r' ? BD_R : BD_B;
+        if (how && l[0] == 'b' && !strcmp(how, "double")) s->borders[s->nborders] |= BD_DBL;
     } else if (!strcmp(l, "xf") && s->in_cellxfs && s->nxf < MAXXF) {
         XXf *x = &s->xf[s->nxf];
         memset(x, 0, sizeof *x);
@@ -1496,14 +1497,15 @@ int xlsx_save(const char *path)
             buf_s(&stx, "<fill><patternFill patternType=\"none\"/></fill>");
     }
     buf_s(&stx, "</fills>");
-    buf_f(&stx, "<borders count=\"%d\">", any_border ? 16 : 1);
-    for (int m = 0; m < (any_border ? 16 : 1); m++) {
+    buf_f(&stx, "<borders count=\"%d\">", any_border ? 32 : 1);
+    for (int m = 0; m < (any_border ? 32 : 1); m++) {
         static const char *const side[4] = {"left", "right", "top", "bottom"};
         static const int bit[4] = {BD_L, BD_R, BD_T, BD_B};
         buf_s(&stx, "<border>");
         for (int k = 0; k < 4; k++)
             if (m & bit[k])
-                buf_f(&stx, "<%s style=\"thin\"><color auto=\"1\"/></%s>", side[k], side[k]);
+                buf_f(&stx, "<%s style=\"%s\"><color auto=\"1\"/></%s>", side[k],
+                      bit[k] == BD_B && m & BD_DBL ? "double" : "thin", side[k]);
             else
                 buf_f(&stx, "<%s/>", side[k]);
         buf_s(&stx, "<diagonal/></border>");
@@ -1518,7 +1520,7 @@ int xlsx_save(const char *path)
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
-            nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, any_border ? s.border & BD_ALL : 0);
+            nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, any_border ? s.border & (BD_ALL | BD_DBL) : 0);
         if (s.align || s.valign || s.indent || (s.flags & (S_WRAP | S_SHRINK))) {
             buf_s(&stx, "<alignment");
             if (s.align || s.indent) /* an indent has to say which side it is from */

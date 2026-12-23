@@ -2254,6 +2254,7 @@ static void set_borders(int which)
                 if (which == 2) m |= (c == c1 ? BD_L : 0) | (c == c2 ? BD_R : 0);
                 if (which == 2 || which == 3) m |= r == r1 ? BD_T : 0;
                 if (which == 2 || which == 4) m |= r == r2 ? BD_B : 0;
+                if (which == 5) m = r == r2 ? m | BD_B | BD_DBL : m;
             }
             if (m == s.border) continue;
             s.border = m;
@@ -2269,6 +2270,7 @@ static void draw_borders(float x, float y, float w, float h, int m)
     if (m & BD_T) gfx_line(x, y, x + w, y, ink);
     if (m & BD_R) gfx_line(x + w, y, x + w, y + h, ink);
     if (m & BD_B) gfx_line(x, y + h, x + w, y + h, ink);
+    if (m & BD_DBL) gfx_line(x, y + h - 3, x + w, y + h - 3, ink);
 }
 
 static void st_flag(CStyle *s, int a)
@@ -3211,10 +3213,10 @@ static void do_cmd(int cmd, int arg)
         apply_style(st_color, arg, 0);
         break;
     case CMD_BORDER: {
-        static const char *const names[5] = {"No border", "All borders", "Outside border", "Top border",
-                                             "Bottom border"};
+        static const char *const names[6] = {"No border",  "All borders",   "Outside border",
+                                             "Top border", "Bottom border", "Double bottom border"};
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
             ui_popup_add(names[i], CMD_BORDERSET, i, 0xFFFFFFFF, 0);
         break;
     }
