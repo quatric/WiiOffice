@@ -401,6 +401,25 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
 }
 
 /* --------------------------------------------------------- numbers */
+float turned_place(int turn, float tw, float size, float x, float y, float w, float h, int align, int top, float *ox,
+                   float *oy)
+{
+    float deg = turn > 90 ? 90 - turn : turn;
+    float c = cosf(deg * 0.017453293f), s = sinf(deg * 0.017453293f);
+    float up = size * 0.75f, down = size * 0.25f, lo_x = 1e9f, hi_x = -1e9f, lo_y = 1e9f, hi_y = -1e9f;
+    for (int i = 0; i < 4; i++) { /* the corners of the line once turned, about its start */
+        float along = i & 1 ? tw : 0, off = i & 2 ? up : -down;
+        float px = along * c - off * s, py = -along * s - off * c;
+        lo_x = fminf(lo_x, px), hi_x = fmaxf(hi_x, px), lo_y = fminf(lo_y, py), hi_y = fmaxf(hi_y, py);
+    }
+    float bw = hi_x - lo_x, bh = hi_y - lo_y;
+    float left = align == AL_RIGHT ? x + w - 2 - bw : align == AL_LEFT ? x + 2 : x + (w - bw) / 2;
+    float head = top ? y + 1 : y + h - 1 - bh;
+    *ox = left - lo_x;
+    *oy = head - lo_y;
+    return deg;
+}
+
 double date_serial_today(void)
 {
     return floor((double)time(NULL) / 86400.0) + 25569.0;

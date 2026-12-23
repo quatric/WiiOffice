@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,6 +185,24 @@ float gfx_text(int face, int px, const char *s, float x, float baseline, u32 col
     while ((cp = gfx_utf8_next(&s)))
         x += gfx_glyph(face, px, cp, x, baseline, color);
     return x - x0;
+}
+
+void gfx_text_turned(int face, int px, const char *s, float x, float y, float deg, u32 color)
+{
+    if (to_pdf) return; /* the PDF writers turn their own */
+    if (px < 2) px = 2;
+    if (px > 250) px = 250;
+    float c = cosf(deg * 0.017453293f), n = sinf(deg * 0.017453293f), along = 0;
+    u32 cp;
+    while ((cp = gfx_utf8_next(&s))) {
+        GCell *g = gc_get(face, px, cp);
+        if (g->tex) { /* each letter turns about its own middle, which is carried round the start */
+            float mx = along + g->left + g->tex->w / 2.0f, my = g->tex->h / 2.0f - g->top;
+            GRRLIB_DrawImg(x + mx * c + my * n - g->tex->w / 2.0f, y - mx * n + my * c - g->tex->h / 2.0f, g->tex, -deg,
+                           1, 1, color);
+        }
+        along += g->adv;
+    }
 }
 
 float gfx_text_w(int face, int px, const char *s)

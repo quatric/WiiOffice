@@ -254,6 +254,10 @@ int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply);
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);
 void sheet_extent(Sheet *sh);
 double date_serial_today(void);
+/* where to start a line of text tw long and size tall, turned as a cell's textRotation says, inside a box:
+   gives the start of its baseline and returns the angle anticlockwise in degrees */
+float turned_place(int turn, float tw, float size, float x, float y, float w, float h, int align, int top, float *ox,
+                   float *oy);
 
 /* undo: sparse whole-book snapshots */
 int name_valid(const char *s); /* a letter or _ first, and not something that reads as a cell */

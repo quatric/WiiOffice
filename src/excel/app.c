@@ -376,6 +376,33 @@ static void text_spread(int face, int px, char *line, float x, float y, float wi
 }
 
 /* text broken into lines that fit a cell, each aligned as the cell is */
+/* a cell whose text stands at an angle, or with its letters one above another */
+static void text_turned(int face, int px, const char *s, const CStyle *st, float x, float y, float w, float h, u32 col)
+{
+    if (st->turn != 255) {
+        float ox, oy;
+        float deg =
+            turned_place(st->turn, gfx_text_w(face, px, s), px, x, y, w, h, st->align, st->valign == 1, &ox, &oy);
+        gfx_text_turned(face, px, s, ox, oy, deg, col);
+        return;
+    }
+    int letters = 0;
+    for (const char *p = s; *p; p++)
+        letters += (*p & 0xC0) != 0x80;
+    float at = st->valign == 1 ? y + px : y + h - (letters - 1) * px - px * 0.3f;
+    if (at < y + px) at = y + px; /* too tall for the cell: it is the end that goes */
+    while (*s) {
+        char one[5];
+        int n = 0;
+        do
+            one[n++] = *s++;
+        while (n < 4 && (*s & 0xC0) == 0x80);
+        one[n] = 0;
+        gfx_text(face, px, one, x + (w - gfx_text_w(face, px, one)) / 2, at, col);
+        at += px;
+    }
+}
+
 static void text_wrapped(int face, int px, const char *t, float x, float y, float w, float h, int align, u32 col)
 {
     for (float ly = y + px; *t && ly < y + h + px; ly += px + 2) {
@@ -5895,7 +5922,7 @@ static void draw_grid(void)
                             tw = gfx_text_w(face, spx, t);
                         }
                     }
-                    if (num && tw > w - 4) {
+                    if (num && tw > w - 4 && !st.turn) {
                         strcpy(t, "###");
                         tw = gfx_text_w(face, spx, t);
                     }
@@ -5929,6 +5956,13 @@ static void draw_grid(void)
                         base = y + spx * 0.85f + 1;
                     else if (st.valign == 0 && st.size)
                         base = y + h - spx * 0.25f - 1;
+                    if (st.turn) {
+                        gfx_clip(fmaxf(x, gx0), y, fminf(w, gx0 + gw - x), h);
+                        text_turned(face, spx, t, &st, x, y, w, h, col);
+                        gfx_clip(gx0, gy0, gw, gh);
+                        x += w;
+                        continue;
+                    }
                     if ((st.flags & S_WRAP) || (st.align == AL_BOTH && !num)) {
                         text_wrapped(face, spx, t, x, y, w, h, st.align, col);
                     } else
@@ -5967,7 +6001,9 @@ static void draw_grid(void)
                                                                   : mx0 + 3 + st.indent * 9.0f;
         gfx_clip(fmaxf(mx0, gx0), my0, fminf(mw, gx0 + gw - mx0), mh);
         u32 ink = st.color ? (st.color << 8) | 255 : RGB(0, 0, 0);
-        if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM)
+        if (st.turn)
+            text_turned(face, spx, t, &st, mx0, my0, mw, mh, ink);
+        else if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM)
             text_wrapped(face, spx, t, mx0, my0, mw, mh, st.align, ink);
         else
             gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f, ink);

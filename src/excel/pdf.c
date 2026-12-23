@@ -151,6 +151,35 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
     const char *url = NULL;
     for (int i = 0; i < sh->nlinks && !url; i++)
         if (sh->links[i].r == r && sh->links[i].c == c) url = sh->links[i].url;
+    if (st.turn) {
+        PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h, w, h);
+        if (st.turn == 255) { /* one letter above the next */
+            int letters = 0;
+            for (const char *p = t; *p; p++)
+                letters += (*p & 0xC0) != 0x80;
+            float down = st.valign == 1 ? y + pt : y + h - (letters - 1) * pt - pt * 0.3f;
+            if (down < y + pt) down = y + pt;
+            for (const char *p = t; *p;) {
+                char one[5];
+                int n = 0;
+                do
+                    one[n++] = *p++;
+                while (n < 4 && (*p & 0xC0) == 0x80);
+                one[n] = 0;
+                pdfw_label(o, one, pt, x + w / 2, down, 1, face, ink);
+                down += pt;
+            }
+        } else {
+            float ox, oy;
+            float deg = turned_place(st.turn, wide, pt, x, y, w, h, st.align, st.valign == 1, &ox, &oy);
+            float c = cosf(deg * 0.017453293f), s = sinf(deg * 0.017453293f), px = ox, py = o->high - oy;
+            PDFW_PUT(o, "%.5f %.5f %.5f %.5f %.2f %.2f cm\n", c, s, -s, c, px - c * px + s * py, py - s * px - c * py);
+            pdfw_label(o, t, pt, ox, oy, 0, face, ink);
+        }
+        PDFW_PUT(o, "Q\n");
+        if (url) pdfw_link(o, x, y, w, h, url);
+        return;
+    }
     if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM) {
         PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h, w, h);
         wrapped_out(o, t, pt, x, y, w - 4, how, face, FACE(0, st.flags & S_B, st.flags & S_I), st.align == AL_BOTH,
