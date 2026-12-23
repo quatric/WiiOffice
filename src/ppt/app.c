@@ -526,25 +526,37 @@ static struct {
     char word[SPELL_LEN], with[6][SPELL_LEN];
 } spelling;
 
+/* a slide's words, a box at a time and then its speaker notes, which count as one more box after the last */
+static char **spell_text(int slide, int obj, int para)
+{
+    if (slide >= DK.n || obj > DK.s[slide]->n) return NULL;
+    Slide *s = DK.s[slide];
+    if (obj == s->n) return para == 0 && s->notes ? &s->notes : NULL;
+    return para < s->o[obj].np && s->o[obj].p[para].s ? &s->o[obj].p[para].s : NULL;
+}
+
 /* on to the next word the list doesn't have, from byte `from` of a paragraph and round to it again */
 static void spell_from(int slide, int obj, int para, int from)
 {
     for (int k = 0; k <= DK.n; k++) {
         int i = (slide + k) % DK.n;
         Slide *s = DK.s[i];
-        for (int j = k ? 0 : obj; j < s->n; j++)
-            for (int p = !k && j == obj ? para : 0; p < s->o[j].np; p++) {
+        for (int j = k ? 0 : obj; j <= s->n; j++) {
+            int paras = j < s->n ? s->o[j].np : 1;
+            for (int p = !k && j == obj ? para : 0; p < paras; p++) {
+                char **t = spell_text(i, j, p);
                 int at = !k && j == obj && p == para ? from : 0;
-                if (!s->o[j].p[p].s || !spell_next(s->o[j].p[p].s, at, &spelling.start, &spelling.end, spelling.word))
-                    continue;
+                if (!t || !spell_next(*t, at, &spelling.start, &spelling.end, spelling.word)) continue;
                 spelling.slide = cur = i;
-                spelling.obj = sel = j;
+                spelling.obj = j;
+                sel = j < s->n ? j : -1;
                 spelling.para = p;
                 edit_obj = -1;
                 want_thumb = 1;
                 static char msg[96];
                 int n = spell_suggest(spelling.word, spelling.with, 6);
-                snprintf(msg, sizeof msg, "Not in the word list: %s%s", spelling.word, n ? "" : " (no suggestions)");
+                snprintf(msg, sizeof msg, "%s: %s%s", j < s->n ? "Not in the word list" : "In the speaker notes",
+                         spelling.word, n ? "" : " (no suggestions)");
                 ui_toast(msg);
                 ui_popup_open(gfx_w() - 220, 130);
                 for (int q = 0; q < n; q++)
@@ -553,6 +565,7 @@ static void spell_from(int slide, int obj, int para, int from)
                 ui_popup_add("Add to Dictionary", CMD_SPELLSKIP, 1, 0xFFFFFFFF, 0);
                 return;
             }
+        }
     }
     ui_toast("No spelling mistakes found.");
 }
@@ -560,19 +573,18 @@ static void spell_from(int slide, int obj, int para, int from)
 static void spell_pick(int which)
 {
     int i = spelling.slide, j = spelling.obj, k = spelling.para;
-    if (i >= DK.n || j >= DK.s[i]->n || k >= DK.s[i]->o[j].np) return;
-    SPara *p = &DK.s[i]->o[j].p[k];
-    int len = p->s ? (int)strlen(p->s) : 0, add = (int)strlen(spelling.with[which]);
-    if (spelling.end > len) return;
+    char **t = spell_text(i, j, k);
+    int len = t ? (int)strlen(*t) : 0, add = (int)strlen(spelling.with[which]);
+    if (!t || spelling.end > len) return;
     char *d = malloc(len + add + 1);
     if (!d) return;
     ckpt();
-    p = &DK.s[i]->o[j].p[k];
-    memcpy(d, p->s, spelling.start);
+    t = spell_text(i, j, k);
+    memcpy(d, *t, spelling.start);
     memcpy(d + spelling.start, spelling.with[which], add);
-    strcpy(d + spelling.start + add, p->s + spelling.end);
-    free(p->s);
-    p->s = d;
+    strcpy(d + spelling.start + add, *t + spelling.end);
+    free(*t);
+    *t = d;
     deck_modified = 1;
     want_thumb = 1;
     spell_from(i, j, k, spelling.start + add);
