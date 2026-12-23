@@ -130,44 +130,66 @@ static int new_comment(int pi)
     return D.p[pi].note && (!pi || D.p[pi - 1].note != D.p[pi].note);
 }
 
-/* The comments, listed on pages after the last one. Draws those on page `want` when there is
- * somewhere to draw them, and gives how many pages the list takes: none without comments. */
-static int comment_pages(PdfOut *o, int want)
+/* one entry of the list at the back, wrapped to the page and carried on to the next when this one is full */
+static void list_entry(PdfOut *o, int want, const char *text, float *py, int *ppage)
 {
     const float pt = 11, step = 15, wide = PG.w - PG.ml - PG.mr;
+    float y = *py;
+    int page = *ppage;
+    for (const char *s = text; *s;) {
+        const char *q = s, *space = NULL;
+        float used = 0;
+        while (*q && *q != '\n' && q - s < 240) {
+            const char *next = q;
+            u32 c = gfx_utf8_next(&next);
+            used += gfx_adv_em(FACE(0, 0, 0), c) * pt;
+            if (used > wide && q > s) {
+                if (space) q = space; /* leave the word for the next line */
+                break;
+            }
+            q = next;
+            if (c == ' ') space = q;
+        }
+        char line[256];
+        memcpy(line, s, q - s);
+        line[q - s] = 0;
+        s = *q == '\n' ? q + 1 : q;
+        if (y + step > PG.h - PG.mb) page++, y = PG.mt;
+        y += step;
+        if (o && page == want) pdfw_label(o, line, pt, PG.ml, y, 0, 0, 0);
+    }
+    *py = y + step / 2;
+    *ppage = page;
+}
+
+/* The comments and then the footnotes, listed on pages after the last one. Draws those on page `want` when there is
+ * somewhere to draw them, and gives how many pages the list takes: none with neither. */
+static int comment_pages(PdfOut *o, int want)
+{
     float y = PG.mt + 30;
-    int page = 0, n = 0;
+    int page = 0, n = 0, feet = 0;
+    static char text[NOTELEN * 4];
     for (int pi = 0; pi < D.n; pi++) {
         if (!new_comment(pi)) continue;
         int id = D.p[pi].note - 1;
-        static char text[NOTELEN + AUTHORLEN + 24];
         snprintf(text, sizeof text, "[%d] %s%s%s", ++n, doc_authors[id], doc_authors[id][0] ? ": " : "", doc_notes[id]);
-        for (const char *s = text; *s;) {
-            const char *q = s, *space = NULL;
-            float used = 0;
-            while (*q && *q != '\n' && q - s < 240) {
-                const char *next = q;
-                u32 c = gfx_utf8_next(&next);
-                used += gfx_adv_em(FACE(0, 0, 0), c) * pt;
-                if (used > wide && q > s) {
-                    if (space) q = space; /* leave the word for the next line */
-                    break;
-                }
-                q = next;
-                if (c == ' ') space = q;
-            }
-            char line[256];
-            memcpy(line, s, q - s);
-            line[q - s] = 0;
-            s = *q == '\n' ? q + 1 : q;
-            if (y + step > PG.h - PG.mb) page++, y = PG.mt;
-            y += step;
-            if (o && page == want) pdfw_label(o, line, pt, PG.ml, y, 0, 0, 0);
-        }
-        y += step / 2;
+        list_entry(o, want, text, &y, &page);
     }
-    if (n && o && !want) pdfw_label(o, "Comments", 16, PG.ml, PG.mt + 16, 0, 1, 0);
-    return n ? page + 1 : 0;
+    int count[2] = {0, 0};
+    for (int pi = 0; pi < D.n; pi++)
+        for (int k = 0; k < D.p[pi].len; k++) {
+            int id = fmt_of(D.p[pi].f[k]).foot;
+            if (!id || !doc_feet[id - 1] || (k && fmt_of(D.p[pi].f[k - 1]).foot == id)) continue;
+            int end = doc_feet_end[id - 1];
+            char label[16];
+            foot_label(++count[end], end, label, sizeof label);
+            snprintf(text, sizeof text, "%s. %s", label, doc_feet[id - 1]);
+            list_entry(o, want, text, &y, &page);
+            feet++;
+        }
+    if ((n || feet) && o && !want)
+        pdfw_label(o, n && feet ? "Comments and notes" : n ? "Comments" : "Notes", 16, PG.ml, PG.mt + 16, 0, 1, 0);
+    return n || feet ? page + 1 : 0;
 }
 
 static void page_out(PdfOut *o, int k)

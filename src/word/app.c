@@ -134,6 +134,7 @@ enum {
     CMD_PICSIZE,
     CMD_CROPMENU,
     CMD_ALTTEXT,
+    CMD_FOOTNOTE,
     CMD_TABMENU,
     CMD_TABSTOP,
     CMD_CROP,
@@ -1561,6 +1562,11 @@ static void do_cmd(int cmd, int arg)
         set_toast(arg == 3 ? "Tab stops cleared." : "Press Tab to reach the new stop.");
         break;
     }
+    case CMD_FOOTNOTE: {
+        int id = ed_foot_here();
+        osk_open(12, id ? "The note (empty removes it)" : "Footnote", id ? doc_feet[id - 1] : "", 0);
+        break;
+    }
     case CMD_ALTTEXT:
         if (D.p[caret.p].pic)
             osk_open(11, "What the picture shows, for those who cannot see it", doc_pics[D.p[caret.p].pic - 1].alt, 0);
@@ -1831,7 +1837,8 @@ static void ribbon_draw(void)
             py_ = TITLE_H + TAB_H + 2;
             do_cmd(CMD_SHADEMENU, 0);
         }
-        if (btn(x + 364, y, 60, 56, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
+        if (btn(x + 364, y, 60, 37, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
+        if (btn(x + 364, y + 38, 60, 18, "Footnote", 0, 11, ed_foot_here() != 0, 1)) do_cmd(CMD_FOOTNOTE, 0);
         if (btn(x + 426, y, 54, 18, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
         if (btn(x + 426, y + 19, 54, 18, "Text File", 0, 11, 0, 1)) {
             do_cmd(CMD_TXTMENU, 0);
@@ -2454,6 +2461,12 @@ static void status_draw(void)
         snprintf(t, sizeof t, "Page %d of %d     %d of %d words", page, doc_pages, doc_sel_words(), doc_word_count());
     else
         snprintf(t, sizeof t, "Page %d of %d     %d words", page, doc_pages, doc_word_count());
+    if (ed_foot_here()) { /* the note whose number the caret is at, in place of the counts */
+        int id = ed_foot_here();
+        snprintf(t, sizeof t, "%s: %.70s", doc_feet_end[id - 1] ? "Endnote" : "Footnote", doc_feet[id - 1]);
+        for (char *c = t; *c; c++)
+            if (*c == '\n') *c = ' ';
+    }
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
     if (ed_link_at_caret()) { /* where the link under the caret goes */
         char to[64];
@@ -3415,6 +3428,15 @@ int main(int argc, char **argv)
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
                         }
+                    } else if (osk_purpose == 12) {
+                        int id = ed_foot_here();
+                        ck(0);
+                        if (id && buf[0])
+                            ed_foot_set(id, buf);
+                        else if (id)
+                            ed_foot_remove();
+                        else if (buf[0] && !ed_foot_insert(buf, 0))
+                            set_toast("No room for another footnote.");
                     } else if (osk_purpose == 11) {
                         if (D.p[caret.p].pic) {
                             DocPic *dp = &doc_pics[D.p[caret.p].pic - 1];

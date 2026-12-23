@@ -305,6 +305,7 @@ typedef struct {
     char alt[200]; /* the description met ahead of the picture it belongs to */
     int in_tabs;   /* inside a paragraph's list of tab stops */
     TabSet stops;
+    const char *footxml, *endxml;
     const char *styles; /* styles.xml, for the tab stops a style sets */
     int first_para, cell_idx;
     int row_new, cell_pars;
@@ -325,6 +326,8 @@ typedef struct {
 } RS;
 
 static void math_part(RS *s, const char *el, int opening);
+static void note_words(const char *notes, const char *tag, int id, Buf *out);
+static void list_feet(Buf *b);
 
 static void add_stop(TabSet *t, const char *kind, const char *pos, const char *lead)
 {
@@ -900,6 +903,16 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->in_t = 1;
             s->text.n = 0;
             if (s->text.b) s->text.b[0] = 0;
+        } else if (!strcmp(el, "w:footnoteReference") || !strcmp(el, "w:endnoteReference")) {
+            const char *id = attr(a, "w:id");
+            int end = el[2] == 'e';
+            if (id && (end ? s->endxml : s->footxml)) {
+                Buf words = {0};
+                note_words(end ? s->endxml : s->footxml, end ? "endnote" : "footnote", atoi(id), &words);
+                curfmt = s->rf;
+                ed_foot_insert(words.b ? (char *)words.b : "", end);
+                free(words.b);
+            }
         } else if (!strcmp(el, "w:tab") || !strcmp(el, "w:ptab")) {
             curfmt = s->rf;
             ed_insert_cp('\t');
@@ -1078,66 +1091,57 @@ static void lift_textboxes(char *x)
     }
 }
 
-/* the paragraphs of one footnote or endnote, with its number put at the front */
-static void copy_note(Buf *to, const char *notes, const char *tag, int id, int number)
+/* the words of one footnote or endnote, a line for each of its paragraphs */
+static void note_words(const char *notes, const char *tag, int id, Buf *out)
 {
-    char open[24], close[24], mark[96];
+    char open[24], close[24];
     snprintf(open, sizeof open, "<w:%s ", tag);
     snprintf(close, sizeof close, "</w:%s>", tag);
     for (const char *at = notes; at && (at = strstr(at, open)); at++) {
         const char *body = strchr(at, '>'), *idat = strstr(at, "w:id=\""), *end = strstr(at, close);
-        if (!body || !idat || !end || idat > body || whole(idat + 6) != id || body > end) continue;
-        body++;
-        const char *first = strstr(body, "<w:p"), *after = NULL;
-        while (first && first[4] != ' ' && first[4] != '>')
-            first = strstr(first + 4, "<w:p");
-        if (first && first < end) {
-            after = strchr(first, '>');
-            const char *props = strstr(first, "</w:pPr>"), *run = strstr(first, "<w:r>");
-            if (props && props < end && (!run || props < run)) after = props + 7;
+        if (!body || !idat || !end || idat > body || atoi(idat + 6) != id || body > end) continue;
+        int words = 0;
+        for (const char *q = body + 1; q < end; q++) {
+            if (!strncmp(q, "<w:tab/>", 8)) {
+                buf_s(out, " ");
+                continue;
+            }
+            if (!strncmp(q, "</w:p>", 6)) {
+                if (words) buf_s(out, "\n");
+                words = 0;
+                continue;
+            }
+            if (strncmp(q, "<w:t", 4) || (q[4] != '>' && q[4] != ' ')) continue;
+            const char *t = strchr(q, '>'), *te = t ? strstr(t, "</w:t>") : NULL;
+            if (!te || te > end || t[-1] == '/') continue;
+            for (t++; t < te;) {
+                static const struct {
+                    const char *as;
+                    char is;
+                } ent[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+                int k = 0;
+                while (k < 5 && strncmp(t, ent[k].as, strlen(ent[k].as)))
+                    k++;
+                if (k < 5) {
+                    buf_put(out, &ent[k].is, 1);
+                    t += strlen(ent[k].as);
+                } else
+                    buf_put(out, t++, 1);
+                words = 1;
+            }
+            q = te;
         }
-        if (!after || after >= end) return;
-        buf_put(to, body, after + 1 - body);
-        snprintf(mark, sizeof mark, "<w:r><w:t xml:space=\"preserve\">[%d] </w:t></w:r>", number);
-        buf_s(to, mark);
-        buf_put(to, after + 1, end - after - 1);
-        return;
+        break;
     }
-}
-
-/* Footnotes have no place of their own here: each is marked [1], [2]... where it was referred to, and
- * their text follows the document. Returns the new XML, or the old if there were none. */
-static char *gather_notes(char *doc, const char *foot, const char *end_)
-{
-    Buf out = {0}, tail = {0};
-    int count = 0;
-    const char *from = doc;
-    for (;;) {
-        const char *f = strstr(from, "<w:footnoteReference "), *e = strstr(from, "<w:endnoteReference ");
-        const char *at = f && (!e || f < e) ? f : e;
-        const char *stop = at ? strchr(at, '>') : NULL, *idat = at ? strstr(at, "w:id=\"") : NULL;
-        if (!stop || !idat || idat > stop) break;
-        char mark[48];
-        snprintf(mark, sizeof mark, "<w:t>[%d]</w:t>", ++count);
-        buf_put(&out, from, at - from);
-        buf_s(&out, mark);
-        copy_note(&tail, at == f ? foot : end_, at == f ? "footnote" : "endnote", whole(idat + 6), count);
-        from = stop + 1;
+    while (out->n && (out->b[out->n - 1] == '\n' || out->b[out->n - 1] == ' '))
+        out->b[--out->n] = 0;
+    size_t lead = 0; /* the space Word leaves after the number */
+    while (lead < (size_t)out->n && out->b[lead] == ' ')
+        lead++;
+    if (lead) {
+        memmove(out->b, out->b + lead, out->n - lead + 1);
+        out->n -= lead;
     }
-    if (!count) return doc;
-    /* before the body's own section settings, which come last */
-    const char *last = NULL;
-    for (const char *q = from; (q = strstr(q, "<w:sectPr")); q++)
-        last = q;
-    if (!last || strstr(last, "</w:p>")) last = strstr(from, "</w:body>");
-    if (!last) last = from + strlen(from);
-    buf_put(&out, from, last - from);
-    if (tail.n) buf_put(&out, (char *)tail.b, tail.n);
-    buf_s(&out, last);
-    free(tail.b);
-    if (!out.b) return doc;
-    free(doc);
-    return (char *)out.b;
 }
 
 int docx_load(const char *path)
@@ -1150,13 +1154,6 @@ int docx_load(const char *path)
     if (!xml) {
         free(z);
         return 0;
-    }
-    {
-        long fn = 0, en = 0;
-        u8 *foot = zip_extract(z, zn, "word/footnotes.xml", &fn), *end_ = zip_extract(z, zn, "word/endnotes.xml", &en);
-        xml = (u8 *)gather_notes((char *)xml, (const char *)foot, (const char *)end_);
-        free(foot);
-        free(end_);
     }
     lift_textboxes((char *)xml);
     xn = (long)strlen((char *)xml);
@@ -1172,6 +1169,10 @@ int docx_load(const char *path)
     s.rels = (const char *)rels;
     s.zip = z;
     s.zipn = zn;
+    long fn = 0, en = 0;
+    u8 *footxml = zip_extract(z, zn, "word/footnotes.xml", &fn), *endxml = zip_extract(z, zn, "word/endnotes.xml", &en);
+    s.footxml = (const char *)footxml;
+    s.endxml = (const char *)endxml;
     {
         long sn = 0;
         u8 *st = zip_extract(z, zn, "word/styles.xml", &sn);
@@ -1187,6 +1188,8 @@ int docx_load(const char *path)
     XML_Parser p = XML_ParserCreate(NULL);
     if (!p) {
         free(numxml);
+        free(footxml);
+        free(endxml);
         free((void *)s.styles);
         free(xml);
         free(z);
@@ -1209,6 +1212,8 @@ int docx_load(const char *path)
     }
     free(s.text.b);
     free(numxml);
+    free(footxml);
+    free(endxml);
     free((void *)s.styles);
     {
         char *sect = strstr((char *)xml, "<w:sectPr");
@@ -1395,7 +1400,9 @@ static void write_pic(Buf *b, const Para *p)
     buf_s(b, t);
 }
 
-static Buf notes_xml; /* comments.xml, gathered as the paragraphs are written */
+static Buf notes_xml;   /* comments.xml, gathered as the paragraphs are written */
+static Buf feet_xml[2]; /* footnotes.xml and endnotes.xml, the same way */
+static int feet_n[2];
 static int notes_n;
 
 static void write_para(Buf *b, const Para *p, int from, int to)
@@ -1480,6 +1487,42 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         while (j < to && p->f[j] == fid)
             j++;
         Fmt f = fmt_of(fid);
+        if (f.foot && doc_feet[f.foot - 1]) { /* the number is Word's to make; only the reference goes */
+            if (open) buf_s(b, "</w:hyperlink>"), open = 0;
+            while (j < to && fmt_of(p->f[j]).foot == f.foot)
+                j++;
+            int end = doc_feet_end[f.foot - 1], id = ++feet_n[end];
+            const char *tag = end ? "endnote" : "footnote";
+            char m[240];
+            snprintf(m, sizeof m,
+                     "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:%sReference w:id=\"%d\"/></w:r>", tag,
+                     id);
+            buf_s(b, m);
+            Buf *to_part = &feet_xml[end];
+            snprintf(m, sizeof m, "<w:%s w:id=\"%d\">", tag, id);
+            buf_s(to_part, m);
+            const char *words = doc_feet[f.foot - 1];
+            for (int first = 1;; first = 0) {
+                const char *nl = strchr(words, '\n');
+                buf_s(to_part, "<w:p>");
+                if (first) {
+                    snprintf(m, sizeof m,
+                             "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:%sRef/></w:r>"
+                             "<w:r><w:t xml:space=\"preserve\"> </w:t></w:r>",
+                             tag);
+                    buf_s(to_part, m);
+                }
+                buf_s(to_part, "<w:r><w:t xml:space=\"preserve\">");
+                buf_esc(to_part, words, nl ? (int)(nl - words) : (int)strlen(words));
+                buf_s(to_part, "</w:t></w:r></w:p>");
+                if (!nl) break;
+                words = nl + 1;
+            }
+            snprintf(m, sizeof m, "</w:%s>", tag);
+            buf_s(to_part, m);
+            i = j;
+            continue;
+        }
         if (f.link != open) {
             if (open) buf_s(b, "</w:hyperlink>");
             if (f.link) {
@@ -1575,6 +1618,19 @@ int docx_save(const char *path)
     Buf doc = {0}, out = {0};
     notes_xml.n = 0, notes_xml.bad = 0;
     notes_n = 0;
+    for (int end = 0; end < 2; end++) {
+        const char *part = end ? "endnote" : "footnote";
+        char m[520];
+        feet_xml[end].n = 0, feet_xml[end].bad = 0, feet_n[end] = 0;
+        snprintf(
+            m, sizeof m,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            "<w:%ss xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+            "<w:%s w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:%s>"
+            "<w:%s w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:%s>",
+            part, part, part, part, part);
+        buf_s(&feet_xml[end], m);
+    }
     buf_s(&notes_xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                       "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
     ZEnt ents[14 + MAXPICS];
@@ -1751,7 +1807,34 @@ int docx_save(const char *path)
     buf_s(&num, "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>"
                 "<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num></w:numbering>");
 
-    int ok = !doc.bad && !num.bad && zip_add(&out, ents, &ne, "[Content_Types].xml", ct0, sizeof ct0 - 1) &&
+    Buf ct = {0};
+    buf_put(&ct, ct0, strlen(ct0) - strlen("</Types>"));
+    int feet_ok = 1;
+    for (int end = 0; end < 2; end++) {
+        const char *part = end ? "endnotes" : "footnotes";
+        char m[260];
+        if (!feet_n[end]) continue;
+        snprintf(m, sizeof m,
+                 "<Override PartName=\"/word/%s.xml\" "
+                 "ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.%s+xml\"/>",
+                 part, part);
+        buf_s(&ct, m);
+        snprintf(m, sizeof m,
+                 "<Relationship Id=\"rId%d\" "
+                 "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/%s\" Target=\"%s.xml\"/>",
+                 92 + end, part, part);
+        size_t cut = strlen("</Relationships>");
+        if (dr.n >= (long)cut) dr.n -= cut;
+        buf_s(&dr, m);
+        buf_s(&dr, "</Relationships>");
+        snprintf(m, sizeof m, "</w:%s>", part);
+        buf_s(&feet_xml[end], m);
+        snprintf(m, sizeof m, "word/%s.xml", part);
+        feet_ok = feet_ok && !feet_xml[end].bad && zip_add(&out, ents, &ne, m, feet_xml[end].b, feet_xml[end].n);
+    }
+    buf_s(&ct, "</Types>");
+    int ok = feet_ok && !ct.bad && !doc.bad && !num.bad &&
+             zip_add(&out, ents, &ne, "[Content_Types].xml", ct.b, ct.n) &&
              zip_add(&out, ents, &ne, "_rels/.rels", rels, sizeof rels - 1) &&
              zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
              zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", dr.b, dr.n) &&
@@ -1771,6 +1854,7 @@ int docx_save(const char *path)
         ok = !out.bad;
     }
     ok = ok && file_save(path, out.b, out.n);
+    free(ct.b);
     free(dr.b);
     free(hd.b);
     free(ftr.b);
@@ -1897,9 +1981,29 @@ int md_save(const char *path)
         /* the items of a list sit together; everything else is parted by an empty line */
         buf_s(&b, p->list && i + 1 < D.n && D.p[i + 1].list ? "\n" : "\n\n");
     }
+    list_feet(&b);
     int ok = !b.bad && file_save(path, b.b, b.n);
     free(b.b);
     return ok;
+}
+
+/* the notes, after the words, under the numbers they have in them */
+static void list_feet(Buf *b)
+{
+    int count[2] = {0, 0};
+    for (int i = 0; i < D.n; i++)
+        for (int k = 0; k < D.p[i].len; k++) {
+            int id = fmt_of(D.p[i].f[k]).foot;
+            if (!id || !doc_feet[id - 1] || (k && fmt_of(D.p[i].f[k - 1]).foot == id)) continue;
+            int end = doc_feet_end[id - 1];
+            char label[16];
+            foot_label(++count[end], end, label, sizeof label);
+            buf_s(b, "\n[");
+            buf_s(b, label);
+            buf_s(b, "] ");
+            buf_s(b, doc_feet[id - 1]);
+        }
+    if (count[0] || count[1]) buf_s(b, "\n");
 }
 
 int txt_save(const char *path)
@@ -1910,6 +2014,7 @@ int txt_save(const char *path)
             buf_u8(&b, D.p[i].t[k]);
         buf_s(&b, "\n");
     }
+    list_feet(&b);
     int ok = !b.bad && file_save(path, b.b, b.n);
     free(b.b);
     if (ok) doc_modified = 0;

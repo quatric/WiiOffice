@@ -6,9 +6,9 @@ typedef struct {
     u16 flags;
     u16 size2;
     u8 font;
-    u8 link;  /* 1 + the address it goes to, or 0; see link_url */
-    u8 hl;    /* which colour F_HL marks in, an index into hl_colors; 0 is yellow */
-    u8 spare; /* formats are compared byte for byte, so no gaps */
+    u8 link; /* 1 + the address it goes to, or 0; see link_url */
+    u8 hl;   /* which colour F_HL marks in, an index into hl_colors; 0 is yellow */
+    u8 foot; /* 1 + the footnote this is the number of, or 0; see doc_feet. Also keeps the struct free of gaps */
     u32 color;
 } Fmt; /* size2 = half-points */
 enum {
@@ -213,9 +213,19 @@ int tabset_add(const TabSet *t);
 void ed_tab_stop(int pos, int kind, int lead);    /* 1 + its place, 0 when empty or out of room */
 int tab_leader(const Para *p, int i, float xcur); /* what fills the tab at i, which starts xcur into its line */
 float tab_adv(const Para *p, int i, float xcur);  /* and how far it reaches */
-extern char doc_authors[MAXNOTES][AUTHORLEN];     /* empty: written here */
-u8 doc_note_add(const char *s);                   /* 1 + the slot, or 0 when they are all used */
-int ed_set_note(const char *s);                   /* the caret paragraph's comment; empty removes it */
+#define MAXFEET 250
+extern char *doc_feet[MAXFEET];              /* the words of each footnote and endnote */
+extern u8 doc_feet_end[MAXFEET];             /* 1 it is an endnote */
+int doc_foot_add(const char *text, int end); /* its number for Fmt.foot, or 0 */
+void ed_number_feet(void);                   /* makes the numbers in the text run in order */
+int ed_foot_here(void);                      /* the note whose number the caret is at, or 0 */
+int ed_foot_insert(const char *text, int end);
+void ed_foot_remove(void);
+void ed_foot_set(int id, const char *text);
+void foot_label(int n, int end, char *out, int size);
+extern char doc_authors[MAXNOTES][AUTHORLEN]; /* empty: written here */
+u8 doc_note_add(const char *s);               /* 1 + the slot, or 0 when they are all used */
+int ed_set_note(const char *s);               /* the caret paragraph's comment; empty removes it */
 typedef struct {
     u8 *data; /* the PNG or JPEG file as it was read */
     long n;

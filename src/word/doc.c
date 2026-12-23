@@ -53,6 +53,19 @@ int doc_npics;
 char doc_notes[MAXNOTES][NOTELEN];
 char doc_authors[MAXNOTES][AUTHORLEN];
 static int nnotes;
+char *doc_feet[MAXFEET];
+u8 doc_feet_end[MAXFEET];
+static int nfeet;
+
+int doc_foot_add(const char *text, int end)
+{
+    if (nfeet >= MAXFEET) return 0;
+    char *copy = strdup(text);
+    if (!copy) return 0;
+    doc_feet[nfeet] = copy;
+    doc_feet_end[nfeet] = end != 0;
+    return ++nfeet;
+}
 
 u8 doc_note_add(const char *s)
 {
@@ -198,6 +211,8 @@ void doc_reset(void)
         free(doc_pics[i].data);
     doc_npics = 0;
     nnotes = 0;
+    while (nfeet)
+        free(doc_feet[--nfeet]);
     PG = (Page){595.f, 842.f, 72.f, 72.f, 72.f, 72.f};
     doc_ins_para(0);
     caret.p = caret.i = anchor.p = anchor.i = 0;
@@ -518,8 +533,120 @@ static void para_break(Para *p)
     p->dirty = 0;
 }
 
+void foot_label(int n, int end, char *out, int size)
+{
+    if (!end) {
+        snprintf(out, size, "%d", n);
+        return;
+    }
+    static const char *const unit[] = {"c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"}; /* endnotes go i, ii */
+    static const int worth[] = {100, 90, 50, 40, 10, 9, 5, 4, 1};
+    int at = 0;
+    out[0] = 0;
+    for (int i = 0; i < 9; i++)
+        while (n >= worth[i] && at + 3 < size) {
+            at += snprintf(out + at, size - at, "%s", unit[i]);
+            n -= worth[i];
+        }
+}
+
+static int foot_of(const Para *p, int k)
+{
+    return fmt_of(p->f[k]).foot;
+}
+
+void ed_number_feet(void)
+{
+    if (!nfeet) return;
+    int count[2] = {0, 0};
+    for (int i = 0; i < D.n; i++) {
+        Para *p = &D.p[i];
+        for (int k = 0; k < p->len;) {
+            int id = foot_of(p, k), m = k + 1;
+            if (!id || id > nfeet) {
+                k++;
+                continue;
+            }
+            while (m < p->len && foot_of(p, m) == id)
+                m++;
+            int end = doc_feet_end[id - 1];
+            char label[16];
+            foot_label(++count[end], end, label, sizeof label);
+            int len = (int)strlen(label), same = len == m - k;
+            for (int j = 0; same && j < len; j++)
+                same = p->t[k + j] == (u32)label[j];
+            if (!same) {
+                u16 fid = p->f[k];
+                if (!para_reserve(p, p->len - (m - k) + len)) return;
+                memmove(p->t + k + len, p->t + m, (p->len - m) * sizeof *p->t);
+                memmove(p->f + k + len, p->f + m, (p->len - m) * sizeof *p->f);
+                for (int j = 0; j < len; j++)
+                    p->t[k + j] = (u8)label[j], p->f[k + j] = fid;
+                p->len += len - (m - k);
+                p->dirty = 1;
+                Pos *at[2] = {&caret, &anchor};
+                for (int a = 0; a < 2; a++)
+                    if (at[a]->p == i && at[a]->i > k) at[a]->i = at[a]->i >= m ? at[a]->i + len - (m - k) : k + len;
+            }
+            k += len;
+        }
+    }
+}
+
+int ed_foot_here(void)
+{
+    const Para *p = &D.p[caret.p];
+    int id = caret.i < p->len ? foot_of(p, caret.i) : 0;
+    if (!id && caret.i > 0 && caret.i <= p->len) id = foot_of(p, caret.i - 1);
+    return id <= nfeet ? id : 0;
+}
+
+int ed_foot_insert(const char *text, int end)
+{
+    int id = doc_foot_add(text, end);
+    if (!id) return 0;
+    Fmt was = curfmt, mark = curfmt;
+    mark.foot = id;
+    mark.link = 0;
+    mark.flags = (mark.flags & ~F_SUB) | F_SUP;
+    curfmt = mark;
+    ed_insert_cp('1');
+    curfmt = was;
+    ed_number_feet();
+    doc_modified = 1;
+    return id;
+}
+
+/* takes away the number the caret is at, and so the note */
+void ed_foot_remove(void)
+{
+    int id = ed_foot_here();
+    if (!id) return;
+    const Para *p = &D.p[caret.p];
+    int k = caret.i < p->len && foot_of(p, caret.i) == id ? caret.i : caret.i - 1, m = k + 1;
+    while (k > 0 && foot_of(p, k - 1) == id)
+        k--;
+    while (m < p->len && foot_of(p, m) == id)
+        m++;
+    anchor.p = caret.p, anchor.i = k;
+    caret.i = m;
+    ed_delete_sel();
+    ed_number_feet();
+}
+
+void ed_foot_set(int id, const char *text)
+{
+    if (id < 1 || id > nfeet) return;
+    char *copy = strdup(text);
+    if (!copy) return;
+    free(doc_feet[id - 1]);
+    doc_feet[id - 1] = copy;
+    doc_modified = 1;
+}
+
 void doc_layout(void)
 {
+    ed_number_feet();
     float contentH = PG.h - PG.mt - PG.mb;
     float y = 0;
     int page = 0, column = 0;
@@ -986,6 +1113,7 @@ static Fmt fmt_at_caret(void)
     Fmt f = fmt_of(p->f[caret.i > 0 ? caret.i - 1 : 0]);
     /* typing carries a link on only from inside it */
     if (f.link && (caret.i <= 0 || caret.i >= p->len || fmt_of(p->f[caret.i]).link != f.link)) f.link = 0;
+    if (f.foot) f.foot = 0, f.flags &= ~F_SUP;
     return f;
 }
 
@@ -1367,9 +1495,11 @@ void ed_toggle(int flag)
 
 static void fn_set(Fmt *f, void *arg)
 {
-    u8 link = f->link; /* a format given to text does not move its links */
+    u8 link = f->link, foot = f->foot; /* a format given to text does not move its links or notes */
     *f = *(Fmt *)arg;
     f->link = link;
+    f->foot = foot;
+    if (foot) f->flags |= F_SUP;
 }
 
 static void fn_link(Fmt *f, void *arg)
