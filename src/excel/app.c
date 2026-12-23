@@ -90,6 +90,7 @@ enum {
     CMD_INSMENU,
     CMD_DELMENU,
     CMD_AUTOSUM,
+    CMD_AUTOMENU,
     CMD_SORT,
     CMD_SORTMENU,
     CMD_CLEAR,
@@ -2703,8 +2704,10 @@ static void do_sort(int desc)
     ac = ac;
 }
 
-static void do_autosum(void)
+static const char *const auto_fns[5] = {"SUM", "AVERAGE", "COUNT", "MAX", "MIN"};
+static void do_autosum(int which)
 {
+    const char *fn = auto_fns[which >= 0 && which < 5 ? which : 0];
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     char f[64], a[16], b[16];
     if (r1 == r2 && c1 == c2) {
@@ -2714,7 +2717,7 @@ static void do_autosum(void)
         if (r < ar - 1) {
             ref_str(r + 1, ac, a);
             ref_str(ar - 1, ac, b);
-            snprintf(f, sizeof f, "=SUM(%s:%s)", a, b);
+            snprintf(f, sizeof f, "=%s(%s:%s)", fn, a, b);
             commit_input(f);
             return;
         }
@@ -2724,11 +2727,12 @@ static void do_autosum(void)
         if (c < ac - 1) {
             ref_str(ar, c + 1, a);
             ref_str(ar, ac - 1, b);
-            snprintf(f, sizeof f, "=SUM(%s:%s)", a, b);
+            snprintf(f, sizeof f, "=%s(%s:%s)", fn, a, b);
             commit_input(f);
             return;
         }
-        start_edit(1, "=SUM(");
+        snprintf(f, sizeof f, "=%s(", fn);
+        start_edit(1, f);
         return;
     }
     ckpt();
@@ -2736,14 +2740,14 @@ static void do_autosum(void)
         for (int c = c1; c <= c2; c++) {
             ref_str(r1, c, a);
             ref_str(r2, c, b);
-            snprintf(f, sizeof f, "=SUM(%s:%s)", a, b);
+            snprintf(f, sizeof f, "=%s(%s:%s)", fn, a, b);
             sheet_set_input(SH(), r2 + 1, c, f);
         }
     } else
         for (int r = r1; r <= r2; r++) {
             ref_str(r, c1, a);
             ref_str(r, c2, b);
-            snprintf(f, sizeof f, "=SUM(%s:%s)", a, b);
+            snprintf(f, sizeof f, "=%s(%s:%s)", fn, a, b);
             sheet_set_input(SH(), r, c2 + 1, f);
         }
 }
@@ -3093,8 +3097,15 @@ static void do_cmd(int cmd, int arg)
     case CMD_DELETE:
         delete_rc(arg);
         break;
+    case CMD_AUTOMENU: {
+        static const char *const names[5] = {"Sum", "Average", "Count numbers", "Max", "Min"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 5; i++)
+            ui_popup_add(names[i], CMD_AUTOSUM, i, 0xFFFFFFFF, 0);
+        break;
+    }
     case CMD_AUTOSUM:
-        do_autosum();
+        do_autosum(arg);
         break;
     case CMD_SORT:
         do_sort(arg);
@@ -3838,7 +3849,12 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Text");
     } else if (cur_tab == TAB_FORMULAS) {
         x0 = x;
-        if (ui_btn(x, y, 56, 52, "AutoSum", 0, 11, 0, 1)) do_cmd(CMD_AUTOSUM, 0);
+        if (ui_btn(x, y, 56, 34, "AutoSum", 0, 11, 0, 1)) do_cmd(CMD_AUTOSUM, 0);
+        if (ui_btn(x, y + 36, 56, 16, "More v", 0, 10, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_AUTOMENU, 0);
+        }
         x += 60;
         ui_group_label(x0, x - x0, "Sum");
         ui_vsep(x, y, 62);
