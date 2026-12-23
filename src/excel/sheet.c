@@ -2743,7 +2743,14 @@ static const char *older_name(const char *name)
                                           {"QUARTILE.INC", "QUARTILE"},
                                           {"RANK.EQ", "RANK"},
                                           {"MODE.SNGL", "MODE"},
-                                          {"COVARIANCE.P", "COVAR"}};
+                                          {"COVARIANCE.P", "COVAR"},
+                                          {"LENB", "LEN"},
+                                          {"LEFTB", "LEFT"},
+                                          {"RIGHTB", "RIGHT"},
+                                          {"MIDB", "MID"},
+                                          {"FINDB", "FIND"},
+                                          {"SEARCHB", "SEARCH"},
+                                          {"REPLACEB", "REPLACE"}};
     for (int i = 0; i < (int)(sizeof pair / sizeof pair[0]); i++)
         if (!strcasecmp(name, pair[i][0])) return pair[i][1];
     return name;
