@@ -559,6 +559,15 @@ static Rng rng_stack[64];
 static Sheet *calling_sheet; /* the sheet of the formula whose function is running */
 static int rng_sp;
 
+/* lists written into a formula, {1,2;3,4}, are laid out on a sheet of their own so that they read as ranges */
+#define ARRAY_SHEET 1000
+static Sheet *arrays;
+static int arr_row; /* rows of it that the formulas being worked out hold */
+static Sheet *sheet_at(int i)
+{
+    return i == ARRAY_SHEET ? arrays : B.s[i];
+}
+
 static Val eval_expr(Parser *p);
 static Val to_scalar(Val v);
 static int whole(double d)
@@ -612,7 +621,7 @@ static Val to_scalar(Val v)
     if (v.t != V_RANGE) return v;
     /* implicit single cell */
     Rng *g = &rng_stack[(int)v.n];
-    if (g->r1 == g->r2 && g->c1 == g->c2) return cell_val_in(B.s[g->sheet], g->r1, g->c1);
+    if (g->r1 == g->r2 && g->c1 == g->c2) return cell_val_in(sheet_at(g->sheet), g->r1, g->c1);
     return verr("#VALUE!");
 }
 
@@ -687,7 +696,7 @@ static void agg_val(Agg *a, Val v, int from_range)
 static int agg_skip_sub; /* set while SUBTOTAL adds up, so that it passes over other subtotals */
 static void agg_range(Agg *a, const Rng *g)
 {
-    Sheet *sh = B.s[g->sheet];
+    Sheet *sh = sheet_at(g->sheet);
     int skip = agg_skip_sub;
     agg_skip_sub = 0; /* the cells worked out below have sums of their own */
     int r2 = g->r2 < sh->maxr ? g->r2 : sh->maxr, c2 = g->c2 < sh->maxc ? g->c2 : sh->maxc;
@@ -829,10 +838,70 @@ static Val range_val(int sheet, int r1, int c1, int r2, int c2)
     return v;
 }
 
+/* the constants between braces: numbers, text, TRUE and FALSE, ',' between columns and ';' between rows */
+static Val parse_array(Parser *p)
+{
+    if (!arrays) arrays = calloc(1, sizeof *arrays);
+    int row = arr_row, col = 0, wide = 0;
+    p->p++;
+    while (arrays && row < MAXR && col < MAXC) {
+        skip_ws(p);
+        Cell *x = sheet_cell(arrays, row, col, 1);
+        if (!x) break;
+        free(x->text);
+        x->text = NULL;
+        const char *s = p->p, *digit = s + (*s == '-' || *s == '+');
+        if (*s == '"') {
+            const char *end = strchr(s + 1, '"');
+            if (!end || !(x->text = strndup(s + 1, end - s - 1))) break;
+            x->type = V_STR;
+            p->p = end + 1;
+        } else if (!strncasecmp(s, "TRUE", 4) || !strncasecmp(s, "FALSE", 5)) {
+            x->type = V_NUM; /* as a number, which is what sums make of it */
+            x->num = (*s | 32) == 't';
+            p->p += x->num ? 4 : 5;
+        } else if ((*digit >= '0' && *digit <= '9') || *digit == '.') {
+            char *end;
+            x->type = V_NUM;
+            x->num = strtod(s, &end);
+            if (end == s) break;
+            p->p = end;
+        } else
+            break;
+        col++;
+        skip_ws(p);
+        if (*p->p == ',') {
+            p->p++;
+            continue;
+        }
+        if (wide && col != wide) break; /* every row as long as the first */
+        wide = col;
+        if (*p->p == ';') {
+            p->p++;
+            row++;
+            col = 0;
+            continue;
+        }
+        if (*p->p != '}') break;
+        p->p++;
+        if (rng_sp >= 64) rng_sp = 0;
+        rng_stack[rng_sp] = (Rng){ARRAY_SHEET, arr_row, 0, row, wide - 1};
+        arr_row = row + 1;
+        Val v;
+        memset(&v, 0, sizeof v);
+        v.t = V_RANGE;
+        v.n = rng_sp++;
+        return v;
+    }
+    p->err = 1;
+    return verr("#VALUE!");
+}
+
 static Val parse_primary_inner(Parser *p)
 {
     skip_ws(p);
     const char *s = p->p;
+    if (*s == '{') return parse_array(p);
     if (*s == '(') {
         p->p++;
         Val v = parse_cmp(p);
@@ -1432,7 +1501,7 @@ static Val call_fn(const char *name, Val *a, int n)
                 Rng g = rng_stack[(int)a[i].n];
                 for (int rr = g.r1; rr <= g.r2; rr++)
                     for (int cc = g.c1; cc <= g.c2; cc++) {
-                        Val v = cell_val_in(B.s[g.sheet], rr, cc);
+                        Val v = cell_val_in(sheet_at(g.sheet), rr, cc);
                         if (v.t == V_ERR) return v;
                         if (v.t == V_NUM || v.t == V_BOOL) {
                             int t = v.n != 0;
@@ -1599,7 +1668,7 @@ static Val call_fn(const char *name, Val *a, int n)
         for (int i = 0; i < n; i++) {
             if (a[i].t == V_RANGE) {
                 Rng g = rng_stack[(int)a[i].n];
-                Sheet *sh = B.s[g.sheet];
+                Sheet *sh = sheet_at(g.sheet);
                 for (int r = g.r1; r <= g.r2 && r <= sh->maxr; r++)
                     for (int c = g.c1; c <= g.c2 && c <= sh->maxc; c++) {
                         if (!sh->cells[r][c]) continue;
@@ -1647,7 +1716,7 @@ static Val call_fn(const char *name, Val *a, int n)
         NEED(is_count ? 2 : 2);
         if (a[0].t != V_RANGE) return verr("#VALUE!");
         Rng g = rng_stack[(int)a[0].n];
-        Sheet *sh = B.s[g.sheet];
+        Sheet *sh = sheet_at(g.sheet);
         char crit[128];
         Val cv = to_scalar(a[1]);
         val_text(&cv, 0, crit, sizeof crit);
@@ -1660,7 +1729,7 @@ static Val call_fn(const char *name, Val *a, int n)
         Sheet *ssh = sh;
         if (n > 2 && a[2].t == V_RANGE) {
             sg = rng_stack[(int)a[2].n];
-            ssh = B.s[sg.sheet];
+            ssh = sheet_at(sg.sheet);
         }
         double sum = 0;
         int cnt = 0;
@@ -1689,7 +1758,7 @@ static Val call_fn(const char *name, Val *a, int n)
         NEED(3);
         if (a[1].t != V_RANGE) return verr("#VALUE!");
         Rng g = rng_stack[(int)a[1].n];
-        Sheet *sh = B.s[g.sheet];
+        Sheet *sh = sheet_at(g.sheet);
         Val key = to_scalar(a[0]);
         int col = whole(NUM(2)) - 1;
         int exact = n > 3 && to_scalar(a[3]).n == 0;
@@ -1719,8 +1788,8 @@ static Val call_fn(const char *name, Val *a, int n)
         if ((g.r2 - g.r1) != (h.r2 - h.r1) || (g.c2 - g.c1) != (h.c2 - h.c1)) return verr("#VALUE!");
         for (int r = 0; r <= g.r2 - g.r1; r++)
             for (int c = 0; c <= g.c2 - g.c1; c++) {
-                Val x = cell_val_in(B.s[g.sheet], g.r1 + r, g.c1 + c),
-                    y = cell_val_in(B.s[h.sheet], h.r1 + r, h.c1 + c);
+                Val x = cell_val_in(sheet_at(g.sheet), g.r1 + r, g.c1 + c),
+                    y = cell_val_in(sheet_at(h.sheet), h.r1 + r, h.c1 + c);
                 if (x.t == V_NUM && y.t == V_NUM) s += x.n * y.n;
             }
         return vnum(s);
@@ -1763,15 +1832,17 @@ static Val parse_args_call(Parser *p, const char *name)
 static Val eval_formula(Sheet *sh, const char *f)
 {
     Parser p = {f, sh, 0, 0};
-    int sp = rng_sp;
+    int sp = rng_sp, rows = arr_row;
     Val v = parse_cmp(&p);
     skip_ws(&p);
     if (p.err || *p.p) {
         rng_sp = sp;
+        arr_row = rows;
         return verr("#ERROR!");
     }
     v = to_scalar(v);
     rng_sp = sp;
+    arr_row = rows;
     if (v.t == V_EMPTY) v = vnum(0);
     return v;
 }

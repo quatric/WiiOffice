@@ -26,7 +26,7 @@ static Nums nums_of(Val *a, int from, int n)
             Rng g = rng_stack[(int)a[i].n];
             for (int r = g.r1; r <= g.r2 && r < MAXR; r++)
                 for (int c = g.c1; c <= g.c2 && c < MAXC; c++) {
-                    Val v = cell_val_in(B.s[g.sheet], r, c);
+                    Val v = cell_val_in(sheet_at(g.sheet), r, c);
                     if (v.t == V_NUM) nums_add(&s, v.n);
                 }
         } else {
@@ -95,7 +95,7 @@ static Val rng_at(Val range, int r, int c)
 {
     Rng g = rng_stack[(int)range.n];
     r += g.r1, c += g.c1;
-    Sheet *sh = B.s[g.sheet];
+    Sheet *sh = sheet_at(g.sheet);
     return r >= 0 && c >= 0 && r < MAXR && c < MAXC && sh->cells[r][c] ? cell_val_in(sh, r, c) : (Val){V_EMPTY};
 }
 
@@ -117,7 +117,7 @@ static int num_at(Val a, int k, double *x)
     Rng g = rng_stack[(int)a.n];
     int w = g.c2 - g.c1 + 1, r = g.r1 + k / w, c = g.c1 + k % w;
     if (r > g.r2 || r >= MAXR || c >= MAXC) return 0;
-    Val v = cell_val_in(B.s[g.sheet], r, c);
+    Val v = cell_val_in(sheet_at(g.sheet), r, c);
     *x = v.n;
     return v.t == V_NUM;
 }
@@ -966,7 +966,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                 if (v.t == V_RANGE) {
                     int r = g.r1 + k / w, c = g.c1 + k % w;
                     if (r > g.r2 || r >= MAXR || c >= MAXC) continue;
-                    v = cell_val_in(B.s[g.sheet], r, c);
+                    v = cell_val_in(sheet_at(g.sheet), r, c);
                 }
                 if (v.t == V_ERR && !skip) {
                     free(l.v);
@@ -1077,7 +1077,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         int r = IARG(1), c = n > 2 ? IARG(2) : 1;
         if (n < 3 && g.r1 == g.r2) c = r, r = 1;
         if (r < 1 || c < 1 || g.r1 + r - 1 > g.r2 || g.c1 + c - 1 > g.c2) RET(verr("#REF!"));
-        RET(cell_val_in(B.s[g.sheet], g.r1 + r - 1, g.c1 + c - 1));
+        RET(cell_val_in(sheet_at(g.sheet), g.r1 + r - 1, g.c1 + c - 1));
     }
     if (IS("MATCH")) {
         WANT(2);
@@ -1087,7 +1087,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         int type = n > 2 ? IARG(2) : 1, best = 0, col = g.c1 == g.c2;
         int len = col ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1;
         for (int i = 0; i < len; i++) {
-            Val v = cell_val_in(B.s[g.sheet], g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
+            Val v = cell_val_in(sheet_at(g.sheet), g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
             if (v.t == V_EMPTY) continue;
             int c = cmp_vals(v, key);
             if (!type ? is_key(v, key) : c == 0) RET(vnum(i + 1));
@@ -1157,7 +1157,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         Val key = to_scalar(a[0]);
         int col = g.r2 - g.r1 >= g.c2 - g.c1, len = col ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1, best = -1;
         for (int i = 0; i < len && i < MAXR; i++) {
-            Val v = cell_val_in(B.s[g.sheet], g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
+            Val v = cell_val_in(sheet_at(g.sheet), g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
             if (v.t == key.t && cmp_vals(v, key) <= 0) best = i;
         }
         if (best < 0) RET(verr("#N/A"));
@@ -1166,7 +1166,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         int r = n > 2 ? from.r1 + (down ? best : 0) : col ? g.r1 + best : g.r2;
         int c = n > 2 ? from.c1 + (down ? 0 : best) : col ? g.c2 : g.c1 + best;
         if (r >= MAXR || c >= MAXC) RET(verr("#REF!"));
-        RET(cell_val_in(B.s[from.sheet], r, c));
+        RET(cell_val_in(sheet_at(from.sheet), r, c));
     }
     if (IS("N")) {
         WANT(1);
@@ -1214,7 +1214,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         int row = IARG(2) - 1, exact = n > 3 && to_scalar(a[3]).n == 0, best = -1;
         if (row < 0 || g.r1 + row > g.r2) RET(verr("#REF!"));
         for (int c = g.c1; c <= g.c2 && c < MAXC; c++) {
-            Val v = cell_val_in(B.s[g.sheet], g.r1, c);
+            Val v = cell_val_in(sheet_at(g.sheet), g.r1, c);
             if (v.t == V_EMPTY) continue;
             int k = cmp_vals(v, key);
             if (exact ? is_key(v, key) : k == 0) {
@@ -1223,7 +1223,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             }
             if (!exact && k < 0) best = c;
         }
-        RET(best < 0 ? verr("#N/A") : cell_val_in(B.s[g.sheet], g.r1 + row, best));
+        RET(best < 0 ? verr("#N/A") : cell_val_in(sheet_at(g.sheet), g.r1 + row, best));
     }
     /* several conditions at once: (range, criterion) pairs, all of one shape */
     if (IS("SUMIFS") || IS("COUNTIFS") || IS("AVERAGEIFS") || IS("MAXIFS") || IS("MINIFS")) {
@@ -2071,7 +2071,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                     Rng g = rng_stack[(int)v.n];
                     int w = g.c2 - g.c1 + 1, r = g.r1 + k / w, c = g.c1 + k % w;
                     if (r > g.r2 || r >= MAXR || c >= MAXC) continue;
-                    v = cell_val_in(B.s[g.sheet], r, c);
+                    v = cell_val_in(sheet_at(g.sheet), r, c);
                 }
                 if (v.t != V_NUM && v.t != V_BOOL && v.t != V_STR) continue;
                 double x = v.t == V_STR ? 0 : v.n;
@@ -2185,7 +2185,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         const Cell *c = NULL;
         if (a[0].t == V_RANGE) {
             Rng g = rng_stack[(int)a[0].n];
-            if (g.r1 < MAXR && g.c1 < MAXC) c = B.s[g.sheet]->cells[g.r1][g.c1];
+            if (g.r1 < MAXR && g.c1 < MAXC) c = sheet_at(g.sheet)->cells[g.r1][g.c1];
         }
         int is = c && c->isf && c->text;
         if (IS("ISFORMULA")) RET(vbool(is));
@@ -2499,7 +2499,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                     Rng g = rng_stack[(int)v.n];
                     int w = g.c2 - g.c1 + 1, r = g.r1 + m / w, c = g.c1 + m % w;
                     if (r > g.r2 || r >= MAXR || c >= MAXC) continue;
-                    v = cell_val_in(B.s[g.sheet], r, c);
+                    v = cell_val_in(sheet_at(g.sheet), r, c);
                     if (v.t == V_EMPTY) continue;
                 } else
                     v = to_scalar(v);
