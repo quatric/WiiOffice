@@ -123,6 +123,7 @@ enum {
     CMD_PASTE,
     CMD_EDITTEXT,
     CMD_RESHAPEMENU,
+    CMD_PAINTER,
     CMD_RESHAPE,
     CMD_SHAPEMENU
 };
@@ -1601,6 +1602,49 @@ static void new_slide(int layout)
         want_thumb = 1;
     }
 }
+/* Format Painter: one object's fill, outline and lettering, put on the next one clicked */
+static int painting;
+static Obj brush;
+static SPara brush_text;
+static int brush_has_text;
+
+static void brush_load(const Obj *o)
+{
+    brush = *o;
+    brush_has_text = 0; /* an empty shape has no lettering to pass on */
+    for (int i = 0; i < o->np && !brush_has_text && o->type != OB_TABLE; i++)
+        if (o->p[i].s && o->p[i].s[0]) {
+            brush_text = o->p[i];
+            brush_has_text = 1;
+        }
+    painting = 1;
+    ui_toast("Click another object to format it.");
+}
+
+static void brush_paint(Obj *o)
+{
+    ckpt();
+    if (o->type != OB_PIC && o->type != OB_TABLE && brush.type != OB_PIC && brush.type != OB_TABLE) {
+        int line = o->type == OB_LINE || o->type == OB_ARROW, from = brush.type == OB_LINE || brush.type == OB_ARROW;
+        if (!line && !from) o->fill = brush.fill;
+        o->line = brush.line;
+        o->linew = brush.linew;
+        o->shadow = brush.shadow;
+    }
+    if (brush_has_text && o->type != OB_TABLE) {
+        for (int i = 0; i < o->np; i++) {
+            SPara *p = &o->p[i];
+            p->flags = brush_text.flags;
+            p->size2 = brush_text.size2;
+            p->color = brush_text.color;
+            p->font = brush_text.font;
+            p->align = brush_text.align;
+        }
+        o->valign = brush.valign;
+    }
+    want_thumb = 1;
+}
+
 static int closed_shape(int t)
 {
     return t != OB_TEXT && t != OB_LINE && t != OB_ARROW && t != OB_PIC && t != OB_TABLE;
@@ -2029,6 +2073,12 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < (int)(sizeof shape_types / sizeof shape_types[0]); i++)
             ui_popup_add(shape_names[i], CMD_SHAPE, i, 0xFFFFFFFF, 0);
+        break;
+    case CMD_PAINTER:
+        if (painting)
+            painting = 0;
+        else if (o)
+            brush_load(o);
         break;
     case CMD_RESHAPEMENU:
         ui_popup_open(px_, py_);
@@ -2498,11 +2548,12 @@ static void ribbon_draw(void)
         gfx_text(0, 10, "Weight", x + 28, y + 32, C_TEXT);
         if (ui_btn(x + 80, y + 19, 24, 18, "+", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, 1);
         if (ui_btn(x + 122, y, 54, 18, "Shadow", 0, 10, so && so->shadow, so != NULL)) do_cmd(CMD_SHADOW, 0);
-        if (ui_btn(x, y + 38, 118, 18, "Change Shape v", 0, 10, 0, so && closed_shape(so->type))) {
+        if (ui_btn(x, y + 38, 62, 18, "Reshape v", 0, 10, 0, so && closed_shape(so->type))) {
             px_ = x;
             py_ = y + 56;
             do_cmd(CMD_RESHAPEMENU, 0);
         }
+        if (ui_btn(x + 64, y + 38, 54, 18, "Painter", 0, 10, painting, so != NULL)) do_cmd(CMD_PAINTER, 0);
         x += 180;
         ui_group_label(x0, x - x0, "Drawing");
         ui_vsep(x, y, 62);
@@ -2988,7 +3039,14 @@ static void canvas_draw_and_point(void)
             int dbl = i >= 0 && i == last_click_obj && ui.frame - last_click_frame < 25;
             last_click_frame = ui.frame;
             last_click_obj = i;
-            if (i >= 0) {
+            int painted = painting; /* this click says where the formats go, or gives up */
+            painting = 0;
+            if (painted && i >= 0) {
+                edit_obj = -1;
+                group_clear();
+                sel = i;
+                brush_paint(&s->o[i]);
+            } else if (i >= 0) {
                 Obj *o = &s->o[i];
                 if (i == edit_obj) { /* caret placement */
                     int pa, ix;
@@ -3280,6 +3338,10 @@ static void handle_key(const input_key_event *ev)
     }
     if (ui_popup_active()) {
         if (ev->code == 0x29) ui_popup_close();
+        return;
+    }
+    if (painting && ev->code == 0x29) {
+        painting = 0;
         return;
     }
     if (help_open) {
