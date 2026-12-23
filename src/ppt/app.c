@@ -157,6 +157,8 @@ enum {
     CMD_LINK,
     CMD_LINKWEB,
     CMD_TURNPIC,
+    CMD_CROPMENU,
+    CMD_CROP,
     CMD_SHAPEMENU
 };
 
@@ -2437,6 +2439,36 @@ static void export_outline(void)
     free(out);
 }
 
+/* side 0 to 3 is left, top, right, bottom as the picture is shown, and takes a twentieth more off it; 4 puts it all
+   back. The box follows, so what stays does not stretch. */
+static void crop_picture(Obj *o, int side)
+{
+    int d[4]; /* the file counts the sides before the picture is turned */
+    for (int i = 0; i < 4; i++)
+        d[i] = o->crop[(i - o->turn + 4) & 3];
+    float wide = 1 - (d[0] + d[2]) / 100000.0f, high = 1 - (d[1] + d[3]) / 100000.0f;
+    if (wide <= 0.05f || high <= 0.05f) wide = high = 1;
+    float fw = o->w / wide, fh = o->h / high; /* the box the whole picture would fill */
+    float x0 = o->x - d[0] / 100000.0f * fw, y0 = o->y - d[1] / 100000.0f * fh;
+    if (side == 4) {
+        if (!(d[0] || d[1] || d[2] || d[3])) return;
+    } else if ((side & 1 ? high : wide) < 0.15f) {
+        ui_toast("That is as far as it crops.");
+        return;
+    }
+    ckpt();
+    if (side == 4)
+        d[0] = d[1] = d[2] = d[3] = 0;
+    else
+        d[side] += 5000;
+    for (int i = 0; i < 4; i++)
+        o->crop[(i - o->turn + 4) & 3] = d[i];
+    o->x = x0 + d[0] / 100000.0f * fw, o->y = y0 + d[1] / 100000.0f * fh;
+    o->w = fw * (1 - (d[0] + d[2]) / 100000.0f), o->h = fh * (1 - (d[1] + d[3]) / 100000.0f);
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
 static void do_cmd(int cmd, int arg)
 {
     Obj *o = SO();
@@ -3054,6 +3086,7 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add("Cut object", CMD_CUTOBJ, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Copy object", CMD_COPY, 0, 0xFFFFFFFF, 0);
             if (SO()->type == OB_PIC) ui_popup_add("Rotate picture", CMD_TURNPIC, 0, 0xFFFFFFFF, 0);
+            if (SO()->type == OB_PIC) ui_popup_add("Crop picture...", CMD_CROPMENU, 0, 0xFFFFFFFF, 0);
             if (SO()->type != OB_TABLE) ui_popup_add("On click in the show...", CMD_LINKMENU, 0, 0xFFFFFFFF, 0);
         }
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
@@ -3084,6 +3117,17 @@ static void do_cmd(int cmd, int arg)
             deck_modified = 1;
             ui_toast(arg ? "A click on it in the slide show goes there." : "Clicks on it just move on.");
         }
+        break;
+    case CMD_CROPMENU: {
+        static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",
+                                           "Show it all again"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 5; i++)
+            ui_popup_add(how[i], CMD_CROP, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_CROP:
+        if (o && SO()->type == OB_PIC) crop_picture(SO(), arg);
         break;
     case CMD_TURNPIC:
         if (o && o->type == OB_PIC) {
