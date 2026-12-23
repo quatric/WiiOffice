@@ -146,8 +146,11 @@ static int show_num, show_blank;     /* slide number being typed; 1 black, 2 whi
 #define INK_MAX 1500
 static struct {
     s16 x, y;
-    u8 start;
+    u8 start, col; /* first point of a stroke, and which pen drew it */
 } ink[INK_MAX];
+#define NPENS 4
+static const u32 pens[NPENS] = {0xE61E1E, 0xFFD400, 0x2FBF4A, 0x2E86FF}; /* red, yellow, green, blue */
+static int pen_col;
 static int ink_n, ink_slide = -1, pen_on, pen_down, auto_on, auto_t;
 static int show_over; /* past the last slide, waiting to be closed */
 
@@ -208,6 +211,7 @@ static const HelpRow help_rows[] = {
     {"B / W", "Black, white screen"},
     {"S", "Show speaker notes"},
     {"D or remote 2", "Draw with the pen"},
+    {"C", "Change the pen colour"},
     {"E", "Erase the drawing"},
     {"A", "Advance by itself"},
     {"Home / End", "First, last slide"},
@@ -3989,6 +3993,7 @@ static void ink_draw(void)
         int x = (int)ui.mx, y = (int)ui.my;
         if (!pen_down || x != ink[ink_n - 1].x || y != ink[ink_n - 1].y) {
             ink[ink_n].x = x, ink[ink_n].y = y, ink[ink_n].start = !pen_down;
+            ink[ink_n].col = pen_col;
             ink_n++;
         }
         pen_down = 1;
@@ -3998,7 +4003,7 @@ static void ink_draw(void)
         if (!ink[i].start)
             for (int k = 0; k < 9; k++)
                 gfx_line(ink[i - 1].x + k % 3 - 1, ink[i - 1].y + k / 3 - 1, ink[i].x + k % 3 - 1, ink[i].y + k / 3 - 1,
-                         RGB(230, 30, 30));
+                         (pens[ink[i].col] << 8) | 255);
 }
 
 static void show_slide(int i, float dx)
@@ -4111,8 +4116,8 @@ static void show_run(void)
         show_t = 0;
     }
     if (pen_on || auto_on) {
-        const char *m = pen_on ? "Pen: hold A to draw, E erases" : "Auto";
-        gfx_text(0, 11, m, 10, 16, RGB(230, 60, 60));
+        const char *m = pen_on ? "Pen: hold A to draw, C colour, E erases" : "Auto";
+        gfx_text(0, 11, m, 10, 16, pen_on ? (pens[pen_col] << 8) | 255 : RGB(230, 60, 60));
     }
     if (show_over) {
         static const char *const end = "End of slide show. Press A or click to exit.";
@@ -4155,6 +4160,10 @@ static void show_input(void)
             }
             if (ev.ch == 'd' || ev.ch == 'D') {
                 pen_on = !pen_on;
+                continue;
+            }
+            if (ev.ch == 'c' || ev.ch == 'C') {
+                pen_col = (pen_col + 1) % NPENS;
                 continue;
             }
             if (ev.ch == 'e' || ev.ch == 'E') {
