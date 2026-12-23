@@ -624,6 +624,8 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "printOptions")) {
         const char *grid = attr(a, "gridLines");
         x->sh->grid_print = grid && (grid[0] == '1' || grid[0] == 't');
+        const char *heads = attr(a, "headings");
+        x->sh->head_print = heads && (heads[0] == '1' || heads[0] == 't');
     } else if (!strcmp(l, "pageSetup")) {
         const char *notes = attr(a, "cellComments");
         x->sh->note_print = notes && !strcmp(notes, "atEnd");
@@ -2125,7 +2127,12 @@ int xlsx_save(const char *path)
             }
             buf_s(&sx, "</hyperlinks>");
         }
-        if (sh->grid_print) buf_s(&sx, "<printOptions gridLines=\"1\"/>");
+        if (sh->grid_print || sh->head_print) {
+            buf_s(&sx, "<printOptions");
+            if (sh->head_print) buf_s(&sx, " headings=\"1\"");
+            if (sh->grid_print) buf_s(&sx, " gridLines=\"1\"");
+            buf_s(&sx, "/>");
+        }
         buf_s(&sx,
               "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
         if (sh->turned || sh->fit || sh->note_print) {
