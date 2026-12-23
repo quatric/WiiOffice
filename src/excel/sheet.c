@@ -1319,6 +1319,10 @@ static Val call_fn(const char *name, Val *a, int n)
         NEED(1);
         return vbool(to_scalar(a[0]).t == V_EMPTY);
     }
+    if (!strcasecmp(name, "ISNONTEXT")) {
+        NEED(1);
+        return vbool(to_scalar(a[0]).t != V_STR);
+    }
     if (!strcasecmp(name, "ISTEXT")) {
         NEED(1);
         return vbool(to_scalar(a[0]).t == V_STR);

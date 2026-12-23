@@ -1002,11 +1002,11 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         t[k] = 0;
         RET(vstr(t));
     }
-    if (IS("DEC2BIN") || IS("DEC2HEX")) {
+    if (IS("DEC2BIN") || IS("DEC2HEX") || IS("DEC2OCT")) {
         WANT(1);
         double x = floor(ARG(0));
-        if (e || x < 0 || x > (IS("DEC2BIN") ? 511 : 4294967295.0)) RET(verr("#NUM!"));
-        unsigned v = (unsigned)x, base = IS("DEC2BIN") ? 2 : 16;
+        if (e || x < 0 || x > (IS("DEC2BIN") ? 511 : IS("DEC2OCT") ? 536870911.0 : 4294967295.0)) RET(verr("#NUM!"));
+        unsigned v = (unsigned)x, base = IS("DEC2BIN") ? 2 : IS("DEC2OCT") ? 8 : 16;
         char rev[40];
         int k = 0, len = 0;
         do
@@ -1019,12 +1019,12 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         t[len] = 0;
         RET(vstr(t));
     }
-    if (IS("BIN2DEC") || IS("HEX2DEC")) {
+    if (IS("BIN2DEC") || IS("HEX2DEC") || IS("OCT2DEC")) {
         WANT(1);
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
         char *end;
-        unsigned long long x = strtoull(t, &end, IS("BIN2DEC") ? 2 : 16);
+        unsigned long long x = strtoull(t, &end, IS("BIN2DEC") ? 2 : IS("OCT2DEC") ? 8 : 16);
         if (*end || strlen(t) > 10) RET(verr("#NUM!"));
         RET(vnum((double)x));
     }
@@ -1102,17 +1102,74 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (f.n < 2 || !f.sxx) RET(verr("#DIV/0!"));
         NUMRET(f.my + f.sxy / f.sxx * (x - f.mx));
     }
-    if (IS("MAXA")) {
+    if (IS("MAXA") || IS("MINA")) { /* TRUE counts as 1 and text as 0 */
         double best = 0;
         int any = 0;
         for (int i = 0; i < n; i++)
             for (int k = 0; k < size_of(a[i]); k++) {
-                double x;
-                if (!num_at(a[i], k, &x)) continue;
-                if (!any || x > best) best = x;
+                Val v = a[i];
+                if (v.t == V_RANGE) {
+                    Rng g = rng_stack[(int)v.n];
+                    int w = g.c2 - g.c1 + 1, r = g.r1 + k / w, c = g.c1 + k % w;
+                    if (r > g.r2 || r >= MAXR || c >= MAXC) continue;
+                    v = cell_val_in(B.s[g.sheet], r, c);
+                }
+                if (v.t != V_NUM && v.t != V_BOOL && v.t != V_STR) continue;
+                double x = v.t == V_STR ? 0 : v.n;
+                if (!any || (IS("MINA") ? x < best : x > best)) best = x;
                 any = 1;
             }
         RET(vnum(best));
+    }
+    if (IS("SUMX2MY2") || IS("SUMX2PY2") || IS("SUMXMY2")) {
+        WANT(2);
+        int cells = size_of(a[0]);
+        if (cells != size_of(a[1])) RET(verr("#N/A"));
+        double sum = 0, x, y;
+        for (int k = 0; k < cells; k++) {
+            if (!num_at(a[0], k, &x) || !num_at(a[1], k, &y)) continue;
+            sum += IS("SUMXMY2") ? (x - y) * (x - y) : IS("SUMX2MY2") ? x * x - y * y : x * x + y * y;
+        }
+        RET(vnum(sum));
+    }
+    if (IS("YEARFRAC")) {
+        WANT(2);
+        double from = floor(ARG(0)), to = floor(ARG(1));
+        int basis = n > 2 ? (int)ARG(2) : 0;
+        if (e || from < 0 || to < 0 || basis < 0 || basis > 4) RET(verr("#NUM!"));
+        if (from > to) {
+            double swap = from;
+            from = to, to = swap;
+        }
+        int y1, m1, d1, y2, m2, d2;
+        serial_ymd(from, &y1, &m1, &d1);
+        serial_ymd(to, &y2, &m2, &d2);
+        if (basis == 2 || basis == 3) RET(vnum((to - from) / (basis == 2 ? 360 : 365)));
+        if (basis == 0 || basis == 4) { /* months of 30 days */
+            if (basis == 0) {
+                int feb1 = m1 == 2 && ymd_serial(y1, 3, 1) - 1 == from;
+                if (feb1 && m2 == 2 && ymd_serial(y2, 3, 1) - 1 == to) d2 = 30;
+                if (feb1) d1 = 30;
+                if (d2 == 31 && d1 >= 30) d2 = 30;
+                if (d1 == 31) d1 = 30;
+            } else {
+                if (d1 == 31) d1 = 30;
+                if (d2 == 31) d2 = 30;
+            }
+            RET(vnum(((y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1) / 360.0));
+        }
+        double year;
+        if (y1 == y2 || (y2 == y1 + 1 && (m2 < m1 || (m2 == m1 && d2 <= d1)))) {
+            year = 365; /* 366 when a 29 February falls within */
+            for (int y = y1; y <= y2; y++) {
+                if (!(y % 4 == 0 && (y % 100 || y % 400 == 0))) continue;
+                double leap = ymd_serial(y, 2, 29);
+                if (leap >= from && leap <= to) year = 366;
+            }
+            if (y1 == y2 && y1 % 4 == 0 && (y1 % 100 || y1 % 400 == 0)) year = 366;
+        } else
+            year = (ymd_serial(y2 + 1, 1, 1) - ymd_serial(y1, 1, 1)) / (y2 - y1 + 1);
+        RET(vnum((to - from) / year));
     }
     if (IS("MULTINOMIAL")) {
         Nums l = nums_of(a, 0, n);
