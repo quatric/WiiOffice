@@ -2230,32 +2230,6 @@ static void do_fill(int down)
 
 static int cell_nonempty(int r, int c);
 
-/* the source block picked up and put down with its top left at r0, c0 */
-static void move_block(int r0, int c0)
-{
-    Sheet *sh = SH();
-    int h = fill_r2 - fill_r1 + 1, w = fill_c2 - fill_c1 + 1;
-    Cell **held = calloc((size_t)h * w, sizeof *held);
-    if (!held) return;
-    ckpt();
-    for (int i = 0; i < h; i++)
-        for (int j = 0; j < w; j++) {
-            held[i * w + j] = sh->cells[fill_r1 + i][fill_c1 + j];
-            sh->cells[fill_r1 + i][fill_c1 + j] = NULL;
-        }
-    for (int i = 0; i < h; i++)
-        for (int j = 0; j < w; j++) {
-            if (sh->cells[r0 + i][c0 + j]) { /* what was there is written over */
-                sheet_set_style(sh, r0 + i, c0 + j, 0);
-                sheet_clear_cell(sh, r0 + i, c0 + j);
-            }
-            sh->cells[r0 + i][c0 + j] = held[i * w + j];
-        }
-    free(held);
-    sheet_extent(sh);
-    book_touch();
-}
-
 static const char *const fill_days[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
 static const char *const fill_months[] = {"January", "February", "March",     "April",   "May",      "June",
                                           "July",    "August",   "September", "October", "November", "December"};
@@ -4495,7 +4469,9 @@ static void grid_pointer(void)
             if (drag == D_FILL) fill_to(rmin(), rmax(), cmin(), cmax());
             if (drag == D_MOVE) {
                 if (move_r != fill_r1 || move_c != fill_c1) {
-                    move_block(move_r, move_c);
+                    ckpt();
+                    sheet_move(SH(), fill_r1, fill_c1, fill_r2, fill_c2, move_r, move_c);
+                    book_touch();
                     sr = move_r, sc = move_c;
                     ar = move_r + fill_r2 - fill_r1, ac = move_c + fill_c2 - fill_c1;
                 } else if (grab_r >= 0 && grab_c >= 0) /* not dragged: an ordinary click */
