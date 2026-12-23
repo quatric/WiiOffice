@@ -195,6 +195,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Backspace / Delete", "Delete a word of slide text"},
     {"Ctrl+N / O / S", "New, open, save"},
     {"F12", "Save as"},
+    {"Ctrl+P", "Export PDF"},
+    {"Ctrl+K", "Web address of an object"},
     {"Up / Down, Enter", "Pick a file (Open)"},
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste object"},
@@ -4604,6 +4606,12 @@ static void handle_key(const input_key_event *ev)
             return;
         }
         switch (c) {
+        case 'p': /* Office prints here; the Wii makes a PDF */
+            do_cmd(CMD_PDF, 0);
+            return;
+        case 'k': /* the picked object's web address */
+            do_cmd(CMD_LINKWEB, 0);
+            return;
         case 'x':
             do_cmd(shift ? CMD_STRIKE : CMD_CUTOBJ, 0);
             return;

@@ -766,6 +766,8 @@ static int help_open, help_page, help_frame;
 static const HelpRow help_rows[] = {
     {"Ctrl+N / O / S", "New, open, save"},
     {"F12", "Save as"},
+    {"Ctrl+P", "Export PDF"},
+    {"Ctrl+K", "Link"},
     {"Up / Down, Enter", "Pick a file (Open)"},
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
@@ -7038,6 +7040,13 @@ static void handle_key(const input_key_event *ev)
             return;
         }
         switch (c) {
+        case 'p': /* Office prints here; the Wii makes a PDF */
+            do_cmd(CMD_PDF, 0);
+            return;
+        case 'k':
+            px_ = 200, py_ = 120;
+            do_cmd(CMD_LINK, 0);
+            return;
         case 'e':
             do_cmd(CMD_FLASH, 0);
             return;

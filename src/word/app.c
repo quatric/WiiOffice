@@ -604,6 +604,7 @@ static Fmt paint;
 static const HelpRow help_rows[] = {
     {"Ctrl+N / O / S", "New, open, save"},
     {"F12", "Save as"},
+    {"Ctrl+P", "Export PDF"},
     {"Up / Down, Enter", "Pick a file (Open)"},
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
@@ -2802,6 +2803,9 @@ static void handle_key(const input_key_event *ev)
             }
         }
         switch (c) {
+        case 'p': /* Office prints here; the Wii makes a PDF */
+            do_cmd(CMD_PDF, 0);
+            return;
         case ' ':
             if (ev->mods & INPUT_MOD_SHIFT)
                 do_cmd(CMD_SYMBOL, 0xA0); /* a space the line won't break at */
