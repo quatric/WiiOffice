@@ -34,8 +34,8 @@ typedef struct {
     u8 border;
     u8 size;   /* points; 0 is the usual 11 */
     u8 valign; /* 0 bottom, 1 top, 2 middle */
-    u8 pad;
-} CStyle; /* colors 0xRRGGBB; color 0 = auto */
+    u8 indent; /* steps in from the side the text is aligned to */
+} CStyle;      /* colors 0xRRGGBB; color 0 = auto */
 enum { BD_L = 1, BD_T = 2, BD_R = 4, BD_B = 8, BD_ALL = 15 };
 
 typedef struct {

@@ -235,7 +235,7 @@ typedef struct {
 } XFont;
 typedef struct {
     int numfmt, font, fill, border;
-    u8 align, wrap, valign;
+    u8 align, wrap, valign, indent;
 } XXf;
 typedef struct {
     XFont fonts[128];
@@ -342,6 +342,8 @@ static void st_start(void *ud, const char *el, const char **a)
                                               : 0;
         if (w && (!strcmp(w, "1") || !strcmp(w, "true"))) x->wrap = 1;
         const char *vt = attr(a, "vertical");
+        const char *in = attr(a, "indent");
+        if (in) x->indent = atoi(in) > 0 ? (atoi(in) > 15 ? 15 : atoi(in)) : 0;
         if (vt) x->valign = !strcmp(vt, "top") ? 1 : !strcmp(vt, "center") ? 2 : 0;
     }
 }
@@ -1166,6 +1168,7 @@ int xlsx_load(const char *path)
             if (x->wrap) cs.flags |= S_WRAP;
             cs.align = x->align;
             cs.valign = x->valign;
+            cs.indent = x->indent;
             cs.numfmt = map_numfmt(st, x->numfmt);
             xf2style[i] = style_intern(cs);
         }
@@ -1455,9 +1458,11 @@ int xlsx_save(const char *path)
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
             nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, any_border ? s.border & BD_ALL : 0);
-        if (s.align || s.valign || (s.flags & S_WRAP)) {
+        if (s.align || s.valign || s.indent || (s.flags & S_WRAP)) {
             buf_s(&stx, "<alignment");
-            if (s.align) buf_f(&stx, " horizontal=\"%s\"", al[s.align & 3]);
+            if (s.align || s.indent) /* an indent has to say which side it is from */
+                buf_f(&stx, " horizontal=\"%s\"", al[s.align ? s.align & 3 : AL_LEFT]);
+            if (s.indent) buf_f(&stx, " indent=\"%d\"", s.indent);
             if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
             if (s.valign) buf_s(&stx, s.valign == 1 ? " vertical=\"top\"" : " vertical=\"center\"");
             buf_s(&stx, "/>");

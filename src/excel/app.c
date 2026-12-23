@@ -65,6 +65,7 @@ enum {
     CMD_BORDER,
     CMD_ALIGN,
     CMD_WRAP,
+    CMD_INDENT,
     CMD_NUMFMT,
     CMD_NUMMENU,
     CMD_DEC,
@@ -722,7 +723,7 @@ static void autofit_cols(int from, int to)
             cell_display(sh, r, c, t, sizeof t);
             CStyle st = style_get(sh->cells[r][c]->style);
             int px = st.size ? (14 * st.size + 5) / 11 : 14; /* as cells are drawn */
-            float tw = gfx_text_w(FACE(0, st.flags & S_B ? 1 : 0, 0), px, t) + 10;
+            float tw = gfx_text_w(FACE(0, st.flags & S_B ? 1 : 0, 0), px, t) + 10 + st.indent * 9;
             if (tw > w) w = tw;
         }
         if (w > 0) sh->colw[c] = w < 30 ? 30 : w > 400 ? 400 : w;
@@ -1938,6 +1939,13 @@ static void grow_text(int dir)
 static void st_align(CStyle *s, int a)
 {
     s->align = a;
+    if (a == AL_CENTER) s->indent = 0;
+}
+static void st_indent(CStyle *s, int by)
+{
+    int to = s->indent + by;
+    s->indent = to < 0 ? 0 : to > 15 ? 15 : to;
+    if (s->indent && s->align == AL_CENTER) s->align = AL_LEFT;
 }
 
 static void merge_cells(void)
@@ -2396,6 +2404,9 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_ALIGN:
         apply_style(st_align, arg, 0);
+        break;
+    case CMD_INDENT:
+        apply_style(st_indent, arg, 0);
         break;
     case CMD_NUMFMT:
         apply_style(st_numfmt, arg, 0);
@@ -3015,7 +3026,9 @@ static void ribbon_draw(void)
         (void)al;
         if (ui_btn(x, y + 28, 40, 24, "Wrap", 0, 10, cs.flags & S_WRAP, 1)) do_cmd(CMD_WRAP, 0);
         if (ui_btn(x + 41, y + 28, 40, 24, "Merge", 0, 10, merge_at(ar, ac) != NULL, 1)) do_cmd(CMD_MERGE, 0);
-        if (ui_btn(x + 84, y, 46, 52,
+        if (ui_btn(x + 84, y + 28, 22, 24, "<", 0, 11, 0, cs.indent > 0)) do_cmd(CMD_INDENT, -1);
+        if (ui_btn(x + 108, y + 28, 22, 24, ">", 0, 11, cs.indent > 0, 1)) do_cmd(CMD_INDENT, 1);
+        if (ui_btn(x + 84, y, 46, 24,
                    cs.valign == 1   ? "Top"
                    : cs.valign == 2 ? "Middle"
                                     : "Bottom",
@@ -3658,8 +3671,12 @@ static void draw_grid(void)
                     int face = FACE(0, st.flags & S_B, st.flags & S_I);
                     float tw = gfx_text_w(face, spx, t);
                     int num = v.t == V_NUM, err = v.t == V_ERR;
-                    int al = st.align ? st.align : (num ? AL_RIGHT : (err || v.t == V_BOOL) ? AL_CENTER : AL_LEFT);
-                    float cx = x + 3, clipw = w;
+                    int al = st.align    ? st.align
+                             : st.indent ? AL_LEFT
+                                         : (num                      ? AL_RIGHT
+                                            : (err || v.t == V_BOOL) ? AL_CENTER
+                                                                     : AL_LEFT);
+                    float in = st.indent * 9.0f, cx = x + 3 + in, clipw = w;
                     if (num && tw > w - 4 && st.numfmt == NF_GENERAL) {
                         for (int digits = 9; digits >= 1 && tw > w - 4; digits--) {
                             snprintf(t, sizeof t, "%.*g", digits, v.n);
@@ -3671,12 +3688,12 @@ static void draw_grid(void)
                         tw = gfx_text_w(face, spx, t);
                     }
                     if (al == AL_RIGHT)
-                        cx = x + w - 3 - tw;
+                        cx = x + w - 3 - tw - in;
                     else if (al == AL_CENTER)
                         cx = x + (w - tw) / 2;
                     else if (!(st.flags & S_WRAP)) {
                         int cc = c + 1;
-                        while (tw > clipw - 6 && cc <= lastc && !sh->cells[r][cc]) {
+                        while (tw + in > clipw - 6 && cc <= lastc && !sh->cells[r][cc]) {
                             clipw += cw(cc);
                             cc++;
                         }
@@ -3727,7 +3744,9 @@ static void draw_grid(void)
         const int spx = cell_px(&st, fpx);
         int face = FACE(0, st.flags & S_B, st.flags & S_I);
         float tw = gfx_text_w(face, spx, t);
-        float tx = st.align == AL_CENTER ? mx0 + (mw - tw) / 2 : st.align == AL_RIGHT ? mx0 + mw - 3 - tw : mx0 + 3;
+        float tx = st.align == AL_CENTER  ? mx0 + (mw - tw) / 2
+                   : st.align == AL_RIGHT ? mx0 + mw - 3 - tw - st.indent * 9.0f
+                                          : mx0 + 3 + st.indent * 9.0f;
         gfx_clip(fmaxf(mx0, gx0), my0, fminf(mw, gx0 + gw - mx0), mh);
         gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f,
                  st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
