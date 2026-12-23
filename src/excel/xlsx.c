@@ -499,6 +499,7 @@ typedef struct {
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
     int in_band;    /* 1 reading the page header, 2 the footer */
+    int in_filter;  /* inside autoFilter; 2 once its choices proved too long to keep */
     int in_breaks;  /* 1 reading the row page breaks, 2 the column ones */
     int in_list;    /* the choices of a drop-down list */
     int limits;     /* the validation being read holds numbers between two */
@@ -522,6 +523,31 @@ typedef struct {
     char drawing_rid[16];
     int in_cols;
 } SX;
+
+/* the elements that say what a filter has picked */
+static int filter_part(const char *l)
+{
+    static const char *const parts[] = {"filterColumn", "filters",       "filter", "customFilters",
+                                        "customFilter", "dynamicFilter", "top10",  "dateGroupItem"};
+    for (int i = 0; i < (int)(sizeof parts / sizeof parts[0]); i++)
+        if (!strcmp(l, parts[i])) return 1;
+    return 0;
+}
+
+/* all of the choices or none of them: half a list would hide the wrong rows */
+static void filter_keep(SX *x, Buf *v)
+{
+    char *to = x->sh->fcrit;
+    size_t have = strlen(to);
+    if (x->in_filter == 1 && !v->bad && have + v->n < sizeof x->sh->fcrit) {
+        memcpy(to + have, v->b, v->n);
+        to[have + v->n] = 0;
+    } else {
+        x->in_filter = 2;
+        to[0] = 0;
+    }
+    free(v->b);
+}
 
 static void sx_start(void *ud, const char *el, const char **a)
 {
@@ -644,7 +670,22 @@ static void sx_start(void *ud, const char *el, const char **a)
             }
             have += n;
         }
+    } else if (x->in_filter && filter_part(l)) {
+        Buf v = {0};
+        buf_f(&v, "<%s", l);
+        for (int i = 0; a[i] && a[i + 1]; i += 2) {
+            buf_f(&v, " %s=\"", a[i]);
+            buf_esc(&v, a[i + 1], strlen(a[i + 1]));
+            buf_s(&v, "\"");
+        }
+        buf_s(&v, ">");
+        filter_keep(x, &v);
+    } else if (x->in_filter && (!strcmp(l, "colorFilter") || !strcmp(l, "iconFilter"))) {
+        x->in_filter = 2; /* these lean on styles that are not kept */
+        x->sh->fcrit[0] = 0;
     } else if (!strcmp(l, "autoFilter")) {
+        x->in_filter = 1;
+        x->sh->fcrit[0] = 0;
         const char *ref = attr(a, "ref"), *colon = ref ? strchr(ref, ':') : NULL;
         char first[12];
         int r1, c1, r2, c2;
@@ -797,6 +838,12 @@ static void sx_end(void *ud, const char *el)
             snprintf(x->list.items, sizeof x->list.items, "=%s", f);
         if (x->list.items[0] && x->sh->nlists < MAXLISTS) x->sh->lists[x->sh->nlists++] = x->list;
         x->list.r1 = -1;
+    } else if (x->in_filter && !strcmp(l, "autoFilter")) {
+        x->in_filter = 0;
+    } else if (x->in_filter && filter_part(l)) {
+        Buf v = {0};
+        buf_f(&v, "</%s>", l);
+        filter_keep(x, &v);
     } else if (x->in_band && (!strcmp(l, "oddHeader") || !strcmp(l, "oddFooter"))) {
         char *to = x->in_band == 1 ? x->sh->head : x->sh->foot;
         snprintf(to, sizeof x->sh->head, "%.*s", (int)x->cf.n, x->cf.b ? (char *)x->cf.b : "");
@@ -2081,7 +2128,7 @@ int xlsx_save(const char *path)
             char p1[12], p2[12];
             ref_str(m->r1, m->c1, p1);
             ref_str(m->r2, m->c2, p2);
-            buf_f(&sx, "<autoFilter ref=\"%s:%s\"/>", p1, p2);
+            buf_f(&sx, "<autoFilter ref=\"%s:%s\">%s</autoFilter>", p1, p2, sh->fcrit);
         }
         if (sh->nmerge) {
             buf_f(&sx, "<mergeCells count=\"%d\">", sh->nmerge);

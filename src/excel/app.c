@@ -2003,6 +2003,7 @@ static void duplicate_sheet(void)
     to->paper = from->paper;
     to->afilter[0] = from->afilter[0], to->nafilter = from->nafilter;
     memcpy(to->protect, from->protect, sizeof to->protect);
+    memcpy(to->fcrit, from->fcrit, sizeof to->fcrit);
     memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
@@ -2197,6 +2198,36 @@ static void filter_menu(void)
     }
 }
 
+/* puts the choice where saving the workbook will find it */
+static void keep_filter(Sheet *sh, int which)
+{
+    Merge *m = &sh->afilter[0];
+    if (!sh->nafilter || filter_col < m->c1 || filter_col > m->c2 || m->r1 != filter_head) {
+        if (which < 0) return;
+        int c1 = filter_col, c2 = filter_col; /* the run of headings this one stands in */
+        while (c1 > 0 && sheet_cell(sh, filter_head, c1 - 1, 0))
+            c1--;
+        while (c2 < MAXC - 1 && sheet_cell(sh, filter_head, c2 + 1, 0))
+            c2++;
+        *m = (Merge){filter_head, c1, sh->maxr < MAXR ? sh->maxr : MAXR - 1, c2};
+        sh->nafilter = 1;
+    }
+    sh->fcrit[0] = 0;
+    if (which < 0) return;
+    char val[260];
+    int n = 0;
+    for (const char *t = filter_vals[which]; *t && n < (int)sizeof val - 8; t++) {
+        const char *as = *t == '&' ? "&amp;" : *t == '<' ? "&lt;" : *t == '>' ? "&gt;" : *t == '"' ? "&quot;" : NULL;
+        if (as)
+            n += snprintf(val + n, sizeof val - n, "%s", as);
+        else
+            val[n++] = *t;
+    }
+    snprintf(sh->fcrit, sizeof sh->fcrit,
+             "<filterColumn colId=\"%d\"><filters><filter val=\"%.*s\"></filter></filters></filterColumn>",
+             filter_col - m->c1, n, val);
+}
+
 /* only the rows holding that value stay in sight; -1 brings them all back */
 static void filter_apply(int which)
 {
@@ -2214,6 +2245,7 @@ static void filter_apply(int which)
         else if (sh->rowh[r] <= 0)
             sh->rowh[r] = DEF_ROWH;
     }
+    keep_filter(sh, which);
     ar = sr = filter_head;
     ac = sc = filter_col;
     top_row = FR;

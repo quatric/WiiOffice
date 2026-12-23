@@ -3421,6 +3421,7 @@ static void shift_extras(Sheet *sh, int is_row, int at, int by)
     }
     if (sh->nafilter) {
         Merge m = sh->afilter[0];
+        if (!is_row && at <= m.c2) sh->fcrit[0] = 0; /* it counts columns from the range's left edge */
         if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by))
             sh->afilter[0] = m;
         else
@@ -3996,6 +3997,7 @@ typedef struct {
     Merge afilter[1];
     int nafilter;
     char protect[512];
+    char fcrit[1024];
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4053,6 +4055,7 @@ BookSnap *book_snap(void)
         d->paper = sh->paper;
         d->afilter[0] = sh->afilter[0], d->nafilter = sh->nafilter;
         memcpy(d->protect, sh->protect, sizeof d->protect);
+        memcpy(d->fcrit, sh->fcrit, sizeof d->fcrit);
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
@@ -4121,6 +4124,7 @@ void book_snap_restore(BookSnap *b)
         sh->paper = d->paper;
         sh->afilter[0] = d->afilter[0], sh->nafilter = d->nafilter;
         memcpy(sh->protect, d->protect, sizeof sh->protect);
+        memcpy(sh->fcrit, d->fcrit, sizeof sh->fcrit);
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;

@@ -152,6 +152,7 @@ typedef struct {
     Merge afilter[1];              /* the range a file puts filter arrows on */
     int nafilter;
     char protect[512]; /* how a file protects the sheet, written back as it was; not enforced here */
+    char fcrit[1024];  /* what the filter arrows have picked, as the file words it */
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
