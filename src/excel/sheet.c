@@ -3671,6 +3671,8 @@ void sheet_insert(Sheet *sh, int is_row, int at)
         }
         memmove(sh->rbreak + at + 1, sh->rbreak + at, MAXR - 1 - at);
         sh->rbreak[at] = 0;
+        memmove(sh->rlevel + at + 1, sh->rlevel + at, MAXR - 1 - at);
+        sh->rlevel[at] = at && at + 1 < MAXR && sh->rlevel[at - 1] && sh->rlevel[at + 1] ? sh->rlevel[at - 1] : 0;
         memset(sh->cells[at], 0, sizeof sh->cells[at]);
         sh->rowh[at] = DEF_ROWH;
     } else {
@@ -3685,6 +3687,8 @@ void sheet_insert(Sheet *sh, int is_row, int at)
         sh->colw[at] = DEF_COLW;
         memmove(sh->cbreak + at + 1, sh->cbreak + at, MAXC - 1 - at);
         sh->cbreak[at] = 0;
+        memmove(sh->clevel + at + 1, sh->clevel + at, MAXC - 1 - at);
+        sh->clevel[at] = at && at + 1 < MAXC && sh->clevel[at - 1] && sh->clevel[at + 1] ? sh->clevel[at - 1] : 0;
     }
     adjust_for_insert(si, is_row, at, 1);
     shift_extras(sh, is_row, at, 1);
@@ -3709,6 +3713,8 @@ void sheet_delete(Sheet *sh, int is_row, int at)
         sh->rowh[MAXR - 1] = DEF_ROWH;
         memmove(sh->rbreak + at, sh->rbreak + at + 1, MAXR - 1 - at);
         sh->rbreak[MAXR - 1] = 0;
+        memmove(sh->rlevel + at, sh->rlevel + at + 1, MAXR - 1 - at);
+        sh->rlevel[MAXR - 1] = 0;
     } else {
         for (int r = 0; r < MAXR; r++) {
             cell_free(sh->cells[r][at]);
@@ -3721,6 +3727,8 @@ void sheet_delete(Sheet *sh, int is_row, int at)
         sh->colw[MAXC - 1] = DEF_COLW;
         memmove(sh->cbreak + at, sh->cbreak + at + 1, MAXC - 1 - at);
         sh->cbreak[MAXC - 1] = 0;
+        memmove(sh->clevel + at, sh->clevel + at + 1, MAXC - 1 - at);
+        sh->clevel[MAXC - 1] = 0;
     }
     adjust_for_insert(si, is_row, at, -1);
     shift_extras(sh, is_row, at, -1);
@@ -3993,6 +4001,7 @@ typedef struct {
     float marg[4];
     char head[256], foot[256];
     u8 rbreak[MAXR], cbreak[MAXC];
+    u8 rlevel[MAXR], clevel[MAXC];
     u8 paper;
     Merge afilter[1];
     int nafilter;
@@ -4053,6 +4062,8 @@ BookSnap *book_snap(void)
         memcpy(d->head, sh->head, sizeof d->head);
         memcpy(d->rbreak, sh->rbreak, sizeof d->rbreak);
         memcpy(d->cbreak, sh->cbreak, sizeof d->cbreak);
+        memcpy(d->rlevel, sh->rlevel, sizeof d->rlevel);
+        memcpy(d->clevel, sh->clevel, sizeof d->clevel);
         d->paper = sh->paper;
         d->afilter[0] = sh->afilter[0], d->nafilter = sh->nafilter;
         memcpy(d->protect, sh->protect, sizeof d->protect);
@@ -4124,6 +4135,8 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->head, d->head, sizeof sh->head);
         memcpy(sh->rbreak, d->rbreak, sizeof sh->rbreak);
         memcpy(sh->cbreak, d->cbreak, sizeof sh->cbreak);
+        memcpy(sh->rlevel, d->rlevel, sizeof sh->rlevel);
+        memcpy(sh->clevel, d->clevel, sizeof sh->clevel);
         sh->paper = d->paper;
         sh->afilter[0] = d->afilter[0], sh->nafilter = d->nafilter;
         memcpy(sh->protect, d->protect, sizeof sh->protect);

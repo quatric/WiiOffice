@@ -181,6 +181,8 @@ enum {
     CMD_PICK,
     CMD_FREEZE,
     CMD_AREAMENU,
+    CMD_GROUPMENU,
+    CMD_GROUP,
     CMD_AREA,
     CMD_SERIES,
     CMD_FLASH,
@@ -2001,6 +2003,8 @@ static void duplicate_sheet(void)
     memcpy(to->head, from->head, sizeof to->head);
     memcpy(to->rbreak, from->rbreak, sizeof to->rbreak);
     memcpy(to->cbreak, from->cbreak, sizeof to->cbreak);
+    memcpy(to->rlevel, from->rlevel, sizeof to->rlevel);
+    memcpy(to->clevel, from->clevel, sizeof to->clevel);
     to->paper = from->paper;
     to->afilter[0] = from->afilter[0], to->nafilter = from->nafilter;
     memcpy(to->protect, from->protect, sizeof to->protect);
@@ -3561,6 +3565,44 @@ static const char *margins_name(const Sheet *sh)
     return "Margins: from the file";
 }
 
+/* 0 group rows, 1 ungroup, 2 and 3 fold and unfold the group here, 4 group columns, 5 ungroup */
+static void group_do(int what)
+{
+    Sheet *sh = SH();
+    if (what == 2 || what == 3) {
+        int r = ar;
+        if (!sh->rlevel[r] && r + 1 < MAXR && sh->rlevel[r + 1]) r++; /* the line above or below a group */
+        if (!sh->rlevel[r] && ar > 0) r = ar - 1;
+        int deep = sh->rlevel[r], r1 = r, r2 = r;
+        if (!deep) {
+            ui_toast("Put the cursor in or beside a group of rows.");
+            return;
+        }
+        while (r1 > 0 && sh->rlevel[r1 - 1] >= deep)
+            r1--;
+        while (r2 < MAXR - 1 && sh->rlevel[r2 + 1] >= deep)
+            r2++;
+        ckpt();
+        for (int i = r1; i <= r2; i++)
+            if (what == 2)
+                sh->rowh[i] = 0;
+            else if (sh->rowh[i] <= 0)
+                sh->rowh[i] = DEF_ROWH;
+        if (what == 2) { /* the cursor cannot stay in what is folded away */
+            ar = sr = r2 < MAXR - 1 ? r2 + 1 : r1 > 0 ? r1 - 1 : 0;
+            sc = ac;
+        }
+        book_touch();
+        return;
+    }
+    int cols = what >= 4, by = what == 0 || what == 4 ? 1 : -1;
+    u8 *level = cols ? sh->clevel : sh->rlevel;
+    ckpt();
+    for (int i = cols ? cmin() : rmin(); i <= (cols ? cmax() : rmax()); i++)
+        if (by > 0 ? level[i] < 7 : level[i] > 0) level[i] += by;
+    book_touch();
+}
+
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -3934,6 +3976,17 @@ static void do_cmd(int cmd, int arg)
     case CMD_ZEROS:
         SH()->no_zero = !SH()->no_zero;
         book_touch();
+        break;
+    case CMD_GROUPMENU: {
+        static const char *const what[6] = {"Group rows",  "Ungroup rows",  "Hide detail",
+                                            "Show detail", "Group columns", "Ungroup columns"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 6; i++)
+            ui_popup_add(what[i], CMD_GROUP, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_GROUP:
+        group_do(arg);
         break;
     case CMD_HEAD:
         SH()->no_head = !SH()->no_head;
@@ -4878,7 +4931,12 @@ static void ribbon_draw(void)
         x += 4;
         x0 = x;
         if (ui_btn(x, y, 66, 52, "Summary", 0, 11, 0, 1)) do_cmd(CMD_SUMMARY, 0);
-        x += 70;
+        if (ui_btn(x + 68, y, 56, 52, "Group v", 0, 11, 0, 1)) {
+            px_ = x + 68;
+            py_ = y + 52;
+            do_cmd(CMD_GROUPMENU, 0);
+        }
+        x += 128;
         ui_group_label(x0, x - x0, "Analyze");
         ui_vsep(x, y, 62);
         x += 6;
@@ -5878,6 +5936,8 @@ static void draw_grid(void)
             int in = c >= c1 && c <= c2;
             if (in) gfx_rect(x, gy0 - HDR_H, w, HDR_H, RGB(202, 224, 210));
             gfx_line(x + w, gy0 - HDR_H, x + w, gy0, RGB(190, 190, 190));
+            for (int d = 0; d < sh->clevel[c] && d < 4 && w > 0; d++)
+                gfx_rect(x, gy0 - HDR_H + 1 + d * 3, w, 2, RGB(16, 124, 65));
             if (w > 0)
                 gfx_text(in ? FACE(0, 1, 0) : 0, 12, t, x + (w - gfx_text_w(0, 12, t)) / 2, gy0 - 5,
                          in ? RGB(23, 85, 50) : RGB(80, 80, 80));
@@ -5892,6 +5952,8 @@ static void draw_grid(void)
             int in = r >= r1 && r <= r2;
             if (in) gfx_rect(0, y, gx0, h, RGB(202, 224, 210));
             gfx_line(0, y + h, gx0, y + h, RGB(190, 190, 190));
+            for (int d = 0; d < sh->rlevel[r] && d < 4 && h > 0; d++)
+                gfx_rect(1 + d * 3, y, 2, h, RGB(16, 124, 65));
             if (h > 0)
                 gfx_text(in ? FACE(0, 1, 0) : 0, 12, t, (gx0 - gfx_text_w(0, 12, t)) / 2, y + h / 2 + 4,
                          in ? RGB(23, 85, 50) : RGB(80, 80, 80));
