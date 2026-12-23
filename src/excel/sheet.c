@@ -218,6 +218,27 @@ static int parse_time(const char *s, double *out)
     return 1;
 }
 
+/* 12/25/2026, 12/25/26 or 2026-12-25, as the day number a spreadsheet counts with */
+static int parse_date(const char *s, double *out)
+{
+    int y, m, d, used = 0;
+    if (sscanf(s, "%4d-%2d-%2d%n", &y, &m, &d, &used) != 3 || used != (int)strlen(s) || s[4] != '-') {
+        used = 0;
+        if (sscanf(s, "%2d/%2d/%4d%n", &m, &d, &y, &used) != 3 || used != (int)strlen(s)) return 0;
+        int digits = (int)strlen(strrchr(s, '/') + 1);
+        if (digits != 2 && digits != 4) return 0;
+        if (digits == 2) y += y < 30 ? 2000 : 1900;
+    }
+    static const int length[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    if (y < 1901 || y > 9999 || m < 1 || m > 12 || d < 1 || d > length[m - 1] || (m == 2 && d == 29 && !leap)) return 0;
+    long a = y - (m <= 2), era = a / 400, yoe = a - era * 400; /* days counted from a March new year */
+    long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468; /* from 1970 */
+    *out = (double)(days + 25569);
+    return 1;
+}
+
 static int parse_number(const char *s, double *out, int *pct)
 {
     char *e;
@@ -277,6 +298,15 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
             s.numfmt = NF_TIME;
             x->style = style_intern(s);
         }
+    } else if (parse_date(txt, &v)) {
+        x->type = V_NUM;
+        x->num = v;
+        if (!style_get(x->style).numfmt) {
+            CStyle s = style_get(x->style);
+            s.numfmt = NF_DATE;
+            x->style = style_intern(s);
+        }
+        if (sh->colw[c] < 84) sh->colw[c] = 84; /* wide enough to read it */
     } else if (txt[0] != '\'' && parse_number(txt, &v, &pct)) {
         x->type = V_NUM;
         x->num = v;
@@ -1670,7 +1700,12 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
     if (x->isf)
         snprintf(out, n, "=%s", x->text);
     else if (x->type == V_NUM) {
-        if (style_get(x->style).numfmt == NF_PERCENT0 || style_get(x->style).numfmt == NF_PERCENT2)
+        int nf = style_get(x->style).numfmt;
+        if ((nf == NF_DATE || nf == NF_LONGDATE) && x->num == floor(x->num) && x->num >= 367 && x->num < 2958466) {
+            int y, m, d;
+            serial_to_ymd(x->num, &y, &m, &d);
+            snprintf(out, n, "%d/%d/%d", m, d, y); /* shown, and typed back, as a date */
+        } else if (style_get(x->style).numfmt == NF_PERCENT0 || style_get(x->style).numfmt == NF_PERCENT2)
             snprintf(out, n, "%.10g%%", x->num * 100);
         else
             snprintf(out, n, "%.15g", x->num);
@@ -1678,7 +1713,7 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
         const char *t = x->text ? x->text : "";
         double d;
         int pct;
-        if (parse_number(t, &d, &pct) || t[0] == '=')
+        if (parse_number(t, &d, &pct) || parse_date(t, &d) || t[0] == '=')
             snprintf(out, n, "'%s", t);
         else
             snprintf(out, n, "%s", t);
