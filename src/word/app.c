@@ -135,6 +135,7 @@ enum {
     CMD_CROPMENU,
     CMD_ALTTEXT,
     CMD_FOOTNOTE,
+    CMD_NOTEMENU,
     CMD_CAPTION,
     CMD_TABMENU,
     CMD_TABSTOP,
@@ -1253,7 +1254,10 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_CONTENTS:
         ck(0);
-        if (!ed_insert_contents()) set_toast("Give some lines a Heading style first.");
+        if (ed_update_contents())
+            set_toast("Contents updated.");
+        else if (!ed_insert_contents())
+            set_toast("Give some lines a Heading style first.");
         want_scroll = 1;
         break;
     case CMD_JUMP:
@@ -1575,6 +1579,11 @@ static void do_cmd(int cmd, int arg)
         set_toast(arg == 3 ? "Tab stops cleared." : "Press Tab to reach the new stop.");
         break;
     }
+    case CMD_NOTEMENU:
+        popup_close();
+        popup_add("Footnote", CMD_FOOTNOTE, 0, 0xFFFFFFFF, 0);
+        popup_add("Endnote", CMD_FOOTNOTE, 1, 0xFFFFFFFF, 0);
+        break;
     case CMD_FOOTNOTE: {
         int id = ed_foot_here();
         note_at_end = arg;
@@ -1856,7 +1865,15 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHADEMENU, 0);
         }
         if (btn(x + 364, y, 60, 37, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
-        if (btn(x + 364, y + 38, 60, 18, "Footnote", 0, 11, ed_foot_here() != 0, 1)) do_cmd(CMD_FOOTNOTE, 0);
+        if (btn(x + 364, y + 38, 60, 18, "Footnote", 0, 11, ed_foot_here() != 0, 1)) {
+            if (ed_foot_here()) /* the note the caret is at is edited straight away */
+                do_cmd(CMD_FOOTNOTE, 0);
+            else {
+                do_cmd(CMD_NOTEMENU, 0);
+                px_ = x + 364;
+                py_ = TITLE_H + TAB_H + 2;
+            }
+        }
         if (btn(x + 426, y, 54, 18, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
         if (btn(x + 426, y + 19, 54, 18, "From File", 0, 11, 0, 1)) {
             do_cmd(CMD_TXTMENU, 0);
