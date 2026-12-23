@@ -133,6 +133,7 @@ enum {
     CMD_HELP,
     CMD_AUTOFIT,
     CMD_PASTEVAL,
+    CMD_PASTESKIP,
     CMD_PAINTER,
     CMD_PASTEMENU,
     CMD_PASTEOP,
@@ -2628,6 +2629,7 @@ static int paste_as_move(void)
     return 1;
 }
 
+static int skip_blanks; /* set while pasting so that empty copied cells leave theirs alone */
 static void do_paste(void)
 {
     if (!clip.valid) return;
@@ -2640,6 +2642,7 @@ static void do_paste(void)
             Cell *s = &clip.c[i * clip.nc + j];
             int r = ar + i, c = ac + j;
             if (r >= MAXR || c >= MAXC) continue;
+            if (skip_blanks && !s->type && !s->isf) continue;
             if (!s->type && !s->isf && !s->style) {
                 sheet_clear_cell(sh, r, c);
                 continue;
@@ -3585,6 +3588,7 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add(ops[i], CMD_PASTEOP, i, 0xFFFFFFFF, 0);
         ui_popup_add("Link", CMD_PASTELINK, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Column widths", CMD_PASTEWIDTHS, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Skip blanks", CMD_PASTESKIP, 0, 0xFFFFFFFF, 0);
         break;
     }
     case CMD_PASTELINK:
@@ -3593,6 +3597,15 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_PASTEOP:
         paste_op(arg);
+        break;
+    case CMD_PASTESKIP:
+        if (clip.valid && clip.cut) /* moving cells takes their blanks with them */
+            ui_toast("Copy the cells, rather than cutting them, to skip blanks.");
+        else {
+            skip_blanks = 1;
+            do_paste();
+            skip_blanks = 0;
+        }
         break;
     case CMD_PASTEVAL:
         if (clip.valid) { /* the numbers and text, without their formulas */
