@@ -799,6 +799,7 @@ static const HelpRow help_rows[] = {
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
     {"Shift+F3", "Insert a function"},
+    {"F9", "Recalculate"},
     {"Ctrl+Backspace", "Show the active cell"},
     {"Ctrl+F3", "Named ranges"},
     {"Ctrl+`", "Show formulas"},
@@ -7354,6 +7355,10 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x3E:
         do_cmd(CMD_GOTO, 0);
+        return;
+    case 0x42: /* F9: work everything out again, for RAND, TODAY and NOW */
+        sheet_gen++;
+        ui_toast("Recalculated.");
         return;
     case 0x44:
         if (shift) do_cmd(CMD_ADDSHEET, 0);
