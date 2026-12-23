@@ -226,6 +226,7 @@ static double dist_below(int kind, double x, double p, double q)
 /* the x with that much below it */
 static double dist_inverse(int kind, double below, double p, double q)
 {
+    if (kind == 1 && below == 0.5) return 0; /* Student's t is even about zero: searching only nears it */
     double lo = 0, hi = 1;
     if (kind != 4) {
         if (kind == 1) lo = -1;
