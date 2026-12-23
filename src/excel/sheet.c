@@ -1778,6 +1778,29 @@ int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply)
     return found;
 }
 
+int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply)
+{
+    static char was[2048], now[2048];
+    int found = 0;
+    if (r2 > sh->maxr) r2 = sh->maxr;
+    if (c2 > sh->maxc) c2 = sh->maxc;
+    for (int r = r1; r <= r2; r++)
+        for (int c = c1; c <= c2; c++) {
+            Cell *x = sh->cells[r][c];
+            if (!x || x->isf) continue;
+            cell_input_text(sh, r, c, was, sizeof was);
+            int m = 0;
+            for (const char *p = was; *p; p++)
+                if (*p != ' ' || (m && now[m - 1] != ' ')) now[m++] = *p;
+            if (m && now[m - 1] == ' ') m--;
+            now[m] = 0;
+            if (now[0] == '=' || !strcmp(was, now)) continue; /* never turn words into a formula */
+            if (apply) sheet_set_input(sh, r, c, now);
+            found++;
+        }
+    return found;
+}
+
 /* ------------------------------------------------------------ Flash Fill */
 #define FF 256
 

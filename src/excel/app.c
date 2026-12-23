@@ -90,6 +90,7 @@ enum {
     CMD_INSMENU,
     CMD_DELMENU,
     CMD_DELBLANK,
+    CMD_TRIM,
     CMD_AUTOSUM,
     CMD_AUTOMENU,
     CMD_SORT,
@@ -3360,6 +3361,20 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Cells, shift left", CMD_SHIFTCELLS, 2, 0xFFFFFFFF, 0);
         ui_popup_add("Blank rows", CMD_DELBLANK, 0, 0xFFFFFFFF, 0);
         break;
+    case CMD_TRIM: { /* in the selection, or the whole sheet from a single cell */
+        int one = rmin() == rmax() && cmin() == cmax();
+        int r1 = one ? 0 : rmin(), r2 = one ? MAXR - 1 : rmax(), c1 = one ? 0 : cmin(), c2 = one ? MAXC - 1 : cmax();
+        static char msg[40];
+        int n = sheet_trim_spaces(SH(), r1, c1, r2, c2, 0);
+        if (n) {
+            ckpt();
+            sheet_trim_spaces(SH(), r1, c1, r2, c2, 1);
+            book_touch();
+        }
+        snprintf(msg, sizeof msg, "Trimmed %d cell%s.", n, n == 1 ? "" : "s");
+        ui_toast(msg);
+        break;
+    }
     case CMD_DELBLANK: { /* in the selected rows, or the whole sheet from a single cell */
         int one = rmin() == rmax(), from = one ? 0 : rmin(), to = one ? MAXR - 1 : rmax();
         static char msg[40];
@@ -4267,6 +4282,7 @@ static void ribbon_draw(void)
         x += 4;
         x0 = x;
         if (ui_btn(x, y, 80, 24, "Clear Cells", 0, 11, 0, 1)) do_cmd(CMD_CLEAR, 0);
+        if (ui_btn(x, y + 27, 80, 24, "Trim Spaces", 0, 11, 0, 1)) do_cmd(CMD_TRIM, 0);
         x += 84;
         ui_group_label(x0, x - x0, "Clear");
         ui_vsep(x, y, 62);

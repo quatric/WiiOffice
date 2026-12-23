@@ -182,6 +182,8 @@ void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r
 void sheet_delete(Sheet *sh, int is_row, int at);
 /* rows r1..r2 with nothing typed in them; deletes them when apply is set, and returns how many there are */
 int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply);
+/* typed cells with spare spaces, tidied as TRIM() would when apply is set; returns how many there are */
+int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply);
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);
 void sheet_extent(Sheet *sh);
 double date_serial_today(void);
