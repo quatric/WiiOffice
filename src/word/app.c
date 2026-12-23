@@ -314,7 +314,7 @@ static void popup_draw(void)
 /* ------------------------------------------------------------- modal */
 static struct {
     int active;
-    char title[48], text[96], more[96]; /* more: an optional second line */
+    char title[48], text[96], more[96], score[96]; /* more and score: optional further lines */
     const char *b[3];
     int act, arg;
 } modal;
@@ -324,6 +324,7 @@ static int pending, pending_arg;
 static void modal_open(const char *title, const char *text, const char *b1, const char *b2, const char *b3, int act)
 {
     modal.active = 1;
+    modal.score[0] = 0;
     modal.act = act;
     snprintf(modal.title, sizeof modal.title, "%s", title);
     snprintf(modal.text, sizeof modal.text, "%s", text);
@@ -856,6 +857,52 @@ static void say_minutes(char *out, size_t n, int words, int per_minute)
         snprintf(out, n, "about %d min", (words + per_minute / 2) / per_minute);
 }
 
+/* Flesch's two scores, as Word's readability statistics give them; syllables are counted by vowel groups, which is
+   near enough for English */
+static void readability(char *out, size_t cap)
+{
+    int words = 0, sentences = 0, syllables = 0;
+    for (int i = 0; i < D.n; i++) {
+        const Para *p = &D.p[i];
+        int len = 0, groups = 0, vowel = 0, open = 0; /* open: words since the last sentence ended */
+        char last = 0, before = 0;
+        for (int k = 0; k <= p->len; k++) {
+            int c = k < p->len ? (int)p->t[k] : ' ';
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c >= 'a' && c <= 'z') {
+                int v = strchr("aeiouy", c) != NULL;
+                groups += v && !vowel;
+                vowel = v;
+                before = last;
+                last = (char)c;
+                len++;
+                continue;
+            }
+            if (c == '\'' || c == 0x2019) continue; /* don't is one word */
+            if (len) {
+                if (last == 'e' && before != 'l' && groups > 1 && !strchr("aeiouy", before)) groups--; /* a silent e */
+                words++;
+                syllables += groups ? groups : 1;
+                open = 1;
+                len = groups = vowel = 0;
+                last = before = 0;
+            }
+            if ((c == '.' || c == '!' || c == '?') && open) {
+                sentences++;
+                open = 0;
+            }
+        }
+        sentences += open; /* a heading or a list line ends without a full stop */
+    }
+    out[0] = 0;
+    if (!words || !sentences) return;
+    float per = (float)words / sentences, syl = (float)syllables / words;
+    float ease = 206.835f - 1.015f * per - 84.6f * syl, grade = 0.39f * per + 11.8f * syl - 15.59f;
+    ease = ease < 0 ? 0 : ease > 100 ? 100 : ease;
+    snprintf(out, cap, "Sentences: %d.   Reading ease: %.0f of 100.   Grade level: %.1f.", sentences, ease,
+             grade < 0 ? 0 : grade);
+}
+
 static void show_word_count(void)
 {
     char t[96], read[24], say[24];
@@ -870,6 +917,7 @@ static void show_word_count(void)
     say_minutes(say, sizeof say, doc_word_count(), 130);
     modal_open("Word Count", t, NULL, "Close", NULL, -1);
     snprintf(modal.more, sizeof modal.more, "To read: %s.   To say aloud: %s.", read, say);
+    readability(modal.score, sizeof modal.score);
 }
 
 static char text_list[12][64]; /* the .txt files offered for inserting */
@@ -2384,13 +2432,14 @@ static void modal_draw(void)
     if (!modal.active) return;
     float W = gfx_w(), H = gfx_h();
     gfx_rect(0, 0, W, H, COL(0, 0, 0, 110));
-    float w = 420, h = modal.more[0] ? 128 : 110, x = (W - w) / 2, y = (H - h) / 2;
+    float w = 420, h = modal.score[0] ? 146 : modal.more[0] ? 128 : 110, x = (W - w) / 2, y = (H - h) / 2;
     gfx_rect(x, y, w, h, C_WHITE);
     gfx_frame(x, y, w, h, C_BLUE);
     gfx_rect(x, y, w, 22, C_BLUE);
     gfx_text(0, 12, modal.title, x + 8, y + 16, C_WHITE);
     gfx_text(0, 12, modal.text, x + 14, y + 52, C_TEXT);
     if (modal.more[0]) gfx_text(0, 12, modal.more, x + 14, y + 70, C_TEXT);
+    if (modal.score[0]) gfx_text(0, 12, modal.score, x + 14, y + 88, C_TEXT);
     /* The frame loop zeroes ui_click while an overlay is open so the page underneath stays inert;
      * the dialog's own buttons are the one place that must still see the click. */
     ui_click = click_raw;
