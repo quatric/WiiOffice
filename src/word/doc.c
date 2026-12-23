@@ -1771,6 +1771,59 @@ void ed_paste_text(void)
     paste(1);
 }
 
+int ed_move_sel(Pos to)
+{
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    if (!ed_has_sel() || a.p != b.p || (to.p == a.p && to.i >= a.i && to.i <= b.i)) return 0;
+    u32 *t[64];
+    u16 *f[64];
+    int len[64], n = clip_n; /* what the user copied stays on the clipboard */
+    memcpy(t, clip_t, sizeof t);
+    memcpy(f, clip_f, sizeof f);
+    memcpy(len, clip_len, sizeof len);
+    clip_n = 0;
+    ed_copy();
+    int moved = clip_n == 1;
+    /* whole words keep one space between them wherever they go */
+    const Para *src = &D.p[a.p];
+    int words = src->t[a.i] != ' ' && src->t[b.i - 1] != ' ' && (a.i == 0 || src->t[a.i - 1] == ' ') &&
+                (b.i == src->len || src->t[b.i] == ' ');
+    if (moved) {
+        ed_delete_sel();
+        if (to.p == a.p && to.i > a.i) to.i -= b.i - a.i;
+        if (words) { /* drop the space the words leave behind */
+            Para *p = &D.p[a.p];
+            int gap = -1;
+            if (a.i < p->len && p->t[a.i] == ' ' && (a.i == 0 || p->t[a.i - 1] == ' '))
+                gap = a.i;
+            else if (a.i > 0 && a.i == p->len && p->t[a.i - 1] == ' ')
+                gap = a.i - 1;
+            if (gap >= 0) {
+                caret = (Pos){a.p, gap}, anchor = (Pos){a.p, gap + 1};
+                ed_delete_sel();
+                if (to.p == a.p && to.i > gap) to.i--;
+            }
+        }
+        const Para *p = &D.p[to.p];
+        int before = words && to.i > 0 && p->t[to.i - 1] != ' ', after = words && to.i < p->len && p->t[to.i] != ' ';
+        u16 gap_look = fmt_intern(curfmt);
+        if (before && raw_insert(to, ' ', gap_look)) to.i++;
+        caret = anchor = to;
+        paste(0);
+        Pos end = caret;
+        if (after) raw_insert(end, ' ', gap_look);
+        anchor = to;
+        caret = end;
+    }
+    clip_clear();
+    memcpy(clip_t, t, sizeof t);
+    memcpy(clip_f, f, sizeof f);
+    memcpy(clip_len, len, sizeof len);
+    clip_n = n;
+    return moved;
+}
+
 int doc_sel_words(void)
 {
     if (!ed_has_sel()) return 0;

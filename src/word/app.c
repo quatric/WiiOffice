@@ -538,6 +538,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Alt+V", "Paste text without formatting"},
+    {"Drag selected text", "Move it"},
     {"Ctrl+Alt+C R T E", "Type \u00a9 \u00ae \u2122 \u20ac"},
     {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
@@ -1794,6 +1795,9 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     }
 }
 
+static int moving; /* selected text is being dragged: 1 pressed, 2 moved off where it was pressed */
+static Pos moving_from, moving_to;
+
 static void doc_draw(void)
 {
     if (edit_due) edited = caret, edit_due = 0;
@@ -1861,6 +1865,8 @@ static void doc_draw(void)
         float x = pl + cx * zoom, y = sy(cy);
         gfx_rect((int)x, y, 1.5f, ch * zoom, RGB(0, 0, 0));
     }
+    if (moving == 2 && pos_to_view(moving_to, &cx, &cy, &ch)) /* where it will drop */
+        gfx_rect((int)(pl + cx * zoom), sy(cy), 2.5f, ch * zoom, RGB(120, 120, 120));
     gfx_unclip();
 }
 
@@ -2516,7 +2522,14 @@ static void click_in_doc(void)
         clicks = dbl ? clicks + 1 : 1;
         last_click_frame = frame;
         last_pos = p;
-        if (clicks > 2) { /* a third click takes the whole paragraph */
+        Pos sa, sb;
+        ed_sel_range(&sa, &sb);
+        if (clicks == 1 && !(INPUT_KeyModifiers() & INPUT_MOD_SHIFT) && !painting && ed_has_sel() && sa.p == sb.p &&
+            p.p == sa.p && p.i > sa.i && p.i < sb.i) { /* pressed on the selection: it may be dragged away */
+            moving = 1;
+            moving_from = moving_to = p;
+            dragging = 0;
+        } else if (clicks > 2) { /* a third click takes the whole paragraph */
             anchor = (Pos){p.p, 0};
             caret = (Pos){p.p, D.p[p.p].len};
             dragging = 0;
@@ -2536,6 +2549,25 @@ static void click_in_doc(void)
         if (D.p[caret.p].len) {
             Para *pp = &D.p[caret.p];
             curfmt = fmt_of(pp->f[caret.i > 0 ? caret.i - 1 : 0]);
+        }
+    }
+    if (moving) {
+        if (held_raw) {
+            if (cursor_on) {
+                moving_to = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
+                if (moving_to.p != moving_from.p || moving_to.i != moving_from.i) moving = 2;
+                if (my < view_y() + 6)
+                    scroll_y -= 8;
+                else if (my > view_y() + view_h() - 6)
+                    scroll_y += 8;
+            }
+        } else {
+            if (moving == 2) {
+                ck(0);
+                ed_move_sel(moving_to);
+            } else /* not dragged: an ordinary click */
+                caret = anchor = moving_from;
+            moving = 0;
         }
     }
     if (dragging) {
