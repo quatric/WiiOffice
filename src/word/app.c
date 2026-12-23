@@ -132,6 +132,8 @@ enum {
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_PICSIZE,
+    CMD_CROPMENU,
+    CMD_CROP,
     CMD_HEADER,
     CMD_LINK,
     CMD_FOOTER,
@@ -1453,6 +1455,7 @@ static void do_cmd(int cmd, int arg)
         if (D.p[caret.p].pic) {
             popup_add("Bigger", CMD_PICSIZE, 1, 0xFFFFFFFF, 0);
             popup_add("Smaller", CMD_PICSIZE, -1, 0xFFFFFFFF, 0);
+            popup_add("Crop...", CMD_CROPMENU, 0, 0xFFFFFFFF, 0);
         }
         for (int i = 0; i < n; i++)
             popup_add(pics_list[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
@@ -1533,6 +1536,18 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_PICTURE:
         add_picture(arg);
+        break;
+    case CMD_CROPMENU: {
+        static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",
+                                           "Show it all again"};
+        pn = 0;
+        for (int i = 0; i < 5; i++)
+            popup_add(how[i], CMD_CROP, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_CROP:
+        ck(0);
+        if (!ed_pic_crop(arg) && arg < 4) set_toast("That is as far as it crops.");
         break;
     case CMD_PICSIZE:
         ck(0);
@@ -2044,7 +2059,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     if (p->pic) {
         float x = plx + line_x_at(p, l, 0) * zoom, w = l->w * zoom, h = l->h * zoom;
         const DocPic *pc = &doc_pics[p->pic - 1];
-        if (!image_draw_cropped(pc->data, pc->n, x, y, w, h, 0, pc->crop)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
+        if (!image_draw_cropped(pc->data, pc->n, x, y, w, h, 0, p->crop)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
         if (caret.p == pi || (has_sel && pi >= sa.p && pi < sb.p)) gfx_frame(x - 2, y - 2, w + 4, h + 4, C_BLUE);
         return;
     }

@@ -442,6 +442,7 @@ static void load_pic(RS *s, const char *rid)
         p = &D.p[caret.p];
         p->align = D.p[caret.p - 1].align;
     }
+    memset(p->crop, 0, sizeof p->crop);
     p->pic = pic;
     p->pw = w;
     p->ph = h;
@@ -586,8 +587,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     if (!strcmp(el, "a:blip")) {
         int had = doc_npics;
         load_pic(s, attr(a, "r:embed"));
-        s->cropping = doc_npics > had ? doc_npics : 0;
-        if (s->cropping) memcpy(doc_pics[s->cropping - 1].alt, s->alt, sizeof s->alt);
+        s->cropping = 0;
+        if (doc_npics > had) {
+            memcpy(doc_pics[doc_npics - 1].alt, s->alt, sizeof s->alt);
+            for (int i = D.n - 1; i >= 0 && !s->cropping; i--) /* the paragraph it went into */
+                if (D.p[i].pic == doc_npics) s->cropping = i + 1;
+        }
         s->alt[0] = 0;
         return;
     }
@@ -595,7 +600,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         static const char *const side[4] = {"l", "t", "r", "b"};
         for (int i = 0; i < 4; i++) {
             const char *v = attr(a, side[i]);
-            doc_pics[s->cropping - 1].crop[i] = v ? atoi(v) : 0;
+            D.p[s->cropping - 1].crop[i] = v ? atoi(v) : 0;
         }
         return;
     }
@@ -1246,7 +1251,7 @@ static int pic_is_png(int i)
 static void write_pic(Buf *b, const Para *p)
 {
     char cut[120] = "";
-    const int *cr = doc_pics[p->pic - 1].crop;
+    const int *cr = p->crop;
     if (cr[0] || cr[1] || cr[2] || cr[3])
         snprintf(cut, sizeof cut, "<a:srcRect l=\"%d\" t=\"%d\" r=\"%d\" b=\"%d\"/>", cr[0], cr[1], cr[2], cr[3]);
     char t[1400];

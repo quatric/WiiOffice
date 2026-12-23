@@ -58,13 +58,14 @@ typedef struct {
     u8 align, style, list, pagebreak;
     u8 pic; /* 1 + picture number when the paragraph is a picture */
     float pw, ph;
-    u8 spread; /* line spacing in tenths; 0 is single */
-    u8 indent; /* steps of half an inch */
-    u8 hr;     /* 1 a line across the page under it, 2 a box round it */
-    u8 first;  /* 1 its first line starts half an inch in, 2 all the lines after it do */
-    u32 shade; /* 0xRRGGBB behind it, with the top byte set; 0 is none */
-    u8 note;   /* 1 + its comment in doc_notes, or 0 */
-    u8 tabs;   /* 1 + its own tab stops in doc_tabs, or 0 */
+    int crop[4]; /* what is cut off the picture: left, top, right, bottom, in 100000ths */
+    u8 spread;   /* line spacing in tenths; 0 is single */
+    u8 indent;   /* steps of half an inch */
+    u8 hr;       /* 1 a line across the page under it, 2 a box round it */
+    u8 first;    /* 1 its first line starts half an inch in, 2 all the lines after it do */
+    u32 shade;   /* 0xRRGGBB behind it, with the top byte set; 0 is none */
+    u8 note;     /* 1 + its comment in doc_notes, or 0 */
+    u8 tabs;     /* 1 + its own tab stops in doc_tabs, or 0 */
 
     u8 tbl;     /* a table row of this many cells, separated by tabs */
     float rowh; /* its height, set by layout */
@@ -216,7 +217,6 @@ int ed_set_note(const char *s);                   /* the caret paragraph's comme
 typedef struct {
     u8 *data; /* the PNG or JPEG file as it was read */
     long n;
-    int crop[4];   /* cut off its left, top, right and bottom, in 100000ths */
     char alt[200]; /* its description, for those who cannot see it */
 } DocPic;
 extern DocPic doc_pics[MAXPICS];
@@ -224,6 +224,7 @@ extern int doc_npics;
 int pic_add(u8 *data, long n);                 /* takes the memory; 0 when full */
 void ed_insert_pic(int pic, float w, float h); /* a paragraph of its own */
 void ed_pic_scale(float k);
+int ed_pic_crop(int side); /* 0 to 3 trims the left, top, right or bottom, 4 shows it all; 0 if it will not */
 void ed_autocorrect(void);
 #define CELL_PAD 4.0f
 void ed_insert_table(int rows, int cols);

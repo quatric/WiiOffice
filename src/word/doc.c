@@ -898,6 +898,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
         a->pic = 0;
     else if (!a->pic)
         a->pic = b->pic, a->pw = b->pw, a->ph = b->ph, a->align = b->align;
+    memcpy(a->crop, b->crop, sizeof a->crop);
     a->dirty = 1;
     doc_del_para(pi + 1);
     doc_modified = 1;
@@ -1682,6 +1683,7 @@ void ed_insert_pic(int pic, float w, float h)
     leave_table();
     if (D.p[caret.p].len || D.p[caret.p].pic) ed_newline();
     Para *p = &D.p[caret.p];
+    memset(p->crop, 0, sizeof p->crop);
     p->pic = pic;
     p->pw = w;
     p->ph = h;
@@ -1699,6 +1701,30 @@ void ed_pic_scale(float k)
     p->ph *= k;
     p->dirty = 1;
     doc_modified = 1;
+}
+
+int ed_pic_crop(int side)
+{
+    Para *p = &D.p[caret.p];
+    if (!p->pic) return 0;
+    int d[4];
+    memcpy(d, p->crop, sizeof d);
+    float wide = 1 - (d[0] + d[2]) / 100000.0f, high = 1 - (d[1] + d[3]) / 100000.0f;
+    if (wide <= 0.05f || high <= 0.05f) wide = high = 1;
+    float fw = p->pw / wide, fh = p->ph / high; /* the size the whole picture would be */
+    if (side == 4) {
+        if (!(d[0] || d[1] || d[2] || d[3])) return 0;
+        memset(d, 0, sizeof d);
+    } else {
+        if ((side & 1 ? high : wide) < 0.15f) return 0;
+        d[side] += 5000;
+    }
+    memcpy(p->crop, d, sizeof d);
+    p->pw = fw * (1 - (d[0] + d[2]) / 100000.0f); /* what stays keeps its shape */
+    p->ph = fh * (1 - (d[1] + d[3]) / 100000.0f);
+    p->dirty = 1;
+    doc_modified = 1;
+    return 1;
 }
 
 void ed_autocorrect(void)

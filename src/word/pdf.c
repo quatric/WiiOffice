@@ -225,7 +225,7 @@ static void page_out(PdfOut *o, int k)
                 const Ln *l = &p->ln[li];
                 float x = line_x_at(p, l, 0), y = PG.h - (l->absy - k * (PG.h + PAGE_GAP)) - l->h;
                 float w = l->w, h = l->h;
-                const int *cr = doc_pics[p->pic - 1].crop;
+                const int *cr = p->crop;
                 float c[4];
                 for (int i = 0; i < 4; i++)
                     c[i] = cr[i] > 0 ? cr[i] / 100000.0f : 0;
