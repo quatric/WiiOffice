@@ -5122,7 +5122,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
     if (ch->type == CHART_PICTURE) {
         long n = 0;
         const u8 *data = book_pic(ch->r1, &n);
-        if (!data || !image_draw(data, n, x, y, w, h)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
+        if (!data || !image_draw_cropped(data, n, x, y, w, h, 0, ch->crop)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
         if (selected) {
             gfx_frame(x, y, w, h, C_GREEN);
             gfx_rect(x + w - 6, y + h - 6, 6, 6, C_GREEN);

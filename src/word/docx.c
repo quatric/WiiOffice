@@ -299,7 +299,8 @@ static void zip_finish(Buf *out, ZEnt *ents, int ne)
 /* ================================================================= reader */
 typedef struct {
     int in_body, in_ppr, in_rpr, in_r, in_t, in_tbl;
-    int in_tabs; /* inside a paragraph's list of tab stops */
+    int cropping; /* 1 + the picture just read, for the crop that follows it */
+    int in_tabs;  /* inside a paragraph's list of tab stops */
     TabSet stops;
     int first_para, cell_idx;
     int row_new, cell_pars;
@@ -576,7 +577,17 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (!strcmp(el, "a:blip")) {
+        int had = doc_npics;
         load_pic(s, attr(a, "r:embed"));
+        s->cropping = doc_npics > had ? doc_npics : 0;
+        return;
+    }
+    if (!strcmp(el, "a:srcRect") && s->cropping) {
+        static const char *const side[4] = {"l", "t", "r", "b"};
+        for (int i = 0; i < 4; i++) {
+            const char *v = attr(a, side[i]);
+            doc_pics[s->cropping - 1].crop[i] = v ? atoi(v) : 0;
+        }
         return;
     }
     if (!strcmp(el, "w:tbl")) {
@@ -1225,6 +1236,10 @@ static int pic_is_png(int i)
 
 static void write_pic(Buf *b, const Para *p)
 {
+    char cut[120] = "";
+    const int *cr = doc_pics[p->pic - 1].crop;
+    if (cr[0] || cr[1] || cr[2] || cr[3])
+        snprintf(cut, sizeof cut, "<a:srcRect l=\"%d\" t=\"%d\" r=\"%d\" b=\"%d\"/>", cr[0], cr[1], cr[2], cr[3]);
     char t[1400];
     long cx = (long)(p->pw * 12700), cy = (long)(p->ph * 12700);
     snprintf(t, sizeof t,
@@ -1233,11 +1248,11 @@ static void write_pic(Buf *b, const Para *p)
              "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
              "<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
              "<pic:nvPicPr><pic:cNvPr id=\"%d\" name=\"Picture %d\"/><pic:cNvPicPr/></pic:nvPicPr>"
-             "<pic:blipFill><a:blip r:embed=\"rIdP%d\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
+             "<pic:blipFill><a:blip r:embed=\"rIdP%d\"/>%s<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
              "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>"
              "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
              "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-             cx, cy, p->pic, p->pic, p->pic, p->pic, p->pic, cx, cy);
+             cx, cy, p->pic, p->pic, p->pic, p->pic, p->pic, cut, cx, cy);
     buf_s(b, t);
 }
 

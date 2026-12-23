@@ -1053,6 +1053,7 @@ typedef struct {
     int fco, fro, tco, tro; /* how far into those cells, in EMU */
     char rid[16];
     int in_from, in_to, in_col, in_row, pic;
+    int crop[4];
     Buf t;
 } DX;
 typedef struct {
@@ -1085,7 +1086,13 @@ static void dr_start(void *ud, const char *el, const char **a)
         x->d[x->cur].in_col = 1;
     else if (!strcmp(l, "row"))
         x->d[x->cur].in_row = 1;
-    else if (!strcmp(l, "blip")) { /* a picture */
+    else if (!strcmp(l, "srcRect")) {
+        static const char *const side[4] = {"l", "t", "r", "b"};
+        for (int i = 0; i < 4; i++) {
+            const char *v = attr(a, side[i]);
+            x->d[x->cur].crop[i] = v ? atoi(v) : 0;
+        }
+    } else if (!strcmp(l, "blip")) { /* a picture */
         const char *v = attr(a, "r:embed");
         if (v) snprintf(x->d[x->cur].rid, 16, "%s", v), x->d[x->cur].pic = 1;
     } else if (!strcmp(l, "chart")) {
@@ -1210,6 +1217,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
             memset(ch, 0, sizeof *ch);
             ch->type = CHART_PICTURE;
             ch->sheet = -1;
+            memcpy(ch->crop, dw->d[i].crop, sizeof ch->crop);
             ch->r1 = at;
             float left = col_x(sh, dw->d[i].fc) + dw->d[i].fco / 9525.0f,
                   top = row_y(sh, dw->d[i].fr) + dw->d[i].fro / 9525.0f;
@@ -1582,6 +1590,7 @@ int xlsx_load(const char *path)
                 B.s[i]->ntrows = b - a + 1;
             }
         }
+    int front = info->front; /* wanted after info has gone */
     free(st);
     free(xf2style);
     free(info);
@@ -1592,7 +1601,7 @@ int xlsx_load(const char *path)
             sheet_extent(B.s[i]);
     book_modified = 0;
     sheet_gen++;
-    if (ok && info->front > 0 && info->front < B.n) B.active = info->front;
+    if (ok && front > 0 && front < B.n) B.active = front;
     return ok;
 }
 
@@ -2390,13 +2399,17 @@ int xlsx_save(const char *path)
                     const u8 *data = book_pic(ch->r1, &pn);
                     const char *ext = data && data[0] == 0x89 ? "png" : "jpeg";
                     npicfiles++;
+                    char cut[120] = "";
+                    if (ch->crop[0] || ch->crop[1] || ch->crop[2] || ch->crop[3])
+                        snprintf(cut, sizeof cut, "<a:srcRect l=\"%d\" t=\"%d\" r=\"%d\" b=\"%d\"/>", ch->crop[0],
+                                 ch->crop[1], ch->crop[2], ch->crop[3]);
                     buf_f(
                         &dx,
                         "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"%d\" name=\"Picture %d\"/><xdr:cNvPicPr/></xdr:nvPicPr>"
                         "<xdr:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
-                        "r:embed=\"rId%d\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom "
+                        "r:embed=\"rId%d\"/>%s<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom "
                         "prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>",
-                        k + 2, k + 1, k + 1);
+                        k + 2, k + 1, k + 1, cut);
                     buf_f(&drel,
                           "<Relationship Id=\"rId%d\" "
                           "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "

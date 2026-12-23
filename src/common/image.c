@@ -209,19 +209,9 @@ int image_draw_cropped(const u8 *data, long n, float x, float y, float w, float 
     }
     if (!any || c[0] + c[2] > 0.99f || c[1] + c[3] > 0.99f) return image_draw_turned(data, n, x, y, w, h, turn);
     turn &= 3;
-    if (gfx_pdf()) { /* the whole picture, made large enough that the part kept fills the box, and clipped to it */
-        float d[4];
-        for (int i = 0; i < 4; i++)
-            d[i] = c[(i - turn + 4) & 3];
-        float fw = w / (1 - d[0] - d[2]), fh = h / (1 - d[1] - d[3]);
+    if (gfx_pdf()) {
         int e = image_turn(data, n);
-        pdfw_clip_in(gfx_pdf(), x, y, w, h);
-        pdfw_picture(gfx_pdf(), data, x - d[0] * fw, y - d[1] * fh, fw, fh,
-                     turn + (e == 3   ? 2
-                             : e == 6 ? 1
-                             : e == 8 ? 3
-                                      : 0));
-        pdfw_clip_out(gfx_pdf());
+        pdfw_picture_part(gfx_pdf(), data, x, y, w, h, turn, e == 3 ? 2 : e == 6 ? 1 : e == 8 ? 3 : 0, crop);
         return 1;
     }
     Pic *p = pic_of(data, n);

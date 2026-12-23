@@ -225,6 +225,16 @@ static void page_out(PdfOut *o, int k)
                 const Ln *l = &p->ln[li];
                 float x = line_x_at(p, l, 0), y = PG.h - (l->absy - k * (PG.h + PAGE_GAP)) - l->h;
                 float w = l->w, h = l->h;
+                const int *cr = doc_pics[p->pic - 1].crop;
+                float c[4];
+                for (int i = 0; i < 4; i++)
+                    c[i] = cr[i] > 0 ? cr[i] / 100000.0f : 0;
+                int cut = c[0] + c[1] + c[2] + c[3] > 0 && c[0] + c[2] < 0.99f && c[1] + c[3] < 0.99f;
+                if (cut) { /* draw it all, large enough that the part kept fills the box, and clip to that */
+                    PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, y, w, h);
+                    float fw = w / (1 - c[0] - c[2]), fh = h / (1 - c[1] - c[3]);
+                    x -= c[0] * fw, y -= c[3] * fh, w = fw, h = fh;
+                }
                 float m[6] = {w, 0, 0, h, x, y};
                 switch (image_turn(doc_pics[p->pic - 1].data, doc_pics[p->pic - 1].n)) {
                 case 2:
@@ -245,6 +255,7 @@ static void page_out(PdfOut *o, int k)
                 }
                 PUT(o, "q %.2f %.2f %.2f %.2f %.2f %.2f cm /I%d Do Q\n", m[0], m[1], m[2], m[3], m[4], m[5],
                     p->pic - 1);
+                if (cut) PUT(o, "Q\n");
             }
             if (PG.linenums && !p->tbl) {
                 char num[12];

@@ -168,6 +168,26 @@ void pdfw_clip_out(PdfOut *o)
     PDFW_PUT(o, "Q\n");
 }
 
+void pdfw_picture_part(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn, int camera,
+                       const int *crop)
+{
+    float c[4], d[4];
+    for (int i = 0; i < 4; i++)
+        c[i] = crop && crop[i] > 0 ? crop[i] / 100000.0f : 0;
+    if (c[0] + c[2] > 0.99f || c[1] + c[3] > 0.99f) c[0] = c[1] = c[2] = c[3] = 0;
+    if (c[0] + c[1] + c[2] + c[3] <= 0) {
+        pdfw_picture(o, data, x, y, w, h, turn + camera);
+        return;
+    }
+    /* the whole picture, large enough that the part kept fills the box, and clipped to it */
+    for (int i = 0; i < 4; i++)
+        d[i] = c[(i - turn + 4) & 3];
+    float fw = w / (1 - d[0] - d[2]), fh = h / (1 - d[1] - d[3]);
+    pdfw_clip_in(o, x, y, w, h);
+    pdfw_picture(o, data, x - d[0] * fw, y - d[1] * fh, fw, fh, turn + camera);
+    pdfw_clip_out(o);
+}
+
 void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn)
 {
     int i = 0;

@@ -2044,7 +2044,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     if (p->pic) {
         float x = plx + line_x_at(p, l, 0) * zoom, w = l->w * zoom, h = l->h * zoom;
         const DocPic *pc = &doc_pics[p->pic - 1];
-        if (!image_draw(pc->data, pc->n, x, y, w, h)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
+        if (!image_draw_cropped(pc->data, pc->n, x, y, w, h, 0, pc->crop)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
         if (caret.p == pi || (has_sel && pi >= sa.p && pi < sb.p)) gfx_frame(x - 2, y - 2, w + 4, h + 4, C_BLUE);
         return;
     }

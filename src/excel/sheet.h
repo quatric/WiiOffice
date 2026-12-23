@@ -80,7 +80,8 @@ typedef struct {
     int values;     /* each bar, point or slice is labelled with its number */
     char title[64]; /* empty: named after the column charted */
     int x, y, w, h;
-} Chart; /* type 0 bar, 1 line, 2 pie; x,y,w,h in 100% pixels */
+    int crop[4]; /* a picture's cut sides: left, top, right, bottom, in 100000ths */
+} Chart;         /* type 0 bar, 1 line, 2 pie; x,y,w,h in 100% pixels */
 
 /* colouring a range by its own values: bars in the cells, or red through green */
 #define MAXRULES 8

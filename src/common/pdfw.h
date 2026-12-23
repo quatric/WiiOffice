@@ -49,6 +49,10 @@ void pdfw_unclip(PdfOut *o);
 /* a clip of its own inside whatever is already clipped, until pdfw_clip_out */
 void pdfw_clip_in(PdfOut *o, float x, float y, float w, float h);
 void pdfw_clip_out(PdfOut *o);
+/* the same with its sides cut off (left, top, right, bottom before the turn by `turn`, in 100000ths); camera is the
+   extra quarter turns the photograph itself asks for */
+void pdfw_picture_part(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn, int camera,
+                       const int *crop);
 void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn);
 /* makes the box open the address when clicked; places within a document are left alone */
 void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url);
