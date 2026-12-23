@@ -105,6 +105,9 @@ enum {
     CMD_ADDSHEET,
     CMD_SELALL,
     CMD_FIND,
+    CMD_FINDMENU,
+    CMD_FINDCASE,
+    CMD_FINDENTIRE,
     CMD_REPLACE,
     CMD_GOTO,
     CMD_NAMEMENU,
@@ -698,6 +701,15 @@ static void autofit(void)
     autofit_cols(cmin(), cmax());
 }
 
+static int find_case, find_entire; /* mind capitals; take only a cell that holds nothing else */
+
+/* does `what` sit at p within the text `all`, as the two options ask? */
+static int found_at(const char *all, const char *p, const char *what, int n)
+{
+    if (find_entire && (p != all || (int)strlen(all) != n)) return 0;
+    return find_case ? !strncmp(p, what, n) : !strncasecmp(p, what, n);
+}
+
 static void find_next(void)
 {
     Sheet *sh = SH();
@@ -715,7 +727,7 @@ static void find_next(void)
         if (!sh->cells[r][c]) continue;
         cell_display(sh, r, c, t, sizeof t);
         for (const char *p = t; *p; p++)
-            if (!strncasecmp(p, find_s, n)) {
+            if (found_at(t, p, find_s, n)) {
                 ar = sr = r;
                 ac = sc = c;
                 sel_chart = -1;
@@ -751,7 +763,7 @@ static void on_osk_with(const char *with)
             int len = 0, hit = 0;
             cell_input_text(sh, r, c, in, sizeof in);
             for (const char *p = in; *p && len < (int)sizeof out - 1;) {
-                if (!strncasecmp(p, repl_from, n)) {
+                if (found_at(in, p, repl_from, n)) {
                     len += snprintf(out + len, sizeof out - len, "%s", with);
                     p += n;
                     hit = 1;
@@ -2650,6 +2662,19 @@ static void do_cmd(int cmd, int arg)
     case CMD_TRANSPOSE:
         paste_transposed();
         break;
+    case CMD_FINDMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add(find_case ? "Match case: on" : "Match case: off", CMD_FINDCASE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add(find_entire ? "Whole cell only: on" : "Whole cell only: off", CMD_FINDENTIRE, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_FINDCASE:
+        find_case = !find_case;
+        ui_toast(find_case ? "Find now minds capitals." : "Find ignores capitals.");
+        break;
+    case CMD_FINDENTIRE:
+        find_entire = !find_entire;
+        ui_toast(find_entire ? "Find now takes whole cells only." : "Find takes parts of cells too.");
+        break;
     case CMD_FIND:
         ui_osk("Find", find_s, 0, 63, on_osk_find);
         break;
@@ -3031,9 +3056,14 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 6;
         x0 = x;
-        if (ui_btn(x, y, 56, 56, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
-        icon_find(x + 17, y + 12, RGB(80, 80, 80));
-        gfx_text(0, 11, "Find", ui_cx(0, 11, "Find", x, 56), y + 52, C_TEXT);
+        if (ui_btn(x, y, 56, 37, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
+        icon_find(x + 17, y + 3, RGB(80, 80, 80));
+        gfx_text(0, 11, "Find", ui_cx(0, 11, "Find", x, 56), y + 33, C_TEXT);
+        if (ui_btn(x, y + 38, 56, 18, "Options v", 0, 10, find_case || find_entire, 1)) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_FINDMENU, 0);
+        }
         if (ui_btn(x + 58, y, 70, 18, "Replace", 0, 10, 0, 1)) do_cmd(CMD_REPLACE, 0);
         if (ui_btn(x + 58, y + 19, 70, 18, "Go to", 0, 10, 0, 1)) do_cmd(CMD_GOTO, 0);
         if (ui_btn(x + 58, y + 38, 70, 18, "Fit width", 0, 10, 0, 1)) do_cmd(CMD_AUTOFIT, 0);
