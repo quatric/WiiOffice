@@ -2370,6 +2370,10 @@ static void start_edit(int enter_mode, const char *initial)
     edit_enter = enter_mode;
     snprintf(ebuf, sizeof ebuf, "%s", initial);
     ecur = strlen(ebuf);
+    if (SH()->protect[0]) { /* said, not stopped: the file keeps its protection for Excel */
+        const Cell *x = sheet_cell(SH(), ar, ac, 0);
+        if (!x || !(style_get(x->style).flags & S_OPEN)) ui_toast("This cell is locked on a protected sheet.");
+    }
 }
 /* today's date, put in the cell to stay as it is */
 static void stamp_today(void)
