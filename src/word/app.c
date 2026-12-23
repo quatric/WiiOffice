@@ -645,11 +645,9 @@ static void replace_all(const char *with)
 static const struct {
     const char *name;
     u32 accent;
-} templates[5] = {{"Blank document", RGB(150, 150, 150)},
-                  {"Letter", RGB(43, 87, 154)},
-                  {"Resume", RGB(33, 115, 70)},
-                  {"Report", RGB(210, 71, 38)},
-                  {"To-do list", RGB(112, 48, 160)}};
+} templates[6] = {{"Blank document", RGB(150, 150, 150)}, {"Letter", RGB(43, 87, 154)},
+                  {"Resume", RGB(33, 115, 70)},           {"Report", RGB(210, 71, 38)},
+                  {"To-do list", RGB(112, 48, 160)},      {"Meeting notes", RGB(31, 122, 140)}};
 
 /* one paragraph of a template, then a new line */
 static void tpl_line(int style, int align, int list, const char *text)
@@ -713,6 +711,21 @@ static void build_template(int t)
         tpl_line(N, L, 2, "First task");
         tpl_line(N, L, 2, "Second task");
         tpl_line(N, L, 2, "Third task");
+    } else if (t == 5) {
+        char date[48];
+        time_t now = time(NULL);
+        strftime(date, sizeof date, "%B %d, %Y", localtime(&now));
+        tpl_line(ST_TITLE, L, 0, "Meeting Notes");
+        tpl_line(N, L, 0, date);
+        tpl_line(ST_H1, L, 0, "Present");
+        tpl_line(N, L, 0, "Names of those who attended");
+        tpl_line(ST_H1, L, 0, "Agenda");
+        tpl_line(N, L, 2, "First item");
+        tpl_line(N, L, 2, "Second item");
+        tpl_line(ST_H1, L, 0, "Decisions");
+        tpl_line(N, L, 1, "What was agreed");
+        tpl_line(ST_H1, L, 0, "Actions");
+        tpl_line(N, L, 1, "Who does what, and by when");
     }
     curfmt = fmt_default();
     caret = anchor = (Pos){0, 0};
@@ -1899,7 +1912,7 @@ static void backstage_draw(void)
     } else if (bs_page == 2) {
         gfx_text(0, 24, "New", 175, 50, C_BLUE);
         float cw = (W - 175 - 3 * 14) / 3;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 170, ph = 130;
             int hv = hover(x, y, cw, ph + 22);
             gfx_rect(x, y, cw, ph, C_WHITE);

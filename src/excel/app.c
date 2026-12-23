@@ -406,7 +406,8 @@ static int pending, pending_arg;
 static const struct {
     const char *name;
     u32 accent;
-} templates[4] = {{"Blank workbook", 0}, {"Monthly budget", 0x217346}, {"Invoice", 0x2F5496}, {"Grade book", 0xC55A11}};
+} templates[6] = {{"Blank workbook", 0},    {"Monthly budget", 0x217346}, {"Invoice", 0x2F5496},
+                  {"Grade book", 0xC55A11}, {"Timesheet", 0x7030A0},      {"Loan payments", 0x1F7A8C}};
 
 static void tpl_style(int r, int c1, int c2, int flags, u32 fill, u32 color, int numfmt)
 {
@@ -436,10 +437,54 @@ static void tpl_row(int r, const char *cells)
     }
 }
 
+/* a week of hours, and what a loan costs */
+static void build_small_template(int t, u32 accent)
+{
+    SH()->colw[0] = 150;
+    for (int c = 1; c < 5; c++)
+        SH()->colw[c] = 84;
+    if (t == 4) {
+        static const char *const day[5] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday"};
+        tpl_row(0, "Timesheet");
+        SH()->colw[3] = 108;
+        tpl_row(2, "Day|Start|End|Break (hours)|Hours");
+        for (int i = 0; i < 5; i++) {
+            char line[96];
+            snprintf(line, sizeof line, "%s|=TIME(9,0,0)|=TIME(17,30,0)|0.5|=(C%d-B%d)*24-D%d", day[i], i + 4, i + 4,
+                     i + 4);
+            tpl_row(3 + i, line);
+            tpl_style(3 + i, 1, 2, 0, 0, 0, NF_TIME);
+            tpl_style(3 + i, 4, 4, 0, 0, 0, NF_2DEC);
+        }
+        tpl_row(8, "Week total||||=SUM(E4:E8)");
+        tpl_style(8, 0, 4, S_B, 0xEDE3F5, 0, NF_2DEC);
+        tpl_style(2, 0, 4, S_B, accent, 0xFFFFFF, NF_GENERAL);
+    } else {
+        tpl_row(0, "Loan payments");
+        tpl_row(2, "Amount borrowed|10000");
+        tpl_row(3, "Yearly interest rate|0.06");
+        tpl_row(4, "Years|3");
+        tpl_row(6, "Monthly payment|=PMT(B4/12,B5*12,-B3)");
+        tpl_row(7, "Paid in all|=B7*B5*12");
+        tpl_row(8, "Of which interest|=B8-B3");
+        tpl_style(2, 1, 1, 0, 0, 0, NF_CURRENCY);
+        tpl_style(3, 1, 1, 0, 0, 0, NF_PERCENT2);
+        for (int r = 6; r <= 8; r++)
+            tpl_style(r, 1, 1, S_B, 0, 0, NF_CURRENCY);
+    }
+    tpl_style(0, 0, 0, S_B, 0, accent, NF_GENERAL);
+    sheet_extent(SH());
+    book_touch();
+}
+
 static void build_template(int t)
 {
     if (t <= 0) return;
     u32 ac_ = templates[t].accent;
+    if (t >= 4) {
+        build_small_template(t, ac_);
+        return;
+    }
     SH()->colw[0] = 130;
     for (int c = 1; c < 5; c++)
         SH()->colw[c] = 84;
@@ -4484,7 +4529,7 @@ static void backstage_draw(void)
     } else if (bs_page == 2) {
         gfx_text(0, 24, "New", 175, 50, C_GREEN);
         float cw = (W - 175 - 3 * 14) / 3;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 6; i++) {
             float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 170, ph = 130;
             int hv = ui_hover(x, y, cw, ph + 22);
             gfx_rect(x, y, cw, ph, C_WHITE);
