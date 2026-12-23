@@ -1141,6 +1141,70 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
 }
 
 /* ================================================================ load */
+/* copies an attribute's value from the element at tag (which ends at end), with its entities undone */
+static int tag_value(const char *tag, const char *end, const char *name, char *out, int cap)
+{
+    static const struct {
+        const char *code;
+        char c;
+    } ent[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+    const char *t = strstr(tag, name);
+    int n = 0;
+    out[0] = 0;
+    if (!t || t >= end) return 0;
+    for (t += strlen(name); t < end && *t != '"' && n < cap - 1;) {
+        int k = 0;
+        while (k < 5 && strncmp(t, ent[k].code, strlen(ent[k].code)))
+            k++;
+        out[n++] = k < 5 ? ent[k].c : *t;
+        t += k < 5 ? strlen(ent[k].code) : 1;
+    }
+    out[n] = 0;
+    return n;
+}
+
+/* the cells that are links, from the sheet's own list and the addresses in its relationships */
+static void load_links(const u8 *z, long zn, Sheet *sh, const char *sheet_path)
+{
+    char relp[192];
+    const char *sl = strrchr(sheet_path, '/');
+    if (!sl) return;
+    snprintf(relp, sizeof relp, "%.*s/_rels/%s.rels", (int)(sl - sheet_path), sheet_path, sl + 1);
+    long n, rn = 0;
+    u8 *sd = zip_extract(z, zn, sheet_path, &n);
+    if (!sd) return;
+    u8 *rx = zip_extract(z, zn, relp, &rn);
+    for (const char *c = (const char *)sd; (c = strstr(c, "<hyperlink ")) && sh->nlinks < MAXLINKS; c++) {
+        const char *end = strchr(c, '>');
+        if (!end) break;
+        char ref[24], rid[64], key[80];
+        int r, col;
+        if (!tag_value(c, end, " ref=\"", ref, sizeof ref)) continue;
+        char *colon = strchr(ref, ':');
+        if (colon) *colon = 0; /* a link over several cells stays on the first */
+        if (ref_parse(ref, &r, &col) != 0 || r < 0 || col < 0 || r >= MAXR || col >= MAXC) continue;
+        Link *q = &sh->links[sh->nlinks];
+        q->url[0] = 0;
+        if (rx && tag_value(c, end, " r:id=\"", rid, sizeof rid)) {
+            snprintf(key, sizeof key, "Id=\"%s\"", rid);
+            const char *at = strstr((const char *)rx, key);
+            if (at) {
+                const char *open = at;
+                while (open > (const char *)rx && *open != '<')
+                    open--;
+                const char *close = strchr(at, '>');
+                if (close) tag_value(open, close, "Target=\"", q->url, sizeof q->url);
+            }
+        } else if (tag_value(c, end, " location=\"", q->url + 1, sizeof q->url - 1))
+            q->url[0] = '#';
+        if (!q->url[0]) continue;
+        q->r = r, q->c = col;
+        sh->nlinks++;
+    }
+    free(rx);
+    free(sd);
+}
+
 static void load_notes(const u8 *z, long zn, Sheet *sh, const char *sheet_path)
 {
     char relp[192];
@@ -1324,6 +1388,7 @@ int xlsx_load(const char *path)
         if (!parse_xml(sd, n, sx_start, sx_end, sx_chars, x)) book_dropped++; /* the rest of a damaged sheet */
         free(sd);
         load_notes(z, zn, sh, sp);
+        load_links(z, zn, sh, sp);
         if (x->drawing_rid[0]) load_charts(z, zn, sh, B.n - 1, sp, x->drawing_rid);
         for (int k = 0; k < 256; k++)
             free(x->shared[k].f);
@@ -2029,6 +2094,21 @@ int xlsx_save(const char *path)
             }
             buf_s(&sx, "</dataValidations>");
         }
+        if (sh->nlinks) {
+            buf_s(&sx, "<hyperlinks>");
+            for (int i = 0; i < sh->nlinks; i++) {
+                const Link *q = &sh->links[i];
+                char ref[16];
+                ref_str(q->r, q->c, ref);
+                if (q->url[0] == '#') {
+                    buf_f(&sx, "<hyperlink ref=\"%s\" location=\"", ref);
+                    buf_esc(&sx, q->url + 1, strlen(q->url + 1));
+                    buf_s(&sx, "\"/>");
+                } else
+                    buf_f(&sx, "<hyperlink ref=\"%s\" r:id=\"rIdH%d\"/>", ref, i + 1);
+            }
+            buf_s(&sx, "</hyperlinks>");
+        }
         buf_s(&sx,
               "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
         if (sh->turned || sh->fit) {
@@ -2060,7 +2140,7 @@ int xlsx_save(const char *path)
 
         if (ok && sh->nchart) {
             int d = drawing_of_sheet[si];
-            Buf dx = {0}, drel = {0}, srel = {0};
+            Buf dx = {0}, drel = {0};
             buf_s(
                 &dx,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">");
@@ -2126,24 +2206,47 @@ int xlsx_save(const char *path)
             snprintf(nm, sizeof nm, "xl/drawings/_rels/drawing%d.xml.rels", d);
             ok = ok && !drel.bad && zipw_add(&zw, nm, drel.b, drel.n);
             buf_f(
-                &srel,
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing%d.xml\"/></Relationships>",
-                d);
-            snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1);
-            if (!sh->nnotes) ok = ok && !srel.bad && zipw_add(&zw, nm, srel.b, srel.n); /* else with the comments */
-            buf_f(
                 &ct,
                 "<Override PartName=\"/xl/drawings/drawing%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>",
                 d);
             free(dx.b);
             free(drel.b);
-            free(srel.b);
         }
+    }
+    for (int si = 0; si < B.n && ok; si++) { /* what each sheet points at: drawing, comments, links */
+        const Sheet *sh = B.s[si];
+        if (!sh->nchart && !sh->nnotes && !sh->nlinks) continue;
+        Buf rl = {0};
+        char nm[64];
+        buf_s(&rl, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships "
+                   "xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+#define REL "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+        if (sh->nchart)
+            buf_f(&rl, "<Relationship Id=\"rId1\" Type=\"" REL "drawing\" Target=\"../drawings/drawing%d.xml\"/>",
+                  drawing_of_sheet[si]);
+        if (sh->nnotes)
+            buf_f(&rl,
+                  "<Relationship Id=\"rId2\" Type=\"" REL "comments\" Target=\"../comments%d.xml\"/>"
+                  "<Relationship Id=\"rId3\" Type=\"" REL "vmlDrawing\" Target=\"../drawings/vmlDrawing%d.vml\"/>",
+                  si + 1, si + 1);
+        for (int i = 0; i < sh->nlinks; i++) {
+            const Link *q = &sh->links[i];
+            if (q->url[0] == '#') continue;
+            buf_f(&rl, "<Relationship Id=\"rIdH%d\" Type=\"" REL "hyperlink\" TargetMode=\"External\" Target=\"",
+                  i + 1);
+            buf_esc(&rl, q->url, strlen(q->url));
+            buf_s(&rl, "\"/>");
+        }
+#undef REL
+        buf_s(&rl, "</Relationships>");
+        snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1);
+        ok = !rl.bad && zipw_add(&zw, nm, rl.b, rl.n);
+        free(rl.b);
     }
     for (int si = 0; si < B.n && ok; si++) { /* comments, and the shapes Excel shows them with */
         const Sheet *sh = B.s[si];
         if (!sh->nnotes) continue;
-        Buf cm = {0}, vm = {0}, rl = {0};
+        Buf cm = {0}, vm = {0};
         char nm[64];
         buf_s(&cm, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                    "<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
@@ -2171,32 +2274,16 @@ int xlsx_save(const char *path)
         }
         buf_s(&cm, "</commentList></comments>");
         buf_s(&vm, "</xml>");
-        buf_s(&rl, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
-                   "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
-        if (sh->nchart)
-            buf_f(
-                &rl,
-                "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing%d.xml\"/>",
-                drawing_of_sheet[si]);
-        buf_f(
-            &rl,
-            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments%d.xml\"/>"
-            "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing\" Target=\"../drawings/vmlDrawing%d.vml\"/>"
-            "</Relationships>",
-            si + 1, si + 1);
         snprintf(nm, sizeof nm, "xl/comments%d.xml", si + 1);
         ok = ok && !cm.bad && zipw_add(&zw, nm, cm.b, cm.n);
         snprintf(nm, sizeof nm, "xl/drawings/vmlDrawing%d.vml", si + 1);
         ok = ok && !vm.bad && zipw_add(&zw, nm, vm.b, vm.n);
-        snprintf(nm, sizeof nm, "xl/worksheets/_rels/sheet%d.xml.rels", si + 1);
-        ok = ok && !rl.bad && zipw_add(&zw, nm, rl.b, rl.n);
         buf_f(
             &ct,
             "<Override PartName=\"/xl/comments%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>",
             si + 1);
         free(cm.b);
         free(vm.b);
-        free(rl.b);
     }
     buf_s(&wbx, "</sheets>");
     int areas = 0;

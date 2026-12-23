@@ -173,6 +173,7 @@ enum {
     CMD_SHRINK,
     CMD_DBLUNDER,
     CMD_NOTE,
+    CMD_LINK,
     CMD_NEXTNOTE,
     CMD_LIST,
     CMD_PICK,
@@ -252,6 +253,14 @@ static const Merge *merge_at(int r, int c)
         const Merge *m = &sh->merges[i];
         if (r >= m->r1 && r <= m->r2 && c >= m->c1 && c <= m->c2) return m;
     }
+    return NULL;
+}
+
+static Link *link_at(int r, int c)
+{
+    Sheet *sh = SH();
+    for (int i = 0; i < sh->nlinks; i++)
+        if (sh->links[i].r == r && sh->links[i].c == c) return &sh->links[i];
     return NULL;
 }
 
@@ -1685,6 +1694,31 @@ static void on_osk_chart_title(const char *t)
     book_touch();
 }
 
+/* the address typed for the current cell; nothing takes its link away, and an empty cell shows the address */
+static void on_osk_link(const char *t)
+{
+    Sheet *sh = SH();
+    Link *q = link_at(ar, ac);
+    if (!strcmp(t, "https://")) t = "";
+    if (!t[0] && !q) return;
+    if (t[0] && !q && sh->nlinks >= MAXLINKS) {
+        ui_toast("This sheet has all the links it can hold.");
+        return;
+    }
+    ckpt();
+    q = link_at(ar, ac);
+    if (!t[0])
+        *q = sh->links[--sh->nlinks];
+    else {
+        if (!q) q = &sh->links[sh->nlinks++];
+        q->r = ar, q->c = ac;
+        snprintf(q->url, sizeof q->url, "%s", t);
+        const Cell *x = sheet_cell(sh, ar, ac, 0);
+        if (!x || (!x->isf && x->type == V_EMPTY)) sheet_set_input(sh, ar, ac, q->url);
+    }
+    book_touch();
+}
+
 static void on_osk_note(const char *t)
 {
     Sheet *sh = SH();
@@ -1875,6 +1909,8 @@ static void duplicate_sheet(void)
     to->trow = from->trow, to->ntrows = from->ntrows;
     to->turned = from->turned, to->fit = from->fit;
     to->nnotes = from->nnotes;
+    memcpy(to->links, from->links, sizeof to->links);
+    to->nlinks = from->nlinks;
     memcpy(to->lists, from->lists, sizeof to->lists);
     to->nlists = from->nlists;
     to->maxr = from->maxr;
@@ -4088,6 +4124,12 @@ static void do_cmd(int cmd, int arg)
     found_note:
         break;
     }
+    case CMD_LINK: {
+        const Link *q = link_at(ar, ac);
+        ui_osk(q ? "Address (empty to remove the link)" : "Address", q ? q->url : "https://", 0, sizeof q->url - 1,
+               on_osk_link);
+        break;
+    }
     case CMD_NOTE: {
         Note *q = note_at(ar, ac);
         ui_osk("Comment (empty to delete)", q ? q->text : "", OSK_FLAG_MULTILINE, sizeof((Note *)0)->text - 1,
@@ -4481,11 +4523,12 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 64, 52, "Symbol v", 0, 11, 0, 1)) {
+        if (ui_btn(x, y, 64, 25, "Symbol v", 0, 11, 0, 1)) {
             px_ = x;
-            py_ = y + 52;
+            py_ = y + 25;
             do_cmd(CMD_SYMBOLMENU, 0);
         }
+        if (ui_btn(x, y + 27, 64, 25, "Link", 0, 11, link_at(ar, ac) != NULL, 1)) do_cmd(CMD_LINK, 0);
         x += 68;
         ui_group_label(x0, x - x0, "Text");
     } else if (cur_tab == TAB_FORMULAS) {
@@ -5480,6 +5523,8 @@ static void draw_grid(void)
                         }
                     }
                     u32 col = st.color ? ((st.color << 8) | 255) : (err ? RGB(192, 0, 0) : RGB(0, 0, 0));
+                    int linked = link_at(r, c) != NULL;
+                    if (linked) col = RGB(5, 99, 193);
                     if (num && st.numfmt == NF_NEGRED && t[0] == '(') col = RGB(192, 0, 0);
                     gfx_clip(fmaxf(x, gx0), y, fminf(clipw, gx0 + gw - x), h);
                     float base = y + h - (h - spx * 0.72f) / 2 - 1;
@@ -5499,7 +5544,7 @@ static void draw_grid(void)
                         }
                     } else
                         gfx_text(face, spx, t, cx, base, col);
-                    if (st.flags & (S_U | S_DBLU)) gfx_rect(cx, base + 1.5f, tw, 1, col);
+                    if ((st.flags & (S_U | S_DBLU)) || linked) gfx_rect(cx, base + 1.5f, tw, 1, col);
                     if (st.flags & S_DBLU) gfx_rect(cx, base + 3.5f, tw, 1, col);
                     if (st.flags & S_STRIKE) gfx_rect(cx, base - rh(r) * 0.2f, tw, 1, col);
                     gfx_clip(gx0, gy0, gw, gh);

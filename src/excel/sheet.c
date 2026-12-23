@@ -3397,6 +3397,15 @@ static void shift_extras(Sheet *sh, int is_row, int at, int by)
     }
     sh->nnotes = k;
     k = 0;
+    for (int i = 0; i < sh->nlinks; i++) {
+        Link m = sh->links[i];
+        s16 *v = is_row ? &m.r : &m.c;
+        if (by < 0 && *v == at) continue;
+        if (*v >= at) *v += by;
+        sh->links[k++] = m;
+    }
+    sh->nlinks = k;
+    k = 0;
     for (int i = 0; i < sh->nlists; i++) {
         PickList m = sh->lists[i];
         if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by)) sh->lists[k++] = m;
@@ -3578,6 +3587,28 @@ void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r
             to->notes[to->nnotes++] = n;
     }
     from->nnotes = k;
+    k = 0;
+    for (int i = 0; i < to->nlinks; i++) {
+        Link n = to->links[i];
+        int leaving = from == to && in_block(&m, n.r, n.c);
+        if (!leaving && n.r >= to_r && n.r < to_r + h && n.c >= to_c && n.c < to_c + w) continue;
+        to->links[k++] = n;
+    }
+    to->nlinks = k;
+    k = 0;
+    for (int i = 0; i < from->nlinks; i++) {
+        Link n = from->links[i];
+        if (!in_block(&m, n.r, n.c)) {
+            from->links[k++] = n;
+            continue;
+        }
+        n.r += m.dr, n.c += m.dc;
+        if (from == to)
+            from->links[k++] = n;
+        else if (to->nlinks < MAXLINKS)
+            to->links[to->nlinks++] = n;
+    }
+    from->nlinks = k;
     CARRY(merges, nmerge, MAXMERGE, Merge);
     CARRY(rules, nrule, MAXRULES, Rule);
     CARRY(lists, nlists, MAXLISTS, PickList);
@@ -3796,6 +3827,15 @@ int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int d
         sh->notes[k++] = q;
     }
     sh->nnotes = k;
+    k = 0;
+    for (int i = 0; i < sh->nlinks; i++) {
+        Link q = sh->links[i];
+        int a = q.r, b = q.c, c = q.r, d = q.c;
+        if (shift_rect(&x, &a, &b, &c, &d)) continue;
+        q.r = a, q.c = b;
+        sh->links[k++] = q;
+    }
+    sh->nlinks = k;
     SHIFT_LIST(merges, nmerge);
     SHIFT_LIST(parea, nparea);
     if (sh->ntrows && x.down && x.lo == 0 && x.hi == MAXC - 1) { /* whole rows moved */
@@ -3896,6 +3936,8 @@ typedef struct {
     int trow, ntrows;
     u8 turned, fit;
     Note notes[MAXNOTES];
+    Link links[MAXLINKS];
+    int nlinks;
     int nnotes;
     u32 tab;
     PickList lists[MAXLISTS];
@@ -3941,6 +3983,8 @@ BookSnap *book_snap(void)
         d->turned = sh->turned, d->fit = sh->fit;
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
+        memcpy(d->links, sh->links, sizeof d->links);
+        d->nlinks = sh->nlinks;
         d->tab = sh->tab;
         memcpy(d->lists, sh->lists, sizeof d->lists);
         d->nlists = sh->nlists;
@@ -3995,6 +4039,8 @@ void book_snap_restore(BookSnap *b)
         sh->turned = d->turned, sh->fit = d->fit;
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;
+        memcpy(sh->links, d->links, sizeof sh->links);
+        sh->nlinks = d->nlinks;
         sh->tab = d->tab;
         memcpy(sh->lists, d->lists, sizeof sh->lists);
         sh->nlists = d->nlists;

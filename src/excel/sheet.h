@@ -110,6 +110,11 @@ typedef struct {
     s16 r, c;
     char text[2048]; /* as much as the keyboard holds */
 } Note;              /* a cell comment */
+#define MAXLINKS 64
+typedef struct {
+    s16 r, c;
+    char url[512]; /* an address, or #Sheet!A1 for a place in the workbook */
+} Link;
 
 typedef struct {
     char name[32];
@@ -127,6 +132,8 @@ typedef struct {
     u8 turned;        /* how its pages stand: 0 as they best fit, 1 upright, 2 on their side */
     u8 fit;           /* shrunk until every column is on one page */
     Note notes[MAXNOTES];
+    Link links[MAXLINKS];
+    int nlinks;
     int nnotes;
     u32 tab; /* the tab's colour, 0xRRGGBB; 0 for none */
     PickList lists[MAXLISTS];
