@@ -116,6 +116,7 @@ enum {
     CMD_GOTOSLIDE,
     CMD_FINDTEXT,
     CMD_FINDCASE,
+    CMD_FINDWHOLE,
     CMD_AUTOFIX,
     CMD_REPLTEXT,
     CMD_REPLMENU,
@@ -463,18 +464,31 @@ static void build_template(int t)
 
 static char find_s[64];
 
-static int find_case; /* Find and Replace mind capitals */
+static int find_case;  /* Find and Replace mind capitals */
+static int find_whole; /* and take whole words only */
 
 static int find_same(const char *a, const char *b, int n)
 {
     return !(find_case ? strncmp(a, b, n) : strncasecmp(a, b, n));
 }
 
+static int find_word_char(char c)
+{
+    return isalnum((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80;
+}
+
+/* a match starting at s, within the text that starts at from */
+static int match_at(const char *from, const char *s, const char *what, int n)
+{
+    if (!find_same(s, what, n)) return 0;
+    return !find_whole || !((s > from && find_word_char(s[-1])) || find_word_char(s[n]));
+}
+
 static const char *find_in_text(const char *s, const char *what)
 {
     int n = (int)strlen(what);
-    for (; *s; s++)
-        if (find_same(s, what, n)) return s;
+    for (const char *from = s; *s; s++)
+        if (match_at(from, s, what, n)) return s;
     return NULL;
 }
 
@@ -515,7 +529,7 @@ static int replace_obj(Obj *o, const char *with, int before)
         char out[2048];
         int len = 0;
         for (const char *c = p->s; *c && len < (int)sizeof out - 1;) {
-            if (find_same(c, find_s, n)) {
+            if (match_at(p->s, c, find_s, n)) {
                 len += snprintf(out + len, sizeof out - len, "%s", with);
                 c += n;
                 if (!before && !count) ckpt();
@@ -3103,6 +3117,7 @@ static void do_cmd(int cmd, int arg)
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Find...", CMD_FINDTEXT, 0, 0xFFFFFFFF, 0);
         ui_popup_add(find_case ? "Match case: on" : "Match case: off", CMD_FINDCASE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add(find_whole ? "Whole words: on" : "Whole words: off", CMD_FINDWHOLE, 0, 0xFFFFFFFF, 0);
         ui_popup_add(autocorrect ? "AutoCorrect: on" : "AutoCorrect: off", CMD_AUTOFIX, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Replace...", CMD_REPLMENU, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Slide sorter", CMD_SORTER, 0, 0xFFFFFFFF, 0);
@@ -3172,6 +3187,10 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_AUTOFIX:
         autocorrect = !autocorrect;
+        break;
+    case CMD_FINDWHOLE:
+        find_whole = !find_whole;
+        ui_toast(find_whole ? "Find now takes whole words only." : "Find takes parts of words too.");
         break;
     case CMD_FINDCASE:
         find_case = !find_case;
