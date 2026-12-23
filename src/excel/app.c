@@ -788,6 +788,24 @@ static void autofit_cols(int from, int to)
     }
     book_touch();
 }
+/* after a change of number format, columns too narrow for their numbers grow, as Excel's do; never shrink */
+static void widen_for_numbers(int from, int to)
+{
+    Sheet *sh = SH();
+    char t[600];
+    for (int c = from; c <= to && c < MAXC; c++) {
+        if (cw(c) <= 0) continue; /* hidden stays hidden */
+        for (int r = rmin(); r <= rmax() && r <= sh->maxr; r++) {
+            if (!sh->cells[r][c] || cell_value(sh, r, c).t != V_NUM) continue;
+            CStyle st = style_get(sh->cells[r][c]->style);
+            if (st.numfmt == NF_GENERAL || st.flags & S_SHRINK) continue; /* these fit themselves */
+            cell_display(sh, r, c, t, sizeof t);
+            int px = st.size ? (14 * st.size + 5) / 11 : 14;
+            float w = gfx_text_w(FACE(0, st.flags & S_B ? 1 : 0, 0), px, t) + 10 + st.indent * 9;
+            if (w > sh->colw[c]) sh->colw[c] = w > 400 ? 400 : w;
+        }
+    }
+}
 /* a row just tall enough for its largest text, wrapped cells taking as many lines as they need */
 static void autofit_row(int r)
 {
@@ -3247,9 +3265,11 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_NUMFMT:
         apply_style(st_numfmt, arg, 0);
+        widen_for_numbers(cmin(), cmax());
         break;
     case CMD_DEC:
         apply_style(st_dec, arg, 0);
+        widen_for_numbers(cmin(), cmax());
         break;
     case CMD_FILLMENU:
         ui_popup_open(px_, py_);
