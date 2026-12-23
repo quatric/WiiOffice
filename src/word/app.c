@@ -2012,6 +2012,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                 float adv = p->t[i] == '\t'   ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
                             : p->t[i] == '\n' ? 0
                                               : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f);
+                adv += ln_stretch(l, p->t[i], i);
                 if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
                 px += adv * zoom;
                 c += adv;
@@ -2034,6 +2035,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             adv = 0;
         else
             adv = gfx_adv_em(face, shown_char(cp, f)) * pt;
+        adv += ln_stretch(l, cp, i);
         if ((f.flags & F_HL) && cp != '\n' && !has_sel)
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, RGB(255, 240, 90));
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {

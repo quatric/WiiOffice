@@ -38,7 +38,14 @@ typedef struct {
     u8 col;     /* and which cell the line is in */
     float cx0;  /* how far right its column of the page starts; 0 in the first */
 
+    float sp; /* in a justified line, what each space before jend is widened by */
+    int jend;
 } Ln;
+
+static inline float ln_stretch(const Ln *l, u32 c, int idx)
+{
+    return c == ' ' && idx < l->jend ? l->sp : 0;
+}
 
 typedef struct {
     u32 *t;

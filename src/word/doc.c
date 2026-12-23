@@ -423,6 +423,21 @@ static void para_break(Para *p)
         if (l->x < 0) l->x = 0;
         l->x += lead;
         l->absy = 0;
+        l->sp = 0;
+        l->jend = 0;
+        /* justified: every line but the last, and one broken by hand, reaches both margins */
+        if (p->align == AL_JUSTIFY && end > start && end < p->len && p->t[end - 1] != '\n') {
+            int jend = end, spaces = 0, tabs = 0;
+            while (jend > start && p->t[jend - 1] == ' ')
+                jend--;
+            for (int k = start; k < jend; k++)
+                spaces += p->t[k] == ' ', tabs += p->t[k] == '\t';
+            if (spaces && !tabs && room > wvis) {
+                l->sp = (room - wvis) / spaces;
+                l->jend = jend;
+                l->w = room;
+            }
+        }
         /* skip the spaces the break left at the start of the next line */
         start = end;
     } while (start < p->len || hard);
@@ -479,7 +494,7 @@ float line_x_at(const Para *p, const Ln *l, int idx)
 {
     float x = 0;
     for (int k = l->start; k < idx && k < l->end; k++)
-        x += adv_at(p, k, x);
+        x += adv_at(p, k, x) + ln_stretch(l, p->t[k], k);
     return PG.ml + l->cx0 + para_indent(p) + l->x + x;
 }
 
@@ -567,7 +582,7 @@ Pos view_to_pos(float x, float absy)
     int idx = l->start;
     for (; idx < l->end; idx++) {
         if (p->t[idx] == '\n') break;
-        float a = adv_at(p, idx, cx - PG.ml - l->cx0 - para_indent(p) - l->x);
+        float a = adv_at(p, idx, cx - PG.ml - l->cx0 - para_indent(p) - l->x) + ln_stretch(l, p->t[idx], idx);
         if (x < cx + a / 2) break;
         cx += a;
     }
