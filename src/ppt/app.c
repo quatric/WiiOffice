@@ -844,6 +844,39 @@ static void line_up(int how)
     }
 }
 
+/* even gaps between the selected objects, the outermost two staying where they are; 0 when fewer than three */
+static int space_out(int down)
+{
+    Obj *list[64];
+    int n = 0;
+    for (int i = 0; i < CS()->n && n < 64; i++)
+        if (chosen(i)) list[n++] = &CS()->o[i];
+    if (n < 3) return 0;
+    float lead[64], length[64];
+    for (int i = 0; i < n; i++) {
+        float at = down ? list[i]->y : list[i]->x, size = down ? list[i]->h : list[i]->w;
+        lead[i] = fminf(at, at + size);
+        length[i] = fabsf(size);
+    }
+    for (int i = 1; i < n; i++) /* in order of their centres */
+        for (int j = i; j > 0 && lead[j] + length[j] / 2 < lead[j - 1] + length[j - 1] / 2; j--) {
+            Obj *o = list[j];
+            float l = lead[j], s = length[j];
+            list[j] = list[j - 1], lead[j] = lead[j - 1], length[j] = length[j - 1];
+            list[j - 1] = o, lead[j - 1] = l, length[j - 1] = s;
+        }
+    float used = 0;
+    for (int i = 0; i < n; i++)
+        used += length[i];
+    float gap = (lead[n - 1] + length[n - 1] - lead[0] - used) / (n - 1), next = lead[0];
+    for (int i = 0; i < n; i++) {
+        float *at = down ? &list[i]->y : &list[i]->x;
+        *at += next - lead[i];
+        next += length[i] + gap;
+    }
+    return 1;
+}
+
 static void group_clear(void)
 {
     for (int i = 0; DK.n && i < CS()->n; i++)
@@ -1920,13 +1953,19 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < 6; i++)
             ui_popup_add(where[i], CMD_PLACE, i, 0xFFFFFFFF, 0);
+        if (grouped()) {
+            ui_popup_add("Space out across", CMD_PLACE, 6, 0xFFFFFFFF, 0);
+            ui_popup_add("Space out down", CMD_PLACE, 7, 0xFFFFFFFF, 0);
+        }
         break;
     }
     case CMD_PLACE:
         if (o) {
             ckpt();
             o = SO();
-            if (grouped())
+            if (arg >= 6) {
+                if (!space_out(arg == 7)) ui_toast("Select three or more objects first.");
+            } else if (grouped())
                 line_up(arg);
             else if (arg < 3)
                 o->x = arg == 0 ? 0 : arg == 1 ? (DK.w - o->w) / 2 : DK.w - o->w;
