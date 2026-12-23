@@ -515,6 +515,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:spacing") && attr(a, "w:line")) {
             int tenths = (atoi(attr(a, "w:line")) + 12) / 24;
             if (tenths > 11 && tenths <= 40) D.p[caret.p].spread = tenths;
+        } else if (!strcmp(el, "w:ilvl")) {
+            const char *v = attr(a, "w:val");
+            int lvl = v ? atoi(v) : 0;
+            D.p[caret.p].indent = lvl < 0 ? 0 : lvl > 8 ? 8 : lvl; /* a w:ind that follows has the last word */
         } else if (!strcmp(el, "w:numPr")) {
             if (!s->list) s->list = 1;
         } else if (!strcmp(el, "w:numId")) {
@@ -875,7 +879,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     }
     if (p->pagebreak) buf_s(b, "<w:pageBreakBefore/>");
     if (p->list) {
-        snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"%d\"/></w:numPr>", p->list);
+        snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"%d\"/><w:numId w:val=\"%d\"/></w:numPr>", p->indent, p->list);
         buf_s(b, t);
     }
     if (p->hr) buf_s(b, "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/></w:pBdr>");
@@ -1064,20 +1068,40 @@ int docx_save(const char *path)
         "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:color w:val=\"2F5496\"/><w:sz w:val=\"26\"/></w:rPr></w:style>"
         "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:color w:val=\"1F3763\"/><w:sz w:val=\"24\"/></w:rPr></w:style>"
         "</w:styles>";
-    static const char numbering[] =
+    static const char num_head[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
-        "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
-        "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"&#8226;\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"
-        "<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"
-        "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>"
-        "</w:numbering>";
+        "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">";
+    Buf num = {0};
+    buf_s(&num, num_head);
+    for (int kind = 0; kind < 2; kind++) { /* bullets, then numbers, each nine levels deep */
+        static const char *const dot[3] = {"&#8226;", "&#9702;", "&#9642;"};
+        static const char *const fmt[3] = {"decimal", "lowerLetter", "lowerRoman"};
+        char one[360];
+        snprintf(one, sizeof one, "<w:abstractNum w:abstractNumId=\"%d\">", kind);
+        buf_s(&num, one);
+        for (int lvl = 0; lvl < 9; lvl++) {
+            char text[12];
+            if (kind)
+                snprintf(text, sizeof text, "%%%d.", lvl + 1);
+            else
+                snprintf(text, sizeof text, "%s", dot[lvl % 3]);
+            snprintf(one, sizeof one,
+                     "<w:lvl w:ilvl=\"%d\"><w:start w:val=\"1\"/><w:numFmt w:val=\"%s\"/><w:lvlText w:val=\"%s\"/>"
+                     "<w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"%d\" w:hanging=\"360\"/></w:pPr></w:lvl>",
+                     lvl, kind ? fmt[lvl % 3] : "bullet", text, 720 * (lvl + 1));
+            buf_s(&num, one);
+        }
+        buf_s(&num, "</w:abstractNum>");
+    }
+    buf_s(&num, "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>"
+                "<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num></w:numbering>");
 
-    int ok = !doc.bad && zip_add(&out, ents, &ne, "[Content_Types].xml", ct0, sizeof ct0 - 1) &&
+    int ok = !doc.bad && !num.bad && zip_add(&out, ents, &ne, "[Content_Types].xml", ct0, sizeof ct0 - 1) &&
              zip_add(&out, ents, &ne, "_rels/.rels", rels, sizeof rels - 1) &&
              zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
              zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", dr.b, dr.n) &&
              zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
-             zip_add(&out, ents, &ne, "word/numbering.xml", numbering, sizeof numbering - 1) &&
+             zip_add(&out, ents, &ne, "word/numbering.xml", num.b, num.n) &&
              zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1) &&
              zip_add(&out, ents, &ne, "word/header1.xml", hd.b, hd.n);
     for (int i = 0; ok && i < doc_npics; i++) {
@@ -1092,6 +1116,7 @@ int docx_save(const char *path)
     free(dr.b);
     free(hd.b);
     free(doc.b);
+    free(num.b);
     free(out.b);
     if (ok) doc_modified = 0;
     return ok;

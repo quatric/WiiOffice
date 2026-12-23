@@ -438,11 +438,15 @@ float line_x_at(const Para *p, const Ln *l, int idx)
     return PG.ml + para_indent(p) + l->x + x;
 }
 
+/* a list item's place among its neighbours on the same level; deeper ones do not count or interrupt */
 int para_number(int pi)
 {
-    int n = 1;
-    while (pi - n >= 0 && D.p[pi - n].list == 2)
+    int n = 1, level = D.p[pi].indent;
+    for (int i = pi - 1; i >= 0 && D.p[i].list; i--) {
+        if (D.p[i].indent > level) continue;
+        if (D.p[i].indent < level || D.p[i].list != 2) break;
         n++;
+    }
     return n;
 }
 

@@ -548,6 +548,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Q", "Exit"},
     {"Insert > Picture", "PNG or JPEG from /WiiWord"},
     {"Tab at line start", "Indent the first line"},
+    {"Tab / Shift+Tab, in a list", "Level in, out"},
     {"Tab, in a table", "Next cell, or a new row"},
     {"Alt+F H N P R W", "Ribbon tabs"},
     {"F1", "This list"},
@@ -1538,11 +1539,25 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         float pt = f.size2 / 2.0f;
         int px = (int)(pt * zoom + 0.5f);
         float bx = plx + (PG.ml + 18) * zoom - 0;
-        if (p->list == 1)
-            gfx_glyph(face, px, 0x2022, bx, base, RGB(0, 0, 0));
-        else {
-            char b[12];
-            snprintf(b, sizeof b, "%d.", para_number(pi));
+        bx += p->indent * 36 * zoom; /* the mark moves in with its level */
+        if (p->list == 1) {
+            static const u32 dot[3] = {0x2022, 0x25E6, 0x25AA};
+            gfx_glyph(face, px, dot[p->indent % 3], bx, base, RGB(0, 0, 0));
+        } else { /* 1. then a. then i. */
+            char b[16];
+            int n = para_number(pi), kind = p->indent % 3;
+            if (kind == 1)
+                snprintf(b, sizeof b, "%c.", 'a' + (n - 1) % 26);
+            else if (kind == 2) {
+                static const int val[] = {10, 9, 5, 4, 1};
+                static const char *const sym[] = {"x", "ix", "v", "iv", "i"};
+                int k = 0;
+                for (int i = 0, left = n % 40; i < 5; i++)
+                    for (; left >= val[i]; left -= val[i])
+                        k += snprintf(b + k, sizeof b - k, "%s", sym[i]);
+                snprintf(b + k, sizeof b - k, ".");
+            } else
+                snprintf(b, sizeof b, "%d.", n);
             gfx_text(face, px, b, bx - 2, base, RGB(0, 0, 0));
         }
     }
@@ -2037,6 +2052,13 @@ static void handle_key(const input_key_event *ev)
         } else if (shift || D.p[caret.p].tbl) {
             ck(1);
             ed_insert_cp('\n');
+        } else if (D.p[caret.p].list && !D.p[caret.p].len && !ed_has_sel()) {
+            /* Enter on an empty item steps out a level, and then out of the list */
+            ck(0);
+            if (D.p[caret.p].indent)
+                ed_indent(-1);
+            else
+                ed_list(D.p[caret.p].list);
         } else {
             ck(0);
             ed_newline();
@@ -2060,6 +2082,12 @@ static void handle_key(const input_key_event *ev)
         ed_delete();
         return;
     case 0x2B:
+        /* in a list: Tab at the start goes a level in, Shift+Tab anywhere comes a level out */
+        if (D.p[caret.p].list && (shift || caret.i == 0)) {
+            ck(0);
+            ed_indent(shift ? -1 : 1);
+            return;
+        }
         /* Tab at the start of a written line indents its first line, as in Word */
         if (!shift && D.p[caret.p].len && caret.i == 0) {
             ck(0);
