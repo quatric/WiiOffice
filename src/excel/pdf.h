@@ -1,5 +1,8 @@
 #pragma once
+#include "pdfw.h"
 #include "sheet.h"
 
 /* one sheet as a PDF file; 0 when it could not be written */
-int sheet_pdf_save(Sheet *sh, const char *path);
+/* chart draws a chart or picture at the origin in screen pixels; pics lists the pictures it may use */
+int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *, float, float), const PdfPic *pics,
+                   int npics);

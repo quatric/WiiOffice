@@ -1,5 +1,5 @@
-/* File > Export PDF for a sheet: the cells in use, as many columns and rows to a page as fit, landscape when
-   they are wider than the page. Charts and pictures are left out. */
+/* File > Export PDF for a sheet: the cells in use and what floats over them, as many columns and rows to a page as
+   fit, landscape when they are wider than the page. A chart or picture is on the page its top left corner is on. */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +19,7 @@ typedef struct {
     int ncols, nrows;            /* pages across and down */
     int col0[ACROSS], row0[512]; /* where each starts */
     int lastc, lastr;
+    void (*chart)(PdfOut *o, Chart *ch, float w, float h); /* draws one at the origin, as on screen */
 } Job;
 
 static float col_pt(const Sheet *sh, int c)
@@ -77,19 +78,51 @@ static void draw_page(PdfOut *o, int k, void *ud)
             cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
         }
     }
+    /* where this page's cells start on the sheet, and how far they go, in points */
+    float left = 0, top = 0, wide = 0, deep = 0;
+    for (int c = 0; c <= c1; c++)
+        *(c < j->col0[across] ? &left : &wide) += col_pt(sh, c);
+    for (int r = 0; r <= r1; r++)
+        *(r < j->row0[down] ? &top : &deep) += row_pt(sh, r);
+    for (int i = 0; j->chart && i < sh->nchart; i++) {
+        Chart *ch = &sh->charts[i];
+        float x = ch->x * SCALE - left, y = ch->y * SCALE - top;
+        if (x < 0 || y < 0 || x >= wide || y >= deep) continue;
+        float high = o->high;
+        /* the screen's pixels, scaled and moved to where it goes */
+        PDFW_PUT(o, "q %.2f 0 0 %.2f %.2f %.2f cm\n", SCALE, SCALE, EDGE + x, high - EDGE - y);
+        o->high = 0;
+        j->chart(o, ch, ch->w, ch->h);
+        pdfw_unclip(o);
+        o->high = high;
+        PDFW_PUT(o, "Q\n");
+    }
     char num[24];
     snprintf(num, sizeof num, "%d / %d", k + 1, j->ncols * j->nrows);
     pdfw_label(o, sh->name, 8, EDGE, j->h - 18, 0, 0, 0x808080);
     pdfw_label(o, num, 8, j->w - EDGE, j->h - 18, 2, 0, 0x808080);
 }
 
-int sheet_pdf_save(Sheet *sh, const char *path)
+int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *, float, float), const PdfPic *pics,
+                   int npics)
 {
     static Job j;
     memset(&j, 0, sizeof j);
     j.sh = sh;
+    j.chart = chart;
     j.lastc = sh->maxc < 0 ? 0 : sh->maxc;
     j.lastr = sh->maxr < 0 ? 0 : sh->maxr;
+    for (int i = 0; chart && i < sh->nchart; i++) { /* the pages reach as far as what floats over the cells */
+        const Chart *ch = &sh->charts[i];
+        float x = 0, y = 0;
+        int c = 0, r = 0;
+        while (c < MAXC - 1 && x + sh->colw[c] < ch->x + ch->w)
+            x += sh->colw[c++];
+        while (r < MAXR - 1 && y + sh->rowh[r] < ch->y + ch->h)
+            y += sh->rowh[r++];
+        if (c > j.lastc) j.lastc = c;
+        if (r > j.lastr) j.lastr = r;
+    }
     float total = 0;
     for (int c = 0; c <= j.lastc; c++)
         total += col_pt(sh, c);
@@ -103,5 +136,5 @@ int sheet_pdf_save(Sheet *sh, const char *path)
     used = 0;
     for (int r = 0; r <= j.lastr; used += row_pt(sh, r), r++)
         if (used && used + row_pt(sh, r) > j.h - 2 * EDGE && j.nrows < 512) j.row0[j.nrows++] = r, used = 0;
-    return pdfw_save(path, j.ncols * j.nrows, j.w, j.h, draw_page, &j, NULL, 0);
+    return pdfw_save(path, j.ncols * j.nrows, j.w, j.h, draw_page, &j, pics, npics);
 }

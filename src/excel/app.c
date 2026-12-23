@@ -191,6 +191,7 @@ enum {
 /* ------------------------------------------------------------- state */
 static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1;
 static char path[256];
+static int pdf_export(const char *file);
 static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
 static float zoom = 1.0f;
@@ -3475,8 +3476,7 @@ static void do_cmd(int cmd, int arg)
         strncat(out, ".pdf", sizeof out - strlen(out) - 1);
         mkdir(DOC_DIR, 0777);
         const char *name = strrchr(out, '/');
-        snprintf(msg, sizeof msg, "%s %.60s", sheet_pdf_save(SH(), out) ? "Saved" : "Could not save",
-                 name ? name + 1 : out);
+        snprintf(msg, sizeof msg, "%s %.60s", pdf_export(out) ? "Saved" : "Could not save", name ? name + 1 : out);
         ui_toast(msg);
         break;
     }
@@ -4862,6 +4862,25 @@ legend:
             gfx_text(0, 9, t, px1 + 18, ly + 8, RGB(89, 89, 89));
         }
     if (selected) gfx_rect(x + w - 6, y + h - 6, 6, 6, C_GREEN);
+}
+
+static void pdf_chart_on(PdfOut *o, Chart *ch, float w, float h)
+{
+    gfx_to_pdf(o);
+    draw_chart(ch, 0, 0, w, h, 0);
+    gfx_to_pdf(NULL);
+}
+
+static int pdf_export(const char *file)
+{
+    static PdfPic pics[MAXPICTURES];
+    int n = 0;
+    for (int i = 0; i < MAXPICTURES; i++) {
+        long len = 0;
+        const u8 *data = book_pic(i, &len);
+        if (data) pics[n++] = (PdfPic){data, len};
+    }
+    return sheet_pdf_save(SH(), file, pdf_chart_on, pics, n);
 }
 
 /* ------------------------------------------------------------ grid */
