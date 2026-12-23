@@ -4452,6 +4452,17 @@ static void status_draw(void)
     gfx_text(0, 11, THEMES[DK.theme].name, W - 14 - gfx_text_w(0, 11, THEMES[DK.theme].name), y + 14, C_WHITE);
 }
 
+static int words_in(const char *s)
+{
+    int n = 0, inside = 0;
+    for (; s && *s; s++) {
+        int gap = *s == ' ' || *s == '\n' || *s == '\t';
+        n += !gap && !inside;
+        inside = !gap;
+    }
+    return n;
+}
+
 static void backstage_draw(void)
 {
     static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Export Outline", "Update", "Exit"};
@@ -4495,8 +4506,21 @@ static void backstage_draw(void)
         char t[160];
         gfx_text(0, 24, "Info", 175, 50, C_ORANGE);
         gfx_text(0, 13, path[0] ? path : "Not saved yet", 175, 86, C_TEXT);
-        snprintf(t, sizeof t, "%d slide%s", DK.n, DK.n == 1 ? "" : "s");
+        int hidden = 0, on_slides = 0, in_notes = 0;
+        for (int i = 0; i < DK.n; i++) {
+            const Slide *s = DK.s[i];
+            hidden += s->hidden != 0;
+            for (int k = 0; k < s->n; k++)
+                for (int p = 0; p < s->o[k].np; p++)
+                    on_slides += words_in(s->o[k].p[p].s);
+            in_notes += words_in(s->notes);
+        }
+        int said = in_notes ? in_notes : on_slides, mins = (said + 129) / 130; /* about 130 words a minute aloud */
+        snprintf(t, sizeof t, "%d slide%s, %d hidden", DK.n, DK.n == 1 ? "" : "s", hidden);
         gfx_text(0, 13, t, 175, 108, RGB(110, 110, 110));
+        snprintf(t, sizeof t, "%d words on slides, %d in notes.  About %d min to say %s.", on_slides, in_notes, mins,
+                 in_notes ? "the notes" : "the slides");
+        gfx_text(0, 13, t, 175, 126, RGB(110, 110, 110));
         gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
         gfx_text(0, 12, "Presentations for the Wii. Opens and saves .pptx.", 175, 172, RGB(110, 110, 110));
         gfx_text(0, 12, "Keeps pictures and tables. Charts and most animation effects are not supported.", 175, 190,
