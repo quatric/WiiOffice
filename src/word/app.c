@@ -548,6 +548,7 @@ static const HelpRow help_rows[] = {
     {"Drag selected text", "Move it"},
     {"Click in the left margin", "Select the line"},
     {"Double-click there", "Select the paragraph"},
+    {"Ctrl+click", "Select the sentence"},
     {"Ctrl+Alt+C R T E", "Type \u00a9 \u00ae \u2122 \u20ac"},
     {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
@@ -2673,6 +2674,23 @@ static void click_in_doc(void)
             p.p == sa.p && p.i > sa.i && p.i < sb.i) { /* pressed on the selection: it may be dragged away */
             moving = 1;
             moving_from = moving_to = p;
+            dragging = 0;
+        } else if (clicks == 1 && (INPUT_KeyModifiers() & INPUT_MOD_CTRL)) { /* the sentence around the click */
+            const Para *s = &D.p[p.p];
+            int from = 0, to = 0;
+            for (int i = 0; i < s->len; i++) {
+                u32 c = s->t[i];
+                if ((c == '.' || c == '!' || c == '?') && (i + 1 >= s->len || s->t[i + 1] == ' ')) {
+                    to = i + 1;
+                    while (to < s->len && s->t[to] == ' ')
+                        to++;
+                    if (p.i < to) break;
+                    from = to;
+                }
+                to = i + 1;
+            }
+            anchor = (Pos){p.p, from};
+            caret = (Pos){p.p, to < from ? s->len : to};
             dragging = 0;
         } else if (clicks > 2) { /* a third click takes the whole paragraph */
             anchor = (Pos){p.p, 0};
