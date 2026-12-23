@@ -1250,18 +1250,28 @@ static void ins_str(const char *t)
 }
 static int autocorrect = 1;
 
-/* a space or mark has just been typed: mend the word before it, if it is one of the usual slips */
-static void auto_fix(void)
+/* the curled form of a typed quote, by what is before it */
+static const char *curled(char c, const char *s, int at)
 {
-    SPara *p = epara();
-    int end = eidx - 1, start = end, len = strlen(p->s);
-    while (start > 0 && p->s[start - 1] != ' ' && p->s[start - 1] != '\n' && p->s[start - 1] != '\t')
+    int open = !at || strchr(" \t\n([{", s[at - 1]) != NULL;
+    return c == '"' ? (open ? "\xe2\x80\x9c" : "\xe2\x80\x9d") : (open ? "\xe2\x80\x98" : "\xe2\x80\x99");
+}
+
+/* a space or mark has just been typed before byte *at of s, which holds cap bytes: mend the word before it, if it is
+ * one of the usual slips, and give a sentence its capital */
+static void fix_text(char *s, int cap, int *at)
+{
+    int end = *at - 1, start = end, len = strlen(s);
+    while (start > 0 && s[start - 1] != ' ' && s[start - 1] != '\n' && s[start - 1] != '\t')
         start--;
+    while (start + 3 <= end && (!strncmp(s + start, "\xe2\x80\x9c", 3) || !strncmp(s + start, "\xe2\x80\x98", 3)))
+        start += 3; /* a word may follow an opening quote */
+    if (start == end) return;
     for (int k = 0; k < (int)(sizeof autofix / sizeof autofix[0]); k++) {
         const char *from = autofix[k][0], *to = autofix[k][1];
-        if ((int)strlen(from) != end - start || strncasecmp(p->s + start, from, end - start)) continue;
+        if ((int)strlen(from) != end - start || strncasecmp(s + start, from, end - start)) continue;
         char fixed[48];
-        int m = 0, capital = isupper((unsigned char)p->s[start]);
+        int m = 0, capital = isupper((unsigned char)s[start]);
         for (; *to && m < (int)sizeof fixed - 4; to++) {
             if (*to == '\'') { /* curled, like a typed one */
                 memcpy(fixed + m, "\xe2\x80\x99", 3);
@@ -1270,34 +1280,39 @@ static void auto_fix(void)
                 fixed[m++] = *to;
         }
         if (capital) fixed[0] = toupper((unsigned char)fixed[0]);
-        char *ns = realloc(p->s, len - (end - start) + m + 1);
-        if (!ns) return;
-        memmove(ns + start + m, ns + end, len - end + 1);
-        memcpy(ns + start, fixed, m);
-        p->s = ns;
-        eidx += m - (end - start);
+        if (len - (end - start) + m >= cap) return;
+        memmove(s + start + m, s + end, len - end + 1);
+        memcpy(s + start, fixed, m);
+        *at += m - (end - start);
         break;
     }
-    /* a capital at the start of a sentence */
-    int at = start;
-    while (at > 0 && p->s[at - 1] == ' ')
-        at--;
-    if ((!at || strchr("\t\n.!?", p->s[at - 1])) && p->s[eidx - 1] != '(' && p->s[start] >= 'a' && p->s[start] <= 'z')
-        p->s[start] -= 32;
+    int before = start;
+    while (before > 0 && s[before - 1] == ' ')
+        before--;
+    if ((!before || strchr("\t\n.!?", s[before - 1])) && s[*at - 1] != '(' && s[start] >= 'a' && s[start] <= 'z')
+        s[start] -= 32;
 }
 
-/* a typed quote, curled to open or to close by what is before it */
+static void auto_fix(void)
+{
+    SPara *p = epara();
+    int cap = strlen(p->s) + 64;
+    char *s = realloc(p->s, cap);
+    if (!s) return;
+    p->s = s;
+    fix_text(s, cap, &eidx);
+}
+
+/* a typed quote, curled to open or to close */
 static void ins_typed(char c)
 {
-    if (!autocorrect || (c != '"' && c != '\'')) {
+    if (autocorrect && (c == '"' || c == '\'')) {
+        erase_marked();
+        ins_str(curled(c, epara()->s, eidx));
+    } else {
         char s[2] = {c, 0};
         ins_str(s);
-        return;
     }
-    erase_marked();
-    const char *before = epara()->s;
-    int open = !eidx || strchr(" \t\n([{", before[eidx - 1]) != NULL;
-    ins_str(c == '"' ? (open ? "\xe2\x80\x9c" : "\xe2\x80\x9d") : (open ? "\xe2\x80\x98" : "\xe2\x80\x99"));
 }
 
 static void split_para(void)
@@ -3818,8 +3833,14 @@ static void handle_key(const input_key_event *ev)
             if (!typing || tcaret > len) tcaret = len;
             tcaret_key = here;
             if (typed) {
-                memmove(buf + tcaret + 1, buf + tcaret, len - tcaret + 1);
-                buf[tcaret++] = newline ? '\n' : ev->ch;
+                char one[2] = {newline ? '\n' : ev->ch, 0};
+                const char *in =
+                    autocorrect && (ev->ch == '"' || ev->ch == '\'') && !newline ? curled(ev->ch, buf, tcaret) : one;
+                int m = strlen(in);
+                memmove(buf + tcaret + m, buf + tcaret, len - tcaret + 1);
+                memcpy(buf + tcaret, in, m);
+                tcaret += m;
+                if (autocorrect && !newline && strchr(" .,!?:;", ev->ch)) fix_text(buf, sizeof buf, &tcaret);
             } else if (back && tcaret > 0) {
                 int from = char_left(buf, tcaret);
                 memmove(buf + from, buf + tcaret, len - tcaret + 1);
