@@ -171,6 +171,7 @@ static const HelpRow help_rows[] = {
     {"Tab", "Next object"},
     {"In a cell: arrows, Del", "Move, erase (F2 to start)"},
     {"Tab in the last cell", "New table row"},
+    {"Shift+Enter in a cell", "New line"},
     {"In a table: type, Tab", "Fill cells, next cell"},
     {"Enter / F2", "Edit text"},
     {"Arrows (+Shift)", "Nudge object"},
@@ -678,6 +679,20 @@ static void on_osk_tcell(const char *t)
     o = table_sel();
     cell_set(o, tcell, t);
     tcell = (tcell + 1) % (o->rows * o->cols);
+}
+
+/* make the rows tall enough for the cell with the most lines; rows share one height */
+static void table_fit(Obj *o)
+{
+    float need = 0;
+    for (int i = 0; i < o->np && i < o->rows * o->cols; i++) {
+        int lines = 1;
+        for (const char *s = o->p[i].s; *s; s++)
+            lines += *s == '\n';
+        float tall = 8 + o->p[i].size2 / 2.0f * (1 + 1.15f * (lines - 1));
+        if (lines > 1 && tall > need) need = tall;
+    }
+    if (need > o->h / o->rows) o->h = need * o->rows;
 }
 
 /* a table of another size, keeping what still fits */
@@ -2969,6 +2984,7 @@ static void handle_key(const input_key_event *ev)
                 tcaret = n;
                 ckpt();
                 cell_set(table_sel(), tcell, buf);
+                table_fit(table_sel());
             }
             return;
         }
@@ -2989,7 +3005,8 @@ static void handle_key(const input_key_event *ev)
             tcell = (tcell + ((ev->mods & INPUT_MOD_SHIFT) ? cells - 1 : 1)) % cells;
             return;
         }
-        if (ev->code == 0x28 || ev->code == 0x58) {
+        int newline = (ev->code == 0x28 || ev->code == 0x58) && (ev->mods & INPUT_MOD_SHIFT);
+        if ((ev->code == 0x28 || ev->code == 0x58) && !newline) {
             ui_osk("Cell text", t->p[tcell].s, 0, 190, on_osk_tcell);
             return;
         }
@@ -3027,7 +3044,7 @@ static void handle_key(const input_key_event *ev)
                 return;
             }
         }
-        int typed = ev->ch >= 32 && ev->ch < 127 && len < 190, back = ev->code == 0x2A;
+        int typed = (newline || (ev->ch >= 32 && ev->ch < 127)) && len < 190, back = ev->code == 0x2A;
         int forward = typing && ev->code == 0x4C;
         if (typed || back || forward) {
             char buf[200];
@@ -3040,7 +3057,7 @@ static void handle_key(const input_key_event *ev)
             tcaret_key = here;
             if (typed) {
                 memmove(buf + tcaret + 1, buf + tcaret, len - tcaret + 1);
-                buf[tcaret++] = ev->ch;
+                buf[tcaret++] = newline ? '\n' : ev->ch;
             } else if (back && tcaret > 0) {
                 int from = char_left(buf, tcaret);
                 memmove(buf + from, buf + tcaret, len - tcaret + 1);
@@ -3050,6 +3067,7 @@ static void handle_key(const input_key_event *ev)
                 memmove(buf + tcaret, buf + to, len - to + 1);
             }
             cell_set(t, tcell, buf);
+            table_fit(t);
             return;
         }
     }
