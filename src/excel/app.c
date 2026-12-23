@@ -868,6 +868,15 @@ static void pick_menu(float x, float y)
         ui_popup_add(pick_items[i], CMD_PICK, i, 0xFFFFFFFF, 0);
 }
 
+static void on_osk_chart_title(const char *t)
+{
+    Sheet *sh = SH();
+    if (sel_chart < 0 || sel_chart >= sh->nchart) return;
+    ckpt();
+    snprintf(sh->charts[sel_chart].title, sizeof sh->charts[0].title, "%s", t);
+    book_touch();
+}
+
 static void on_osk_note(const char *t)
 {
     Sheet *sh = SH();
@@ -1754,7 +1763,7 @@ static void do_chart(int type)
     ch->y = (int)abs_y(r1);
     ch->w = 300;
     ch->h = 200;
-    snprintf(ch->title, sizeof ch->title, "Chart %d", sh->nchart);
+    ch->title[0] = 0;
     sel_chart = sh->nchart - 1;
     book_touch();
 }
@@ -2578,8 +2587,8 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
     if (nrows < 1 || nser < 1) return;
     if (nrows > 40) nrows = 40;
     char title[64];
-    snprintf(title, sizeof title, "%s", ch->title[0] && strncmp(ch->title, "Chart ", 6) ? ch->title : "Chart Title");
-    if (nser == 1) {
+    snprintf(title, sizeof title, "%s", ch->title[0] ? ch->title : "Chart Title");
+    if (nser == 1 && !ch->title[0]) {
         cell_display(sh, ch->r1, first, title, sizeof title);
         if (!title[0]) strcpy(title, "Chart Title");
     }
@@ -3327,8 +3336,16 @@ static void grid_pointer(void)
                 }
             }
             if (hitc >= 0) {
+                static unsigned last_chart_frame;
+                int twice = sel_chart == hitc && ui.frame - last_chart_frame < 25;
+                last_chart_frame = ui.frame;
                 if (editing) end_edit(1, 0, 0);
                 sel_chart = hitc;
+                if (twice) { /* a second click renames it */
+                    drag = D_NONE;
+                    ui_osk("Chart title (empty for automatic)", sh->charts[hitc].title, 0, 63, on_osk_chart_title);
+                    return;
+                }
                 ckpt();
                 drag = resz ? D_CHART_SIZE : D_CHART_MOVE;
                 drag_idx = hitc;

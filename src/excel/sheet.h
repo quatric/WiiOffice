@@ -52,7 +52,7 @@ typedef struct {
 
 typedef struct {
     int type, sheet, r1, c1, r2, c2;
-    char title[32];
+    char title[64]; /* empty: named after the column charted */
     int x, y, w, h;
 } Chart; /* type 0 bar, 1 line, 2 pie; x,y,w,h in 100% pixels */
 

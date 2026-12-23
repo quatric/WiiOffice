@@ -683,11 +683,16 @@ typedef struct {
     int in_f;
     Buf f;
     int ser_open;
+    int in_title, in_t, seen_plot; /* the chart's own title, ahead of the axes' */
+    char title[64];
 } CX;
 static void cx_start(void *ud, const char *el, const char **a)
 {
     CX *c = ud;
     const char *l = local(el);
+    if (!strcmp(l, "plotArea")) c->seen_plot = 1;
+    if (!strcmp(l, "title") && !c->seen_plot) c->in_title = 1;
+    if (c->in_title && !strcmp(l, "t")) c->in_t = 1;
     if (!strcmp(l, "barChart"))
         c->type = 0;
     else if (!strcmp(l, "lineChart"))
@@ -709,6 +714,8 @@ static void cx_start(void *ud, const char *el, const char **a)
 static void cx_end(void *ud, const char *el)
 {
     CX *c = ud;
+    if (!strcmp(local(el), "title")) c->in_title = 0;
+    if (!strcmp(local(el), "t")) c->in_t = 0;
     if (!strcmp(local(el), "f") && c->in_f) {
         c->in_f = 0;
         if (c->nrefs < 12) snprintf(c->refs[c->nrefs++], 96, "%s", c->f.b ? (char *)c->f.b : "");
@@ -717,6 +724,8 @@ static void cx_end(void *ud, const char *el)
 static void cx_chars(void *ud, const char *t, int n)
 {
     CX *c = ud;
+    int have = (int)strlen(c->title);
+    if (c->in_t && have + n < (int)sizeof c->title) memcpy(c->title + have, t, n), c->title[have + n] = 0;
     if (c->in_f) buf_put(&c->f, t, n);
 }
 
@@ -936,7 +945,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
         ch->h = (int)(row_y(sh, dw->d[i].tr) - ch->y);
         if (ch->w < 120) ch->w = 240;
         if (ch->h < 80) ch->h = 160;
-        snprintf(ch->title, sizeof ch->title, "Chart %d", sh->nchart);
+        snprintf(ch->title, sizeof ch->title, "%s", c.title);
         (void)sheet_idx;
     }
     for (int i = 0; i < dw->n; i++)
@@ -1176,7 +1185,14 @@ static void write_chart(Buf *b, Chart *ch)
     Sheet *sh = B.s[ch->sheet];
     buf_s(
         b,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><c:chart><c:autoTitleDeleted val=\"1\"/><c:plotArea><c:layout/>");
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><c:chart>");
+    if (ch->title[0]) {
+        buf_s(b, "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>");
+        buf_esc(b, ch->title, strlen(ch->title));
+        buf_s(b, "</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>");
+    } else
+        buf_s(b, "<c:autoTitleDeleted val=\"1\"/>");
+    buf_s(b, "<c:plotArea><c:layout/>");
     static const char *const tags[6] = {"barChart", "lineChart", "pieChart", "barChart", "areaChart", "doughnutChart"};
     const char *tag = tags[ch->type >= 0 && ch->type < 6 ? ch->type : 0];
     int round = ch->type == 2 || ch->type == 5;
