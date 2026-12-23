@@ -676,6 +676,7 @@ static const HelpRow help_rows[] = {
     {"Drag the border", "Move the cells; Ctrl copies"},
     {"Double-click a border", "Fit a column or row"},
     {"Ctrl+click", "Pick another range"},
+    {"Ctrl+drag a sheet tab", "Copy the sheet there"},
     {"Arrows on a picture or chart", "Move it"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
@@ -1582,6 +1583,12 @@ static void duplicate_sheet(void)
     to->nlists = from->nlists;
     to->maxr = from->maxr;
     to->maxc = from->maxc;
+    to->tab = from->tab;
+    memcpy(to->charts, from->charts, sizeof to->charts);
+    to->nchart = from->nchart;
+    for (int i = 0; i < to->nchart; i++) /* a chart of its own cells reads the copy's */
+        if (to->charts[i].sheet >= 0 && to->charts[i].sheet < B.n && B.s[to->charts[i].sheet] == from)
+            to->charts[i].sheet = B.n - 1;
     select_sheet(B.n - 1);
     book_touch();
 }
@@ -4642,7 +4649,12 @@ static void draw_sheet_tabs(void)
         if (ui.held) {
             if (dragged && drop >= 0 && drop != tab_from) gfx_rect(drop_at, y, 3, TABS_H, RGB(23, 85, 50));
         } else {
-            if (dragged && drop >= 0 && drop != tab_from && tab_from == B.active) {
+            if (dragged && drop >= 0 && drop != tab_from && tab_from == B.active && ui.ctrl) { /* a copy, put there */
+                int n = B.n, at = drop > tab_from ? drop + 1 : drop;
+                duplicate_sheet();
+                while (B.n > n && B.active > at)
+                    swap_sheets(B.active, B.active - 1);
+            } else if (dragged && drop >= 0 && drop != tab_from && tab_from == B.active) {
                 ckpt();
                 while (B.active != drop)
                     swap_sheets(B.active, B.active + (drop > B.active ? 1 : -1));
