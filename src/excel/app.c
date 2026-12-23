@@ -3565,37 +3565,50 @@ static const char *margins_name(const Sheet *sh)
     return "Margins: from the file";
 }
 
-/* 0 group rows, 1 ungroup, 2 and 3 fold and unfold the group here, 4 group columns, 5 ungroup */
+/* folds or unfolds the group the cursor is in or beside, of rows or of columns */
+static void fold(int cols, int hide)
+{
+    Sheet *sh = SH();
+    u8 *level = cols ? sh->clevel : sh->rlevel;
+    float *size = cols ? sh->colw : sh->rowh;
+    int at = cols ? ac : ar, max = cols ? MAXC : MAXR, i = at;
+    if (!level[i] && i + 1 < max && level[i + 1]) i++; /* the line before or after a group */
+    if (!level[i] && at > 0) i = at - 1;
+    int deep = level[i], i1 = i, i2 = i;
+    if (!deep) {
+        ui_toast(cols ? "Put the cursor in or beside a group of columns."
+                      : "Put the cursor in or beside a group of rows.");
+        return;
+    }
+    while (i1 > 0 && level[i1 - 1] >= deep)
+        i1--;
+    while (i2 < max - 1 && level[i2 + 1] >= deep)
+        i2++;
+    ckpt();
+    for (int k = i1; k <= i2; k++)
+        if (hide)
+            size[k] = 0;
+        else if (size[k] <= 0)
+            size[k] = cols ? DEF_COLW : DEF_ROWH;
+    if (hide) { /* the cursor cannot stay in what is folded away */
+        int out = i2 < max - 1 ? i2 + 1 : i1 > 0 ? i1 - 1 : 0;
+        if (cols)
+            ac = sc = out, sr = ar;
+        else
+            ar = sr = out, sc = ac;
+    }
+    book_touch();
+}
+
+/* 0 group rows, 1 ungroup, 2 and 3 fold and unfold; 4 to 7 the same for columns */
 static void group_do(int what)
 {
     Sheet *sh = SH();
-    if (what == 2 || what == 3) {
-        int r = ar;
-        if (!sh->rlevel[r] && r + 1 < MAXR && sh->rlevel[r + 1]) r++; /* the line above or below a group */
-        if (!sh->rlevel[r] && ar > 0) r = ar - 1;
-        int deep = sh->rlevel[r], r1 = r, r2 = r;
-        if (!deep) {
-            ui_toast("Put the cursor in or beside a group of rows.");
-            return;
-        }
-        while (r1 > 0 && sh->rlevel[r1 - 1] >= deep)
-            r1--;
-        while (r2 < MAXR - 1 && sh->rlevel[r2 + 1] >= deep)
-            r2++;
-        ckpt();
-        for (int i = r1; i <= r2; i++)
-            if (what == 2)
-                sh->rowh[i] = 0;
-            else if (sh->rowh[i] <= 0)
-                sh->rowh[i] = DEF_ROWH;
-        if (what == 2) { /* the cursor cannot stay in what is folded away */
-            ar = sr = r2 < MAXR - 1 ? r2 + 1 : r1 > 0 ? r1 - 1 : 0;
-            sc = ac;
-        }
-        book_touch();
+    if ((what & 3) >= 2) {
+        fold(what >= 4, (what & 3) == 2);
         return;
     }
-    int cols = what >= 4, by = what == 0 || what == 4 ? 1 : -1;
+    int cols = what >= 4, by = (what & 3) == 0 ? 1 : -1;
     u8 *level = cols ? sh->clevel : sh->rlevel;
     ckpt();
     for (int i = cols ? cmin() : rmin(); i <= (cols ? cmax() : rmax()); i++)
@@ -3978,10 +3991,11 @@ static void do_cmd(int cmd, int arg)
         book_touch();
         break;
     case CMD_GROUPMENU: {
-        static const char *const what[6] = {"Group rows",  "Ungroup rows",  "Hide detail",
-                                            "Show detail", "Group columns", "Ungroup columns"};
+        static const char *const what[8] = {"Group rows",         "Ungroup rows",      "Hide row detail",
+                                            "Show row detail",    "Group columns",     "Ungroup columns",
+                                            "Hide column detail", "Show column detail"};
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 8; i++)
             ui_popup_add(what[i], CMD_GROUP, i, 0xFFFFFFFF, 0);
         break;
     }
