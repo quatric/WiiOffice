@@ -2086,12 +2086,20 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0) * zoom;
         float adv;
         if (cp == '\t')
-            adv = (floorf(xcur / 36.f) + 1.f) * 36.f - xcur;
+            adv = tab_adv(p, i, xcur);
         else if (cp == '\n')
             adv = 0;
         else
             adv = gfx_adv_em(face, shown_char(cp, f)) * pt;
         adv += ln_stretch(l, cp, i);
+        if (cp == '\t') {
+            int lead = tab_leader(p, i, xcur);
+            if (lead == 3)
+                gfx_rect(pen, base + 1, adv * zoom, 1, RGB(0, 0, 0));
+            else if (lead)
+                for (float dx = 2 * zoom; dx < (adv - 1) * zoom; dx += 4 * zoom)
+                    gfx_rect(pen + dx, base - (lead == 2 ? 3 * zoom : 1), lead == 2 ? 2 * zoom : 1, 1, RGB(0, 0, 0));
+        }
         if ((f.flags & F_HL) && cp != '\n' && !has_sel)
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, (hl_colors[f.hl < HL_COUNT ? f.hl : 0] << 8) | 255);
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {

@@ -61,6 +61,14 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             pdfw_box(o, x, base - size * 0.3f - 1, adv, 0.6f, col);
             pdfw_box(o, x, base - size * 0.3f + 1, adv, 0.6f, col);
         }
+        if (cp == '\t') {
+            int lead = tab_leader(p, i, x - line_x_at(p, l, l->start));
+            if (lead == 3)
+                pdfw_box(o, x, base + 1, adv, 0.6f, col);
+            else if (lead)
+                for (float dx = 2; dx < adv - 1; dx += 4)
+                    pdfw_box(o, x + dx, base - (lead == 2 ? 3 : 1), lead == 2 ? 2 : 0.8f, 0.8f, col);
+        }
         if (gap) continue;
         if (!n) face = face_no(f), pt = size, rx = x, ry = by, ink = col;
         run[n++] = pdfw_western(shown_char(cp, f));

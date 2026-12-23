@@ -299,6 +299,8 @@ static void zip_finish(Buf *out, ZEnt *ents, int ne)
 /* ================================================================= reader */
 typedef struct {
     int in_body, in_ppr, in_rpr, in_r, in_t, in_tbl;
+    int in_tabs; /* inside a paragraph's list of tab stops */
+    TabSet stops;
     int first_para, cell_idx;
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
@@ -633,6 +635,29 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
     if (!strcmp(el, "w:pPr")) {
         s->in_ppr = 1;
+        memset(&s->stops, 0, sizeof s->stops);
+        return;
+    }
+    if (s->in_ppr && !strcmp(el, "w:tabs")) {
+        s->in_tabs = 1;
+        return;
+    }
+    if (s->in_tabs) {
+        const char *kind = attr(a, "w:val"), *pos = attr(a, "w:pos"), *lead = attr(a, "w:leader");
+        TabSet *t = &s->stops;
+        int tw = pos ? whole(pos) : 0;
+        if (!strcmp(el, "w:tab") && kind && strcmp(kind, "clear") && tw > 0 && tw < 32000 && t->n < MAXSTOPS) {
+            t->pos[t->n] = tw;
+            t->kind[t->n] = !strcmp(kind, "center")                          ? TAB_CENTER
+                            : !strcmp(kind, "right") || !strcmp(kind, "end") ? TAB_RIGHT
+                            : !strcmp(kind, "decimal")                       ? TAB_DECIMAL
+                                                                             : TAB_LEFT;
+            t->lead[t->n] = !lead || !strcmp(lead, "none") ? 0
+                            : !strcmp(lead, "hyphen")      ? 2
+                            : !strcmp(lead, "underscore")  ? 3
+                                                           : 1;
+            t->n++;
+        }
         return;
     }
     if (s->in_ppr && !s->in_rpr) {
@@ -848,9 +873,14 @@ static void XMLCALL on_end(void *ud, const char *el)
         s->in_rpr = 0;
         return;
     }
+    if (!strcmp(el, "w:tabs")) {
+        s->in_tabs = 0;
+        return;
+    }
     if (!strcmp(el, "w:pPr")) {
         s->in_ppr = 0;
         Para *p = &D.p[caret.p];
+        p->tabs = tabset_add(&s->stops);
         /* paragraph properties apply to the paragraph the caret is in */
         ed_style(s->style);
         if (s->style >= ST_H1 && s->style <= ST_H3 && s->bold_head[s->style - ST_H1]) curfmt.flags |= F_B;
@@ -1237,6 +1267,19 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     if (p->shade) {
         snprintf(t, sizeof t, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"%06X\"/>", p->shade & 0xFFFFFF);
         buf_s(b, t);
+    }
+    if (p->tabs && !p->tbl) {
+        static const char *const kinds[] = {"left", "center", "right", "decimal"};
+        static const char *const leads[] = {"", " w:leader=\"dot\"", " w:leader=\"hyphen\"",
+                                            " w:leader=\"underscore\""};
+        const TabSet *ts = &doc_tabs[p->tabs - 1];
+        buf_s(b, "<w:tabs>");
+        for (int k = 0; k < ts->n; k++) {
+            snprintf(t, sizeof t, "<w:tab w:val=\"%s\"%s w:pos=\"%d\"/>", kinds[ts->kind[k] & 3],
+                     leads[ts->lead[k] & 3], ts->pos[k]);
+            buf_s(b, t);
+        }
+        buf_s(b, "</w:tabs>");
     }
     snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);

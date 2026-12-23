@@ -64,6 +64,7 @@ typedef struct {
     u8 first;  /* 1 its first line starts half an inch in, 2 all the lines after it do */
     u32 shade; /* 0xRRGGBB behind it, with the top byte set; 0 is none */
     u8 note;   /* 1 + its comment in doc_notes, or 0 */
+    u8 tabs;   /* 1 + its own tab stops in doc_tabs, or 0 */
 
     u8 tbl;     /* a table row of this many cells, separated by tabs */
     float rowh; /* its height, set by layout */
@@ -197,9 +198,21 @@ void ed_set_footer(const char *s);
 #define NOTELEN   480
 #define AUTHORLEN 48
 extern char doc_notes[MAXNOTES][NOTELEN];
-extern char doc_authors[MAXNOTES][AUTHORLEN]; /* empty: written here */
-u8 doc_note_add(const char *s);               /* 1 + the slot, or 0 when they are all used */
-int ed_set_note(const char *s);               /* the caret paragraph's comment; empty removes it */
+/* a paragraph's own tab stops, as a file sets them; alike sets are stored once */
+#define MAXTABSETS 64
+#define MAXSTOPS   12
+enum { TAB_LEFT, TAB_CENTER, TAB_RIGHT, TAB_DECIMAL };
+typedef struct {
+    u8 n, kind[MAXSTOPS], lead[MAXSTOPS]; /* lead: 0 nothing, 1 dots, 2 hyphens, 3 a rule */
+    s16 pos[MAXSTOPS];                    /* twentieths of a point from the left margin */
+} TabSet;
+extern TabSet doc_tabs[MAXTABSETS];
+int tabset_add(const TabSet *t);                  /* 1 + its place, 0 when empty or out of room */
+int tab_leader(const Para *p, int i, float xcur); /* what fills the tab at i, which starts xcur into its line */
+float tab_adv(const Para *p, int i, float xcur);  /* and how far it reaches */
+extern char doc_authors[MAXNOTES][AUTHORLEN];     /* empty: written here */
+u8 doc_note_add(const char *s);                   /* 1 + the slot, or 0 when they are all used */
+int ed_set_note(const char *s);                   /* the caret paragraph's comment; empty removes it */
 typedef struct {
     u8 *data; /* the PNG or JPEG file as it was read */
     long n;

@@ -129,6 +129,7 @@ static void para_copy_props(Para *d, const Para *s)
     d->spread = s->spread;
     d->indent = s->indent;
     d->first = s->first;
+    d->tabs = s->tabs;
 
     d->tbl = s->tbl;
 
@@ -182,8 +183,12 @@ int link_count(void)
     return nlinks;
 }
 
+TabSet doc_tabs[MAXTABSETS];
+static int ntabsets;
+
 void doc_reset(void)
 {
+    ntabsets = 0;
     while (nlinks)
         free(links[--nlinks]);
     for (int i = 0; i < D.n; i++)
@@ -253,14 +258,59 @@ float char_pt(u32 c, Fmt f)
     return fmt_pt(f) * (f.flags & F_SMALL && !(f.flags & F_CAPS) && up(c) != c ? 0.75f : 1.0f);
 }
 
+
+int tabset_add(const TabSet *t)
+{
+    if (!t->n) return 0;
+    for (int i = 0; i < ntabsets; i++)
+        if (!memcmp(&doc_tabs[i], t, sizeof *t)) return i + 1;
+    if (ntabsets >= MAXTABSETS) return 0;
+    doc_tabs[ntabsets] = *t;
+    return ++ntabsets;
+}
+
+/* the paragraph's first stop past xcur, or -1 */
+static int stop_after(const Para *p, float xcur)
+{
+    if (!p->tabs || p->tbl) return -1;
+    const TabSet *t = &doc_tabs[p->tabs - 1];
+    int best = -1;
+    for (int k = 0; k < t->n; k++)
+        if (t->pos[k] / 20.0f - p->indent * 36.0f > xcur + 0.5f && (best < 0 || t->pos[k] < t->pos[best])) best = k;
+    return best;
+}
+
+int tab_leader(const Para *p, int i, float xcur)
+{
+    int k = p->t[i] == '\t' ? stop_after(p, xcur) : -1;
+    return k < 0 ? 0 : doc_tabs[p->tabs - 1].lead[k];
+}
+
+static float adv_at(const Para *p, int i, float xcur);
+
+/* how far the tab at i has to reach: to its own stop, else to the next half inch */
+float tab_adv(const Para *p, int i, float xcur)
+{
+    int k = stop_after(p, xcur);
+    if (k < 0) return (floorf(xcur / 36.f) + 1.f) * 36.f - xcur;
+    const TabSet *t = &doc_tabs[p->tabs - 1];
+    float to = t->pos[k] / 20.0f - p->indent * 36.0f - xcur;
+    if (t->kind[k] != TAB_LEFT) { /* what follows is set against the stop */
+        float w = 0;
+        for (int j = i + 1; j < p->len && p->t[j] != '\t' && p->t[j] != '\n'; j++) {
+            if (t->kind[k] == TAB_DECIMAL && p->t[j] == '.') break;
+            w += adv_at(p, j, 0);
+        }
+        to -= t->kind[k] == TAB_CENTER ? w / 2 : w;
+    }
+    return to > 0 ? to : 0;
+}
+
 static float adv_at(const Para *p, int i, float xcur)
 {
     u32 c = p->t[i];
     Fmt f = fmt_of(p->f[i]);
-    if (c == '\t') {
-        float next = (floorf(xcur / 36.f) + 1.f) * 36.f;
-        return next - xcur;
-    }
+    if (c == '\t') return tab_adv(p, i, xcur);
     if (c == '\n') return 0;
     return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f);
 }
