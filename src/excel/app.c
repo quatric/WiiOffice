@@ -1204,7 +1204,19 @@ static const char *ac_rest(void)
 }
 
 /* every function, the everyday ones first: the first that starts with what was typed is offered */
-static const char *const fn_names[] = {"SUM",
+static const char *const fn_names[] = {"BINOM.INV",
+                                       "DAVERAGE",
+                                       "DCOUNT",
+                                       "DCOUNTA",
+                                       "DGET",
+                                       "DMAX",
+                                       "DMIN",
+                                       "DPRODUCT",
+                                       "DSUM",
+                                       "PERCENTILE.EXC",
+                                       "QUARTILE.EXC",
+                                       "SKEW.P",
+                                       "SUM",
                                        "AVERAGE",
                                        "COUNT",
                                        "IF",

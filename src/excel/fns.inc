@@ -1671,6 +1671,105 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (*end || strlen(t) > 10) RET(verr("#NUM!"));
         RET(vnum((double)x));
     }
+    if (IS("PERCENTILE.EXC") || IS("QUARTILE.EXC")) {
+        WANT(2);
+        Nums l = nums_of(a, 0, 1);
+        double k = IS("QUARTILE.EXC") ? (int)ARG(1) / 4.0 : ARG(1), at = k * (l.n + 1);
+        Val v = verr("#NUM!");
+        qsort(l.v, l.n, sizeof *l.v, cmp_double);
+        if (k > 0 && k < 1 && at >= 1 && at <= l.n) {
+            int i = (int)at;
+            v = vnum(i < l.n ? l.v[i - 1] + (at - i) * (l.v[i] - l.v[i - 1]) : l.v[i - 1]);
+        }
+        free(l.v);
+        RET(v);
+    }
+    if (IS("SKEW.P")) {
+        WANT(1);
+        Nums l = nums_of(a, 0, n);
+        double mean = 0, m2 = 0, m3 = 0;
+        for (int i = 0; i < l.n; i++)
+            mean += l.v[i] / l.n;
+        for (int i = 0; i < l.n; i++) {
+            double d = l.v[i] - mean;
+            m2 += d * d / l.n;
+            m3 += d * d * d / l.n;
+        }
+        free(l.v);
+        RET(l.n && m2 > 0 ? vnum(m3 / (m2 * sqrt(m2))) : verr("#DIV/0!"));
+    }
+    if (IS("BINOM.INV") || IS("CRITBINOM")) {
+        WANT(3);
+        double tries = floor(ARG(0)), p = ARG(1), want = ARG(2), sum = 0;
+        if (tries < 0 || tries > 100000 || p <= 0 || p >= 1 || want <= 0 || want >= 1) RET(verr("#NUM!"));
+        int k = 0;
+        for (; k < (int)tries; k++) {
+            sum += exp(lgamma(tries + 1) - lgamma(k + 1.0) - lgamma(tries - k + 1) + k * log(p) +
+                       (tries - k) * log1p(-p));
+            if (sum >= want) break;
+        }
+        RET(vnum(k));
+    }
+    /* the database functions: (table with headings, a column by name or number, conditions under the same headings) */
+    if (IS("DSUM") || IS("DCOUNT") || IS("DCOUNTA") || IS("DAVERAGE") || IS("DMAX") || IS("DMIN") || IS("DGET") ||
+        IS("DPRODUCT")) {
+        WANT(3);
+        if (a[0].t != V_RANGE || a[2].t != V_RANGE) RET(verr("#VALUE!"));
+        Rng db = rng_stack[(int)a[0].n], cr = rng_stack[(int)a[2].n];
+        int cols = db.c2 - db.c1 + 1, rows = db.r2 - db.r1 + 1, crows = cr.r2 - cr.r1 + 1, ccols = cr.c2 - cr.c1 + 1;
+        Val want = to_scalar(a[1]);
+        int field = want.t == V_NUM ? (int)want.n - 1 : -1;
+        for (int c = 0; want.t == V_STR && c < cols; c++) {
+            Val h = rng_at(a[0], 0, c);
+            if (h.t == V_STR && !strcasecmp(h.s, want.s)) field = c;
+        }
+        if (field < 0 || field >= cols) RET(verr("#VALUE!"));
+        double sum = 0, prod = 1, mx = -1e308, mn = 1e308;
+        int met = 0, numbers = 0, filled = 0;
+        Val only = verr("#VALUE!");
+        for (int r = 1; r < rows && db.r1 + r < MAXR; r++) {
+            int any = 0;
+            for (int cri = 1; cri < crows && !any; cri++) { /* a row of conditions holds all at once; any row will do */
+                int all = 1;
+                for (int k = 0; k < ccols && all; k++) {
+                    Val head = rng_at(a[2], 0, k), cell = rng_at(a[2], cri, k);
+                    if (cell.t == V_EMPTY || head.t != V_STR) continue;
+                    int at = -1;
+                    for (int c = 0; c < cols; c++) {
+                        Val h = rng_at(a[0], 0, c);
+                        if (h.t == V_STR && !strcasecmp(h.s, head.s)) at = c;
+                    }
+                    if (at < 0) continue;
+                    char crit[128];
+                    crit_text(cell, crit, sizeof crit);
+                    Val v = rng_at(a[0], r, at);
+                    if (cell.t == V_STR && crit[0] != '<' && crit[0] != '>' && crit[0] != '=')
+                        all = v.t == V_STR && !strncasecmp(v.s, crit, strlen(crit)); /* plain words: begins with */
+                    else
+                        all = match_crit(v, crit);
+                }
+                any = all;
+            }
+            if (!any) continue;
+            Val v = rng_at(a[0], r, field);
+            met++;
+            only = v;
+            if (v.t != V_EMPTY) filled++;
+            if (v.t != V_NUM) continue;
+            numbers++;
+            sum += v.n;
+            prod *= v.n;
+            if (v.n > mx) mx = v.n;
+            if (v.n < mn) mn = v.n;
+        }
+        if (IS("DGET")) RET(met == 1 ? only : verr(met ? "#NUM!" : "#VALUE!"));
+        if (IS("DSUM")) RET(vnum(sum));
+        if (IS("DCOUNT")) RET(vnum(numbers));
+        if (IS("DCOUNTA")) RET(vnum(filled));
+        if (IS("DAVERAGE")) RET(numbers ? vnum(sum / numbers) : verr("#DIV/0!"));
+        if (IS("DPRODUCT")) RET(vnum(numbers ? prod : 0));
+        RET(vnum(!numbers ? 0 : IS("DMAX") ? mx : mn));
+    }
     if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
         WANT(1);
         Nums l = nums_of(a, 0, IS("DEVSQ") || IS("SKEW") || IS("KURT") ? n : 1);
