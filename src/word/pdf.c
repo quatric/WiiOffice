@@ -107,6 +107,52 @@ static void running_text(PdfOut *o, const char *text, float base)
     pdfw_label(o, text, pt, PG.w / 2, base, 1, 0, 0x595959);
 }
 
+/* whether a paragraph is the first that its comment is on */
+static int new_comment(int pi)
+{
+    return D.p[pi].note && (!pi || D.p[pi - 1].note != D.p[pi].note);
+}
+
+/* The comments, listed on pages after the last one. Draws those on page `want` when there is
+ * somewhere to draw them, and gives how many pages the list takes: none without comments. */
+static int comment_pages(PdfOut *o, int want)
+{
+    const float pt = 11, step = 15, wide = PG.w - PG.ml - PG.mr;
+    float y = PG.mt + 30;
+    int page = 0, n = 0;
+    for (int pi = 0; pi < D.n; pi++) {
+        if (!new_comment(pi)) continue;
+        int id = D.p[pi].note - 1;
+        static char text[NOTELEN + AUTHORLEN + 24];
+        snprintf(text, sizeof text, "[%d] %s%s%s", ++n, doc_authors[id], doc_authors[id][0] ? ": " : "", doc_notes[id]);
+        for (const char *s = text; *s;) {
+            const char *q = s, *space = NULL;
+            float used = 0;
+            while (*q && *q != '\n' && q - s < 240) {
+                const char *next = q;
+                u32 c = gfx_utf8_next(&next);
+                used += gfx_adv_em(FACE(0, 0, 0), c) * pt;
+                if (used > wide && q > s) {
+                    if (space) q = space; /* leave the word for the next line */
+                    break;
+                }
+                q = next;
+                if (c == ' ') space = q;
+            }
+            char line[256];
+            memcpy(line, s, q - s);
+            line[q - s] = 0;
+            s = *q == '\n' ? q + 1 : q;
+            if (y + step > PG.h - PG.mb) page++, y = PG.mt;
+            y += step;
+            if (o && page == want) pdfw_label(o, line, pt, PG.ml, y, 0, 0, 0);
+        }
+        y += step / 2;
+    }
+    if (n && o && !want) pdfw_label(o, "Comments", 16, PG.ml, PG.mt + 16, 0, 1, 0);
+    return n ? page + 1 : 0;
+}
+
 static void page_out(PdfOut *o, int k)
 {
     if (PG.bg) pdfw_box(o, 0, 0, PG.w, PG.h, PG.bg & 0xFFFFFF);
@@ -135,10 +181,17 @@ static void page_out(PdfOut *o, int k)
             snprintf(num, sizeof num, "%d", k + 1);
         pdfw_label(o, num, 11, PG.w / 2, PG.h - 30, 1 ? 1 : 2, 0, 0x595959);
     }
-    int lineno = 0;
+    int lineno = 0, nth = 0;
     for (int pi = 0; pi < D.n; pi++) {
         const Para *p = &D.p[pi];
+        nth += new_comment(pi);
         if (!p->nln) continue;
+        if (new_comment(pi) && page_of(p->ln[0].absy) == k) { /* its number in the margin */
+            char mark[12];
+            snprintf(mark, sizeof mark, "[%d]", nth);
+            pdfw_label(o, mark, 9, PG.w - PG.mr + 6, p->ln[0].absy - k * (PG.h + PAGE_GAP) + p->ln[0].asc, 0, 0,
+                       0xC55A11);
+        }
         if (p->tbl && page_of(p->ln[0].absy) == k) {
             float top = p->ln[0].absy - p->ln[0].yoff - k * (PG.h + PAGE_GAP);
             float left = PG.ml + p->ln[0].cx0, cw = col_width() / p->tbl;
@@ -200,7 +253,10 @@ static void page_out(PdfOut *o, int k)
 static void draw_page(PdfOut *o, int k, void *ud)
 {
     (void)ud;
-    page_out(o, k);
+    if (k < doc_pages)
+        page_out(o, k);
+    else
+        comment_pages(o, k - doc_pages);
 }
 
 int pdf_save(const char *path)
@@ -209,5 +265,5 @@ int pdf_save(const char *path)
     doc_layout();
     for (int i = 0; i < doc_npics; i++)
         pics[i] = (PdfPic){doc_pics[i].data, doc_pics[i].n};
-    return pdfw_save(path, doc_pages, PG.w, PG.h, draw_page, NULL, pics, doc_npics);
+    return pdfw_save(path, doc_pages + comment_pages(NULL, 0), PG.w, PG.h, draw_page, NULL, pics, doc_npics);
 }
