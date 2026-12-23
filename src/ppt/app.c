@@ -98,6 +98,7 @@ enum {
     CMD_CENTERH,
     CMD_CENTERV,
     CMD_CUTOBJ,
+    CMD_EDITMENU,
     CMD_SORTER,
     CMD_GOTOSLIDE,
     CMD_FINDTEXT,
@@ -2374,6 +2375,17 @@ static void do_cmd(int cmd, int arg)
             deck_modified = 1;
         }
         break;
+    case CMD_EDITMENU:
+        ui_popup_open(px_, py_);
+        if (SO()) {
+            ui_popup_add("Cut object", CMD_CUTOBJ, 0, 0xFFFFFFFF, 0);
+            ui_popup_add("Copy object", CMD_COPY, 0, 0xFFFFFFFF, 0);
+        }
+        if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Find...", CMD_FINDTEXT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Replace...", CMD_REPLMENU, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Slide sorter", CMD_SORTER, 0, 0xFFFFFFFF, 0);
+        break;
     case CMD_CUTOBJ:
         if (o) {
             do_cmd(CMD_COPY, 0);
@@ -2753,8 +2765,16 @@ static void ribbon_draw(void)
             py_ = y + 52;
             do_cmd(CMD_SYMBOLMENU, 0);
         }
-        x += 68;
+        x += 126;
         ui_group_label(x0, x - x0, "Text");
+        ui_vsep(x, y, 62);
+        x += 4;
+        /* what a keyboard reaches by shortcuts, for the Wii Remote */
+        if (ui_btn(x, y, 52, 52, "Edit v", 0, 11, 0, 1)) {
+            px_ = x - 80;
+            py_ = y + 52;
+            do_cmd(CMD_EDITMENU, 0);
+        }
     } else if (cur_tab == TAB_DESIGN) {
         x0 = x;
         for (int i = 0; i < NTHEMES; i++) {
