@@ -411,6 +411,9 @@ static void sl_start(void *ud, const char *el0, const char **a)
     } else if (!strcmp(el, "buChar") && p->in_pPr) {
         SPara *s = cur_para(p);
         if (s) s->bullet = 1;
+    } else if (!strcmp(el, "buAutoNum") && p->in_pPr) {
+        SPara *s = cur_para(p);
+        if (s) s->bullet = 2;
     } else if (!strcmp(el, "r") && p->in_p)
         p->in_r = 1;
     else if ((!strcmp(el, "rPr") || !strcmp(el, "endParaRPr")) && p->in_p) {
@@ -1077,7 +1080,12 @@ static void put_text(Buf *b, const Obj *o)
         buf_f(b, "<a:p><a:pPr algn=\"%s\"", p->align == AL_C ? "ctr" : p->align == AL_R ? "r" : "l");
         char gap[72] = "";
         if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
-        if (p->bullet)
+        if (p->bullet == 2)
+            buf_f(b,
+                  " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum "
+                  "type=\"arabicPeriod\"/></a:pPr>",
+                  gap);
+        else if (p->bullet)
             buf_f(
                 b,
                 " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",

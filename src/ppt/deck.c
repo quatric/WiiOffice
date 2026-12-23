@@ -896,7 +896,23 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         if (p->bullet && l->start == 0 && l->para >= 0) {
             float bx = x + (INSET + (p->align == AL_L ? 0 : l->x - INSET - BULLET_IND * L.scale)) * k;
             (void)bx;
-            gfx_glyph(face, (int)(px + 0.5f), 0x2022, x + (l->x - BULLET_IND * L.scale * 0.8f) * k, base, col);
+            float at = x + (l->x - BULLET_IND * L.scale * 0.8f) * k;
+            if (p->bullet == 2) { /* numbered: one more than the run of numbered lines above */
+                int no = 1;
+                for (int q = l->para - 1; q >= 0 && o->p[q].bullet == 2; q--)
+                    no++;
+                char num[8];
+                snprintf(num, sizeof num, "%d.", no);
+                float wide = 0;
+                for (const char *c = num; *c; c++)
+                    wide += font_adv(face, (u8)*c, pt) * k;
+                at = x + l->x * k - wide - px * 0.3f; /* ends just short of the text */
+                for (const char *c = num; *c; c++) {
+                    gfx_glyph(face, (int)(px + 0.5f), (u8)*c, (float)(int)(at + 0.5f), base, col);
+                    at += font_adv(face, (u8)*c, pt) * k;
+                }
+            } else
+                gfx_glyph(face, (int)(px + 0.5f), 0x2022, at, base, col);
         }
         float pen = lx;
         for (int c = l->start, nx; c < l->end; c = nx) {

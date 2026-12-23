@@ -1464,7 +1464,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_BULLET: {
         SPara *p = cur_para();
-        if (p) apply_paras(f_bullet, !p->bullet);
+        if (p) apply_paras(f_bullet, (p->bullet + 1) % 3); /* bullets, numbers, neither */
         break;
     }
     case CMD_ALIGN:
@@ -1974,7 +1974,11 @@ static void ribbon_draw(void)
         x0 = x;
         if (ui_btn(x, y, 26, 24, NULL, 0, 11, cp && cp->bullet, cp != NULL)) do_cmd(CMD_BULLET, 0);
         for (int k = 0; k < 3; k++) {
-            gfx_rect(x + 5, y + 6 + k * 6, 3, 3, C_TEXT);
+            if (cp && cp->bullet == 2) {
+                static const char *const no[3] = {"1", "2", "3"};
+                gfx_text(0, 8, no[k], x + 4, y + 10 + k * 6, C_TEXT);
+            } else
+                gfx_rect(x + 5, y + 6 + k * 6, 3, 3, C_TEXT);
             gfx_rect(x + 11, y + 7 + k * 6, 10, 2, C_TEXT);
         }
         for (int i = 0; i < 3; i++) {
