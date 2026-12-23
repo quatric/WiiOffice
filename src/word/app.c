@@ -2870,9 +2870,11 @@ static void read_key(const input_key_event *ev)
     case 0x4A: /* Home, End */
         scroll_y = 0;
         break;
-    case 0x4D:
-        read_on((float)doc_height);
-        break;
+    case 0x4D: {
+        const Para *last = &D.p[D.n - 1]; /* the last words at the foot, not the blank rest of their page */
+        if (last->nln) scroll_y = (last->ln[last->nln - 1].absy + last->ln[last->nln - 1].h) * zoom + 30 - view_h();
+        clamp_scroll();
+    } break;
     }
 }
 
