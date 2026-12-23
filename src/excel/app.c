@@ -79,6 +79,7 @@ enum {
     CMD_REDO,
     CMD_SAVE,
     CMD_PDF,
+    CMD_CALC,
     CMD_SAVEAS,
     CMD_NEW,
     CMD_OPEN,
@@ -3901,6 +3902,10 @@ static void do_cmd(int cmd, int arg)
         ui_osk("File name (.xlsx or .csv)", path[0] ? ui_base(path) : "Book1.xlsx", OSK_FLAG_REQUIRE_TEXT, 80,
                on_osk_name);
         break;
+    case CMD_CALC: /* works everything out again, for RAND, TODAY and NOW */
+        sheet_gen++;
+        ui_toast("Recalculated.");
+        break;
     case CMD_PDF: { /* this sheet, beside the workbook and under its name */
         static char out[320], msg[96];
         snprintf(out, sizeof out, "%s", path[0] ? path : DOC_DIR "/Book1.xlsx");
@@ -5138,7 +5143,8 @@ static void ribbon_draw(void)
         x += 4;
         x0 = x;
         if (ui_btn(x, y, 66, 52, "Goal Seek", 0, 11, 0, 1)) do_cmd(CMD_GOALSEEK, 0);
-        if (ui_btn(x + 74, y, 60, 52, "Names v", 0, 11, 0, 1)) {
+        if (ui_btn(x + 74, y + 28, 60, 24, "Calculate", 0, 11, 0, 1)) do_cmd(CMD_CALC, 0);
+        if (ui_btn(x + 74, y, 60, 24, "Names v", 0, 11, 0, 1)) {
             px_ = x + 74;
             py_ = y + 52;
             do_cmd(CMD_NAMEMENU, 0);
@@ -7374,8 +7380,7 @@ static void handle_key(const input_key_event *ev)
         do_cmd(CMD_GOTO, 0);
         return;
     case 0x42: /* F9: work everything out again, for RAND, TODAY and NOW */
-        sheet_gen++;
-        ui_toast("Recalculated.");
+        do_cmd(CMD_CALC, 0);
         return;
     case 0x44:
         if (shift) do_cmd(CMD_ADDSHEET, 0);
