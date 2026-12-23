@@ -1209,6 +1209,84 @@ static Val fn_rows(const char *name, Val *a, int n)
     return v;
 }
 
+/* copy one cell of a range or single value into the list being built */
+static void list_copy(int r, int c, Val from, int fr, int fc)
+{
+    if (from.t == V_RANGE) {
+        Rng g = rng_stack[(int)from.n];
+        from = at_of(&g, fr, fc);
+    }
+    list_put(r, c, from.n, from.t == V_STR ? from.s : NULL);
+}
+
+static void shape_of(Val v, int *rows, int *cols)
+{
+    const Rng *g = v.t == V_RANGE ? &rng_stack[(int)v.n] : NULL;
+    *rows = g ? g->r2 - g->r1 + 1 : 1;
+    *cols = g ? g->c2 - g->c1 + 1 : 1;
+}
+
+/* TAKE, DROP, CHOOSECOLS, CHOOSEROWS, HSTACK and VSTACK: parts of lists, or lists joined */
+static Val fn_shape(const char *name, Val *a, int n)
+{
+    int rows, cols, e = 0;
+    if (n < 1) return verr("#N/A");
+    shape_of(a[0], &rows, &cols);
+    if (!strcasecmp(name, "HSTACK") || !strcasecmp(name, "VSTACK")) {
+        int down = !strcasecmp(name, "VSTACK"), along = 0, across = 0;
+        for (int k = 0; k < n; k++) {
+            int h, w;
+            shape_of(a[k], &h, &w);
+            along += down ? h : w;
+            /* Excel pads a shorter part with #N/A cells, which a list here cannot hold: better to fail outright */
+            if (k && (down ? w : h) != across) return verr("#N/A");
+            across = down ? w : h;
+        }
+        if (!list_fits(down ? along : across, down ? across : along)) return verr("#VALUE!");
+        for (int k = 0, at = 0; k < n; k++) {
+            int h, w;
+            shape_of(a[k], &h, &w);
+            for (int x = 0; x < (down ? h : w); x++, at++)
+                for (int y = 0; y < across; y++) {
+                    int r = down ? at : y, c = down ? y : at;
+                    list_copy(r, c, a[k], down ? x : y, down ? y : x);
+                }
+        }
+        return list_done(down ? along : across, down ? across : along);
+    }
+    if (n < 2) return verr("#N/A");
+    if (!strcasecmp(name, "CHOOSECOLS") || !strcasecmp(name, "CHOOSEROWS")) {
+        int bycol = !strcasecmp(name, "CHOOSECOLS"), of = bycol ? cols : rows, pick[16];
+        for (int k = 1; k < n; k++) {
+            int want = whole(as_num(a[k], &e));
+            if (want < 0) want += of + 1; /* counting back from the end */
+            if (e || want < 1 || want > of) return verr("#VALUE!");
+            pick[k - 1] = want - 1;
+        }
+        int h = bycol ? rows : n - 1, w = bycol ? n - 1 : cols;
+        if (!list_fits(h, w)) return verr("#VALUE!");
+        for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+                list_copy(r, c, a[0], bycol ? r : pick[r], bycol ? pick[c] : c);
+        return list_done(h, w);
+    }
+    /* TAKE keeps so many from the start, or the end if negative; DROP leaves them out */
+    int take = !strcasecmp(name, "TAKE"), from[2] = {0, 0}, len[2] = {rows, cols};
+    for (int k = 1; k < n && k < 3; k++) {
+        if (a[k].t == V_EMPTY) continue;
+        int want = whole(as_num(a[k], &e)), of = len[k - 1], by = want < 0 ? -want : want;
+        if (e) return verr("#VALUE!");
+        if (by > of) by = of;
+        len[k - 1] = take ? by : of - by;
+        from[k - 1] = take ? (want < 0 ? of - by : 0) : (want > 0 ? by : 0);
+    }
+    if (!list_fits(len[0], len[1])) return verr("#VALUE!");
+    for (int r = 0; r < len[0]; r++)
+        for (int c = 0; c < len[1]; c++)
+            list_copy(r, c, a[0], from[0] + r, from[1] + c);
+    return list_done(len[0], len[1]);
+}
+
 /* TRANSPOSE, MMULT, MINVERSE, MUNIT and SEQUENCE: functions whose answer is a list for another to read */
 static Val fn_matrix(const char *name, Val *a, int n)
 {
@@ -2019,6 +2097,9 @@ static Val call_fn(const char *name, Val *a, int n)
         return fn_matrix(name, a, n);
     if (!strcasecmp(name, "FILTER") || !strcasecmp(name, "SORT") || !strcasecmp(name, "UNIQUE"))
         return fn_rows(name, a, n);
+    if (!strcasecmp(name, "TAKE") || !strcasecmp(name, "DROP") || !strcasecmp(name, "CHOOSECOLS") ||
+        !strcasecmp(name, "CHOOSEROWS") || !strcasecmp(name, "HSTACK") || !strcasecmp(name, "VSTACK"))
+        return fn_shape(name, a, n);
     if (!strcasecmp(name, "SUMPRODUCT")) { /* any number of ranges or lists of one shape; words count as 0 */
         NEED(1);
         int rows = 1, cols = 1;

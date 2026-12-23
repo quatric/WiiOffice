@@ -1523,7 +1523,13 @@ static void write_formula(Buf *b, const char *f)
                                         "SHEET",
                                         "SHEETS",
                                         "ENCODEURL",
-                                        "NUMBERVALUE"};
+                                        "NUMBERVALUE",
+                                        "TAKE",
+                                        "DROP",
+                                        "CHOOSECOLS",
+                                        "CHOOSEROWS",
+                                        "HSTACK",
+                                        "VSTACK"};
     char quote = 0;
     const char *done = f;
     for (const char *p = f; *p; p++) {
