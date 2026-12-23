@@ -63,6 +63,7 @@ enum {
     CMD_BACK,
     CMD_NEWMENU,
     CMD_NEWSLIDE,
+    CMD_AGENDA,
     CMD_DUPSLIDE,
     CMD_DELSLIDE,
     CMD_SLIDEUP,
@@ -1788,6 +1789,41 @@ static void do_cmd(int cmd, int arg)
     case CMD_NEWSLIDE:
         new_slide(arg);
         break;
+    case CMD_AGENDA: { /* a second slide listing the titles of the ones that follow the first */
+        char list[1024];
+        int n = 0;
+        list[0] = 0;
+        for (int i = 1; i < DK.n; i++) {
+            if (DK.s[i]->hidden) continue;
+            for (int j = 0; j < DK.s[i]->n; j++) {
+                Obj *t = &DK.s[i]->o[j];
+                if (t->ph != PH_TITLE) continue;
+                char *text = obj_get_text(t);
+                if (text && text[0] && strcmp(text, "Agenda") && n + strlen(text) + 2 < sizeof list) {
+                    for (char *q = text; *q; q++)
+                        if (*q == '\n' || *q == '\r') *q = ' ';
+                    n += snprintf(list + n, sizeof list - n, "%s%s", n ? "\n" : "", text);
+                }
+                free(text);
+                break;
+            }
+        }
+        if (!n) {
+            ui_toast("Give the slides after the first one titles first.");
+            break;
+        }
+        ckpt();
+        edit_obj = -1;
+        Slide *s = slide_new_layout(1, 1);
+        if (!s) break;
+        for (int j = 0; j < s->n; j++)
+            obj_set_text(&s->o[j], s->o[j].ph == PH_TITLE ? "Agenda" : list);
+        cur = 1;
+        sel = -1;
+        deck_modified = 1;
+        want_thumb = 1;
+        break;
+    }
     case CMD_DUPSLIDE:
         ckpt();
         edit_obj = -1;
@@ -2369,6 +2405,8 @@ static void ribbon_draw(void)
             do_cmd(CMD_NEWMENU, 0);
         }
         x += 74;
+        if (ui_btn(x, y, 56, 52, "Agenda", 0, 11, 0, 1)) do_cmd(CMD_AGENDA, 0);
+        x += 60;
         ui_group_label(x0, x - x0, "Slides");
         ui_vsep(x, y, 62);
         x += 4;
