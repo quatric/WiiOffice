@@ -2077,6 +2077,10 @@ void ed_table_row(int add)
         int at = caret.p + (add != 2); /* 2 is above */
         if (!doc_ins_para(at)) return;
         make_row(at, cols);
+        if (add == 2 && D.p[at + 1].heads) { /* put above a repeated heading, the new row is the heading now */
+            D.p[at].heads = 1;
+            D.p[at + 1].heads = 0;
+        }
         caret.p = at;
     } else {
         if (D.n < 2) return;
@@ -2155,7 +2159,7 @@ int ed_table_sort(int skip_first)
         a--;
     while (b + 1 < D.n && D.p[b + 1].tbl)
         b++;
-    a += skip_first != 0;
+    a += skip_first || D.p[a].heads; /* a repeated heading stays on top */
     if (b - a < 1) return 0;
     sort_col = cell_column();
     for (int i = a + 1; i <= b; i++) /* insertion sort: rows that tie keep their order */
