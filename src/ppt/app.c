@@ -223,6 +223,7 @@ static const HelpRow help_rows[] = {
     {"Backspace", "Undo the last line drawn"},
     {"E", "Erase the drawing"},
     {"G", "See all slides"},
+    {"R", "Restart the timer"},
     {"A", "Advance by itself"},
     {"Home / End", "First, last slide"},
     {"Esc", "End the show"},
@@ -4355,6 +4356,10 @@ static void show_input(void)
             }
             if (ev.ch == 'c' || ev.ch == 'C') {
                 pen_col = (pen_col + 1) % NPENS;
+                continue;
+            }
+            if (ev.ch == 'r' || ev.ch == 'R') { /* the clock starts again, after a rehearsal or a question */
+                show_start = ui.frame;
                 continue;
             }
             if (ev.ch == 'e' || ev.ch == 'E') {
