@@ -519,7 +519,9 @@ static void sorter_draw(void)
     for (int i = first; i < DK.n && i < first + per; i++) {
         float x = 20 + ((i - first) % cols) * (tw + 20), y = 36 + ((i - first) / cols) * (th + 24);
         if (i == cur) gfx_rect(x - 3, y - 3, tw + 6, th + 6, C_ORANGE);
+        gfx_bound((int)x, (int)y, (int)tw, (int)th);
         slide_render(DK.s[i], x, y, k, R_THUMB, NULL, 0, 0);
+        gfx_unbound();
         char t[8];
         snprintf(t, sizeof t, "%d", i + 1);
         gfx_text(0, 11, t, x, y + th + 14, C_WHITE);
@@ -2387,7 +2389,10 @@ static void thumbs_draw(void)
         if (i == cur) {
             gfx_rect(x - 3, y - 3, 110, th + 6, C_ORANGE);
         }
+        float top = fmaxf(y, y0), bottom = fminf(y + th, y0 + ph);
+        gfx_bound((int)x, (int)top, 104, (int)fmaxf(bottom - top, 0));
         slide_render(DK.s[i], x, y, 104.0f / DK.w, R_THUMB, NULL, 0, 0);
+        gfx_unbound();
         if (DK.s[i]->hidden) {
             gfx_rect(x, y, 104, DK.h * 104.0f / DK.w, COL(230, 230, 230, 170));
             gfx_text(0, 10, "hidden", x + 34, y + 30, RGB(80, 80, 80));
@@ -3224,7 +3229,9 @@ static void show_run(void)
         float k = 74.0f / DK.h, nw = DK.w * k;
         if (next < DK.n) {
             gfx_text(0, 10, "Next", W - nw - 10, H - 100, RGB(180, 180, 180));
+            gfx_bound((int)(W - nw - 10), (int)(H - 96), (int)nw, 74);
             slide_render(DK.s[next], W - nw - 10, H - 96, k, R_THUMB, NULL, 0, 0);
+            gfx_unbound();
         } else
             gfx_text(0, 10, "Last slide", W - 90, H - 60, RGB(180, 180, 180));
     }

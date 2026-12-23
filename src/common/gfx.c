@@ -191,8 +191,30 @@ void gfx_line(float x1, float y1, float x2, float y2, u32 c)
 {
     GRRLIB_Line(x1, y1, x2, y2, c);
 }
+static int bound[4], bounded; /* left, top, right, bottom that no clip may widen past */
+
+void gfx_bound(int x, int y, int w, int h)
+{
+    bound[0] = x, bound[1] = y, bound[2] = x + w, bound[3] = y + h;
+    bounded = 1;
+    gfx_clip(x, y, w, h);
+}
+
+void gfx_unbound(void)
+{
+    bounded = 0;
+    gfx_unclip();
+}
+
 void gfx_clip(int x, int y, int w, int h)
 {
+    if (bounded) {
+        int r = x + w < bound[2] ? x + w : bound[2], b = y + h < bound[3] ? y + h : bound[3];
+        if (x < bound[0]) x = bound[0];
+        if (y < bound[1]) y = bound[1];
+        w = r - x;
+        h = b - y;
+    }
     if (x < 0) {
         w += x;
         x = 0;
