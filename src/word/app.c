@@ -2422,6 +2422,18 @@ static void draw_cursor(void)
         gfx_rect(mx + 1, my + i + 1, i * 0.55f, 1, C_WHITE);
 }
 
+/* AutoFormat as you type: --- alone on a line becomes a line across the page */
+static void typed_rule(void)
+{
+    const Para *p = &D.p[caret.p];
+    if (!autocorrect || ed_has_sel() || p->tbl || p->list || p->pic || p->len != 3 || caret.i != 3) return;
+    for (int i = 0; i < 3; i++)
+        if (p->t[i] != '-' && p->t[i] != 0x2014) return;
+    for (int i = 0; i < 3; i++)
+        ed_backspace();
+    if (!D.p[caret.p].hr) ed_toggle_line();
+}
+
 /* --------------------------------------------------------------- input */
 static void handle_key(const input_key_event *ev)
 {
@@ -2692,6 +2704,7 @@ static void handle_key(const input_key_event *ev)
                 ed_list(D.p[caret.p].list);
         } else {
             ck(0);
+            typed_rule();
             ed_newline();
         }
         return;
