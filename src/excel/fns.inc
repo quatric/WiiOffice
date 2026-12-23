@@ -334,11 +334,13 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("PROPER")) {
         WANT(1);
         arg_text(a[0], t, sizeof t);
-        for (int i = 0, in = 0; t[i]; i++) {
-            char c = t[i];
-            int letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-            if (letter) t[i] = in ? (c | 32) : (c & ~32);
-            in = letter;
+        recase(t, 0);
+        for (int i = 0, in = 0; t[i]; i = char_right(t, i)) {
+            unsigned char c = t[i], d = c == 0xC3 ? t[i + 1] : 0;
+            int accented = d >= 0x80 && d <= 0xBF && d != 0x97 && d != 0xB7;
+            if (!in && c >= 'a' && c <= 'z') t[i] = c - 32;
+            if (!in && accented && d >= 0xA0 && d <= 0xBE) t[i + 1] = d - 0x20;
+            in = accented || isalpha(c);
         }
         RET(vstr(t));
     }
