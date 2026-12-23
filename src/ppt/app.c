@@ -994,25 +994,64 @@ static void start_edit(int i)
     eidx = strlen(o->p[ep].s);
 }
 
-static int marked_text(int *from, int *to)
+static void para_del_at(Obj *o, int i);
+
+/* what is picked out, in reading order: line p0 from i0 to line p1 up to i1 */
+static int marked_range(int *p0, int *i0, int *p1, int *i1)
 {
-    if (edit_obj < 0 || mark < 0 || mark_obj != edit_obj || mark_para != ep) return 0;
-    int n = (int)strlen(CS()->o[edit_obj].p[ep].s), at = mark > n ? n : mark;
-    *from = at < eidx ? at : eidx;
-    *to = at < eidx ? eidx : at;
-    return *to > *from;
+    if (edit_obj < 0 || mark < 0 || mark_obj != edit_obj) return 0;
+    const Obj *o = &CS()->o[edit_obj];
+    if (mark_para >= o->np || ep >= o->np) return 0;
+    int n = (int)strlen(o->p[mark_para].s), at = mark > n ? n : mark;
+    int first = mark_para < ep || (mark_para == ep && at < eidx);
+    *p0 = first ? mark_para : ep;
+    *i0 = first ? at : eidx;
+    *p1 = first ? ep : mark_para;
+    *i1 = first ? eidx : at;
+    return *p0 != *p1 || *i1 > *i0;
 }
 
 static int erase_marked(void)
 {
-    int from, to;
-    if (!marked_text(&from, &to)) return mark = -1, 0;
-    char *t = CS()->o[edit_obj].p[ep].s;
-    memmove(t + from, t + to, strlen(t + to) + 1);
-    eidx = from;
+    int p0, i0, p1, i1;
+    if (!marked_range(&p0, &i0, &p1, &i1)) return mark = -1, 0;
+    Obj *o = &CS()->o[edit_obj];
+    if (p0 != p1) ckpt();
+    const char *tail = o->p[p1].s + i1;
+    char *joined = malloc(i0 + strlen(tail) + 1);
+    if (!joined) return mark = -1, 0;
+    memcpy(joined, o->p[p0].s, i0);
+    strcpy(joined + i0, tail);
+    free(o->p[p0].s);
+    o->p[p0].s = joined;
+    for (int k = p1; k > p0; k--)
+        para_del_at(o, k);
+    ep = p0;
+    eidx = i0;
     mark = -1;
     deck_modified = 1;
     return 1;
+}
+
+/* the picked words, with '\r' where one line ends and the next begins */
+static char *marked_copy(void)
+{
+    int p0, i0, p1, i1;
+    if (!marked_range(&p0, &i0, &p1, &i1)) return NULL;
+    const Obj *o = &CS()->o[edit_obj];
+    size_t len = 1;
+    for (int k = p0; k <= p1; k++)
+        len += strlen(o->p[k].s) + 1;
+    char *out = malloc(len), *w = out;
+    if (!out) return NULL;
+    for (int k = p0; k <= p1; k++) {
+        int from = k == p0 ? i0 : 0, to = k == p1 ? i1 : (int)strlen(o->p[k].s);
+        if (k > p0) *w++ = '\r';
+        memcpy(w, o->p[k].s + from, to - from);
+        w += to - from;
+    }
+    *w = 0;
+    return out;
 }
 
 static void ins_str(const char *t)
@@ -1208,43 +1247,74 @@ static void edit_key(const input_key_event *ev)
     }
 }
 
+/* copied words go back in, starting a new line wherever one was copied */
+static void paste_text(const char *t)
+{
+    for (;;) {
+        size_t n = strcspn(t, "\r");
+        char *line = strndup(t, n);
+        if (!line) return;
+        ins_str(line);
+        free(line);
+        if (!t[n]) return;
+        split_para();
+        t += n + 1;
+    }
+}
+
 /* the keys that pick text out, and those that act on what is picked; 1 when the key is used up */
 static int mark_key(const input_key_event *ev)
 {
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
-    char *t = CS()->o[edit_obj].p[ep].s;
-    int n = (int)strlen(t), from, to;
-    int moves = ev->code == 0x50 || ev->code == 0x4F || ev->code == 0x4A || ev->code == 0x4D;
+    Obj *o = &CS()->o[edit_obj];
+    if (ep >= o->np) return 0;
+    char *t = o->p[ep].s;
+    int n = (int)strlen(t), p0, i0, p1, i1;
+    int moves = ev->code >= 0x4F && ev->code <= 0x52;
+    moves = moves || ev->code == 0x4A || ev->code == 0x4D;
     if (shift && moves) {
-        if (mark < 0 || mark_obj != edit_obj || mark_para != ep) mark = eidx, mark_obj = edit_obj, mark_para = ep;
-        if (ev->code == 0x50 && eidx > 0) eidx = ctrl ? word_left(t, eidx) : char_left(t, eidx);
-        if (ev->code == 0x4F && eidx < n) eidx = ctrl ? word_right(t, eidx) : char_right(t, eidx);
+        if (mark < 0 || mark_obj != edit_obj) mark = eidx, mark_obj = edit_obj, mark_para = ep;
+        if (ev->code == 0x50) {
+            if (eidx > 0)
+                eidx = ctrl ? word_left(t, eidx) : char_left(t, eidx);
+            else if (ep > 0)
+                eidx = (int)strlen(o->p[--ep].s);
+        }
+        if (ev->code == 0x4F) {
+            if (eidx < n)
+                eidx = ctrl ? word_right(t, eidx) : char_right(t, eidx);
+            else if (ep + 1 < o->np)
+                ep++, eidx = 0;
+        }
+        if (ev->code == 0x52) caret_move_vert(-1);
+        if (ev->code == 0x51) caret_move_vert(1);
         if (ev->code == 0x4A) eidx = 0;
         if (ev->code == 0x4D) eidx = n;
         return 1;
     }
     char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
     if (ctrl && c == 'a') {
-        mark = 0, mark_obj = edit_obj, mark_para = ep;
-        eidx = n;
+        mark = 0, mark_obj = edit_obj, mark_para = 0;
+        ep = o->np - 1;
+        eidx = (int)strlen(o->p[ep].s);
         return 1;
     }
-    if (ctrl && (c == 'c' || c == 'x') && marked_text(&from, &to)) {
+    if (ctrl && (c == 'c' || c == 'x') && marked_range(&p0, &i0, &p1, &i1)) {
         free(cut_text);
-        cut_text = strndup(t + from, to - from);
+        cut_text = marked_copy();
         if (c == 'x') ckpt(), erase_marked();
         return 1;
     }
     if (ctrl && c == 'v' && cut_text) {
         ckpt();
-        ins_str(cut_text);
+        paste_text(cut_text);
         deck_modified = 1;
         return 1;
     }
     if ((ev->code == 0x2A || ev->code == 0x4C) && erase_marked()) return 1;
     if (ev->code == 0x28 || ev->code == 0x58)
         erase_marked(); /* then the line breaks as usual */
-    else if (moves || ev->code == 0x52 || ev->code == 0x51 || ev->code == 0x29 || ev->code == 0x2A || ev->code == 0x4C)
+    else if (moves || ev->code == 0x29 || ev->code == 0x2A || ev->code == 0x4C)
         mark = -1;
     return 0;
 }
@@ -2456,14 +2526,17 @@ static void canvas_draw_and_point(void)
             gfx_text(0, px, t, tx, ty, RGB(140, 140, 140));
         }
     }
-    int from, to;
-    if (edit_obj >= 0 && edit_obj < s->n && s == CS() && marked_text(&from, &to)) {
+    int p0, i0, p1, i1;
+    if (s == CS() && marked_range(&p0, &i0, &p1, &i1)) {
         const Obj *o = &s->o[edit_obj];
-        for (int i = from, next; i < to; i = next) {
-            float x0, y0, x1, y1, h;
-            next = char_right(o->p[ep].s, i);
-            if (obj_caret_pos(o, ep, i, &x0, &y0, &h) && obj_caret_pos(o, ep, next, &x1, &y1, &h) && y0 == y1)
-                gfx_rect(sx + (o->x + x0) * k, sy + (o->y + y0) * k, (x1 - x0) * k, h * k, COL(90, 150, 255, 110));
+        for (int pa = p0; pa <= p1; pa++) {
+            int to = pa == p1 ? i1 : (int)strlen(o->p[pa].s);
+            for (int c = pa == p0 ? i0 : 0, next; c < to; c = next) {
+                float x0, y0, x1, y1, h;
+                next = char_right(o->p[pa].s, c);
+                if (obj_caret_pos(o, pa, c, &x0, &y0, &h) && obj_caret_pos(o, pa, next, &x1, &y1, &h) && y0 == y1)
+                    gfx_rect(sx + (o->x + x0) * k, sy + (o->y + y0) * k, (x1 - x0) * k, h * k, COL(90, 150, 255, 110));
+            }
         }
     }
     if (edit_obj >= 0 && edit_obj < s->n) { /* caret on empty text still needs to show */
@@ -2530,11 +2603,11 @@ static void canvas_draw_and_point(void)
                     int pa, ix;
                     if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix)) {
                         /* Shift+click reaches from where the caret was; a plain press starts afresh */
-                        if (!ui.shift || pa != ep)
-                            mark = ix;
-                        else if (mark < 0 || mark_obj != i || mark_para != ep)
-                            mark = eidx;
-                        mark_obj = i, mark_para = pa;
+                        if (!ui.shift)
+                            mark = ix, mark_para = pa;
+                        else if (mark < 0 || mark_obj != i)
+                            mark = eidx, mark_para = ep;
+                        mark_obj = i;
                         ep = pa;
                         eidx = ix;
                         selecting = 1;
@@ -2588,10 +2661,10 @@ static void canvas_draw_and_point(void)
         int pa, ix;
         if (edit_obj < 0 || !ui.held) {
             selecting = 0;
-            if (mark == eidx) mark = -1;
+            if (mark == eidx && mark_para == ep) mark = -1;
         } else {
             const Obj *o = &s->o[edit_obj];
-            if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix) && pa == ep) eidx = ix;
+            if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix)) ep = pa, eidx = ix;
         }
     }
     if (drag == D_BOX) {
