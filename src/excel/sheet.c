@@ -6,6 +6,38 @@
 #include <ctype.h>
 #include <time.h>
 #include "sheet.h"
+#include "utf8step.h"
+
+/* text functions count letters, not bytes */
+static int chars_in(const char *t, int bytes)
+{
+    int n = 0;
+    for (int i = 0; i < bytes && t[i]; i++)
+        n += (t[i] & 0xC0) != 0x80;
+    return n;
+}
+
+static int byte_at(const char *t, int chars)
+{
+    int i = 0;
+    while (chars-- > 0 && t[i])
+        i = char_right(t, i);
+    return i;
+}
+
+/* capitals and small letters, accented Western ones too */
+static void recase(char *t, int upper)
+{
+    for (unsigned char *p = (unsigned char *)t; *p; p++) {
+        if (*p < 128)
+            *p = upper ? toupper(*p) : tolower(*p);
+        else if (*p == 0xC3 && p[1]) {
+            unsigned char c = *++p;
+            if (upper && c >= 0xA0 && c <= 0xBE && c != 0xB7) *p = c - 0x20;
+            if (!upper && c >= 0x80 && c <= 0x9E && c != 0x97) *p = c + 0x20;
+        }
+    }
+}
 
 Book B;
 u32 sheet_gen = 1;
@@ -1339,15 +1371,14 @@ static Val call_fn(const char *name, Val *a, int n)
         char t[256];
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
-        return vnum(strlen(t));
+        return vnum(chars_in(t, (int)strlen(t)));
     }
     if (!strcasecmp(name, "UPPER") || !strcasecmp(name, "LOWER")) {
         NEED(1);
         char t[256];
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
-        for (char *p = t; *p; p++)
-            *p = !strcasecmp(name, "UPPER") ? toupper(*p) : tolower(*p);
+        recase(t, !strcasecmp(name, "UPPER"));
         return vstr(t);
     }
     if (!strcasecmp(name, "TRIM")) {
@@ -1363,21 +1394,22 @@ static Val call_fn(const char *name, Val *a, int n)
         char t[256];
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
-        int k = n > 1 ? (int)NUM(1) : 1, L = strlen(t);
+        int k = n > 1 ? (int)NUM(1) : 1, L = chars_in(t, (int)strlen(t));
         if (e || k < 0) return verr("#VALUE!");
         if (k > L) k = L;
-        return !strcasecmp(name, "LEFT") ? (t[k] = 0, vstr(t)) : vstr(t + L - k);
+        return !strcasecmp(name, "LEFT") ? (t[byte_at(t, k)] = 0, vstr(t)) : vstr(t + byte_at(t, L - k));
     }
     if (!strcasecmp(name, "MID")) {
         NEED(3);
         char t[256];
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
-        int st = (int)NUM(1), k = (int)NUM(2), L = strlen(t);
+        int st = (int)NUM(1), k = (int)NUM(2), L = chars_in(t, (int)strlen(t));
         if (e || st < 1 || k < 0) return verr("#VALUE!");
         if (st > L) return vstr("");
         char o[256];
-        snprintf(o, sizeof o, "%.*s", k, t + st - 1);
+        const char *from = t + byte_at(t, st - 1);
+        snprintf(o, sizeof o, "%.*s", byte_at(from, k), from);
         return vstr(o);
     }
     if (!strcasecmp(name, "CONCAT") || !strcasecmp(name, "CONCATENATE")) {

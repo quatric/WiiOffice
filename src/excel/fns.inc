@@ -362,8 +362,8 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         arg_text(a[0], t, sizeof t);
         arg_text(a[1], u, sizeof u);
         int from = n > 2 ? IARG(2) : 1, L = strlen(u), k = strlen(t);
-        for (int i = from < 1 ? L : from - 1; i + k <= L; i++)
-            if (IS("FIND") ? !strncmp(u + i, t, k) : !strncasecmp(u + i, t, k)) RET(vnum(i + 1));
+        for (int i = from < 1 || from - 1 > chars_in(u, L) ? L + 1 : byte_at(u, from - 1); i + k <= L; i++)
+            if (IS("FIND") ? !strncmp(u + i, t, k) : !strncasecmp(u + i, t, k)) RET(vnum(chars_in(u, i) + 1));
         RET(verr("#VALUE!"));
     }
     if (IS("SUBSTITUTE")) {
@@ -389,19 +389,25 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         arg_text(a[3], u, sizeof u);
         int at = IARG(1) - 1, k = IARG(2), L = strlen(t);
         if (at < 0 || k < 0) RET(verr("#VALUE!"));
-        if (at > L) at = L;
-        if (k > L - at) k = L - at;
+        at = byte_at(t, at > L ? L : at);
+        k = byte_at(t + at, k > L ? L : k);
         snprintf(o, sizeof o, "%.*s%s%s", at, t, u, t + at + k);
         RET(vstr(o));
     }
     if (IS("CHAR")) {
-        o[0] = (char)ARG(0), o[1] = 0;
+        int c = IARG(0);
+        if (c > 127 && c < 256) /* a Western letter or sign, as two bytes */
+            o[0] = (char)(0xC0 | c >> 6), o[1] = (char)(0x80 | (c & 63)), o[2] = 0;
+        else
+            o[0] = (char)c, o[1] = 0;
         RET(vstr(o));
     }
     if (IS("CODE")) {
         WANT(1);
         arg_text(a[0], t, sizeof t);
-        RET(vnum((unsigned char)t[0]));
+        int c = (unsigned char)t[0];
+        if ((c & 0xE0) == 0xC0 && t[1]) c = (c & 31) << 6 | (t[1] & 63);
+        RET(vnum(c));
     }
     /* dates */
     if (IS("DATE")) {
