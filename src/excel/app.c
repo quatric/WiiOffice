@@ -4184,8 +4184,9 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 80, 18, "Data Bars", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_BAR);
         if (ui_btn(x, y + 19, 80, 18, "Colour Scale", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_SCALE);
         if (ui_btn(x, y + 38, 80, 18, "Clear Colours", 0, 10, 0, 1)) do_cmd(CMD_RULE, -1);
-        if (ui_btn(x + 82, y, 62, 28, "Over...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_GT);
-        if (ui_btn(x + 82, y + 30, 62, 28, "Under...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_LT);
+        if (ui_btn(x + 82, y, 62, 18, "Over...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_GT);
+        if (ui_btn(x + 82, y + 19, 62, 18, "Under...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_LT);
+        if (ui_btn(x + 82, y + 38, 62, 18, "Repeats", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_DUP);
         x += 148;
         ui_group_label(x0, x - x0, "Conditional");
         ui_vsep(x, y, 62);
@@ -4689,6 +4690,30 @@ static void draw_arg_hint(float x, float y, float below_row)
     gfx_text(0, 12, ")", tx, top + 14, RGB(0, 0, 0));
 }
 
+/* a number standing for what a cell holds, the same for text that differs only in case; 0 for an empty one */
+static u32 value_key(Sheet *sh, int r, int c)
+{
+    Val v = cell_value(sh, r, c);
+    if (v.t == V_EMPTY || (v.t == V_STR && !v.s[0])) return 0;
+    u32 k = 2166136261u ^ v.t;
+    if (v.t == V_STR)
+        for (const char *p = v.s; *p; p++)
+            k = (k ^ (u8)tolower((unsigned char)*p)) * 16777619u;
+    else {
+        double n = v.n == 0 ? 0 : v.n; /* -0 is 0 */
+        const u8 *p = (const u8 *)&n;
+        for (size_t i = 0; i < sizeof n; i++)
+            k = (k ^ p[i]) * 16777619u;
+    }
+    return k ? k : 1;
+}
+
+static int key_order(const void *a, const void *b)
+{
+    u32 x = *(const u32 *)a, y = *(const u32 *)b;
+    return x < y ? -1 : x > y;
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -4728,6 +4753,29 @@ static void draw_grid(void)
     /* conditional colouring */
     for (int i = 0; i < sh->nrule; i++) {
         const Rule *q = &sh->rules[i];
+        if (q->type == RULE_DUP) {
+            static u32 keys[MAXR * 8]; /* what the range holds, sorted, so that a repeat is two neighbours */
+            int n = 0;
+            for (int r = q->r1; r <= q->r2; r++)
+                for (int c = q->c1; c <= q->c2 && n < MAXR * 8; c++) {
+                    u32 k = value_key(sh, r, c);
+                    if (k) keys[n++] = k;
+                }
+            qsort(keys, n, sizeof *keys, key_order);
+            y = gy0;
+            for (int r = first_row(); r <= lastr; r = next_row(r)) {
+                x = gx0;
+                for (int c = first_col(); c <= lastc; c = next_col(c)) {
+                    u32 k = r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 ? value_key(sh, r, c) : 0;
+                    const u32 *at = k ? bsearch(&k, keys, n, sizeof *keys, key_order) : NULL;
+                    if (at && ((at > keys && at[-1] == k) || (at + 1 < keys + n && at[1] == k)))
+                        gfx_rect(x, y, cw(c), rh(r), RGB(255, 199, 206));
+                    x += cw(c);
+                }
+                y += rh(r);
+            }
+            continue;
+        }
         double lo = 1e300, hi = -1e300;
         for (int r = q->r1; r <= q->r2; r++)
             for (int c = q->c1; c <= q->c2; c++) {

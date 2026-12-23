@@ -559,6 +559,10 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.type = !strcmp(t, "dataBar") ? RULE_BAR : RULE_SCALE;
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "duplicateValues")) {
+            x->pend.type = RULE_DUP;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+            x->rule = -1;
         } else if (x->rule >= 0 && t && !strcmp(t, "cellIs")) {
             const char *op = attr(a, "operator");
             if (op && (!strcmp(op, "greaterThan") || !strcmp(op, "lessThan")))
@@ -1654,6 +1658,11 @@ int xlsx_save(const char *path)
             ref_str(q->r1, q->c1, p1);
             ref_str(q->r2, q->c2, p2);
             buf_f(&sx, "<conditionalFormatting sqref=\"%s:%s\">", p1, p2);
+            if (q->type == RULE_DUP) {
+                buf_f(&sx, "<cfRule type=\"duplicateValues\" dxfId=\"0\" priority=\"%d\"/></conditionalFormatting>",
+                      i + 1);
+                continue;
+            }
             if (q->type == RULE_GT || q->type == RULE_LT) {
                 buf_f(&sx,
                       "<cfRule type=\"cellIs\" dxfId=\"%d\" priority=\"%d\" operator=\"%s\"><formula>%.15g</formula>"
