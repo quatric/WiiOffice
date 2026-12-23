@@ -122,6 +122,8 @@ enum {
     CMD_COPY,
     CMD_PASTE,
     CMD_EDITTEXT,
+    CMD_RESHAPEMENU,
+    CMD_RESHAPE,
     CMD_SHAPEMENU
 };
 
@@ -1599,6 +1601,10 @@ static void new_slide(int layout)
         want_thumb = 1;
     }
 }
+static int closed_shape(int t)
+{
+    return t != OB_TEXT && t != OB_LINE && t != OB_ARROW && t != OB_PIC && t != OB_TABLE;
+}
 static void add_shape(int idx)
 {
     int t = shape_types[idx];
@@ -2024,6 +2030,22 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < (int)(sizeof shape_types / sizeof shape_types[0]); i++)
             ui_popup_add(shape_names[i], CMD_SHAPE, i, 0xFFFFFFFF, 0);
         break;
+    case CMD_RESHAPEMENU:
+        ui_popup_open(px_, py_);
+        for (int i = 1; i < (int)(sizeof shape_types / sizeof shape_types[0]); i++)
+            if (closed_shape(shape_types[i])) ui_popup_add(shape_names[i], CMD_RESHAPE, i, 0xFFFFFFFF, 0);
+        break;
+    case CMD_RESHAPE: { /* another outline; the colours, text and place stay */
+        int any = 0;
+        for (int i = 0; i < CS()->n; i++)
+            any |= chosen(i) && closed_shape(CS()->o[i].type);
+        if (!any) break;
+        ckpt();
+        for (int i = 0; i < CS()->n; i++)
+            if (chosen(i) && closed_shape(CS()->o[i].type)) CS()->o[i].type = shape_types[arg];
+        want_thumb = 1;
+        break;
+    }
     case CMD_SHAPE:
         add_shape(arg);
         break;
@@ -2462,20 +2484,25 @@ static void ribbon_draw(void)
         x += 4;
 
         x0 = x;
-        if (ui_btn(x, y, 54, 24, "Fill v", 0, 11, 0, so != NULL)) {
+        if (ui_btn(x, y, 54, 18, "Fill v", 0, 11, 0, so != NULL)) {
             px_ = x;
-            py_ = y + 24;
+            py_ = y + 18;
             do_cmd(CMD_FILLMENU, 0);
         }
-        if (ui_btn(x + 56, y, 62, 24, "Outline v", 0, 10, 0, so != NULL)) {
+        if (ui_btn(x + 56, y, 62, 18, "Outline v", 0, 10, 0, so != NULL)) {
             px_ = x + 56;
-            py_ = y + 24;
+            py_ = y + 18;
             do_cmd(CMD_LINEMENU, 0);
         }
-        if (ui_btn(x, y + 28, 24, 24, "-", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, -1);
-        gfx_text(0, 10, "Weight", x + 28, y + 44, C_TEXT);
-        if (ui_btn(x + 80, y + 28, 24, 24, "+", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, 1);
-        if (ui_btn(x + 122, y, 54, 24, "Shadow", 0, 10, so && so->shadow, so != NULL)) do_cmd(CMD_SHADOW, 0);
+        if (ui_btn(x, y + 19, 24, 18, "-", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, -1);
+        gfx_text(0, 10, "Weight", x + 28, y + 32, C_TEXT);
+        if (ui_btn(x + 80, y + 19, 24, 18, "+", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, 1);
+        if (ui_btn(x + 122, y, 54, 18, "Shadow", 0, 10, so && so->shadow, so != NULL)) do_cmd(CMD_SHADOW, 0);
+        if (ui_btn(x, y + 38, 118, 18, "Change Shape v", 0, 10, 0, so && closed_shape(so->type))) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_RESHAPEMENU, 0);
+        }
         x += 180;
         ui_group_label(x0, x - x0, "Drawing");
         ui_vsep(x, y, 62);
