@@ -1000,6 +1000,12 @@ int pptx_load(const char *path)
                                 s->speed = 1;
                             else if (!memcmp(sx + k, "spd=\"slow\"", 10))
                                 s->speed = 2;
+                            else if (!memcmp(sx + k, "advTm=\"", 7)) {
+                                long ms = 0;
+                                for (long d = k + 7; d < bn && sx[d] >= '0' && sx[d] <= '9' && ms < 1000000; d++)
+                                    ms = ms * 10 + sx[d] - '0';
+                                s->after = ms > 255000 ? 255 : (ms + 999) / 1000;
+                            }
                         break;
                     }
                 read_tables(s, (const char *)sx, bn);
@@ -1642,11 +1648,15 @@ int pptx_save(const char *path)
                 "type=\"slidenum\"><a:rPr lang=\"en-US\" sz=\"1200\"/><a:t>%d</a:t></a:fld></a:p></p:txBody></p:sp>",
                 s->n + 2, (long)(DK.w * 12700) - 1600200, (long)(DK.h * 12700) - 501650, i + 1);
         buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
-        if (s->trans) {
+        if (s->trans || s->after) {
             static const char *const kind[7] = {"fade", "push", "wipe", "cover", "zoom", "split", "blinds"};
             static const char *const spd[3] = {"", " spd=\"med\"", " spd=\"slow\""};
-            if (s->trans <= 7)
-                buf_f(&b, "<p:transition%s><p:%s/></p:transition>", spd[s->speed % 3], kind[s->trans - 1]);
+            buf_f(&b, "<p:transition%s", spd[s->speed % 3]);
+            if (s->after) buf_f(&b, " advTm=\"%d\"", s->after * 1000);
+            if (s->trans && s->trans <= 7)
+                buf_f(&b, "><p:%s/></p:transition>", kind[s->trans - 1]);
+            else
+                buf_s(&b, "/>");
         }
         put_timing(&b, s);
         buf_s(&b, "</p:sld>");

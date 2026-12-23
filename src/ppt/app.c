@@ -122,6 +122,9 @@ enum {
     CMD_TRANS,
     CMD_TRANSALL,
     CMD_SPEED,
+    CMD_AFTERMENU,
+    CMD_AFTER,
+    CMD_AFTERALL,
     CMD_SHOW,
     CMD_UNDO,
     CMD_REDO,
@@ -2442,6 +2445,27 @@ static void do_cmd(int cmd, int arg)
         DK.s[cur]->speed = arg;
         deck_modified = 1;
         break;
+    case CMD_AFTERMENU: {
+        static const u8 secs[6] = {0, 3, 5, 10, 30, 60};
+        static const char *const label[6] = {"On click",         "After 3 seconds",  "After 5 seconds",
+                                             "After 10 seconds", "After 30 seconds", "After 60 seconds"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 6; i++)
+            ui_popup_add(label[i], CMD_AFTER, secs[i], 0xFFFFFFFF, 0);
+        ui_popup_add("Same for all slides", CMD_AFTERALL, 0, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_AFTER:
+        ckpt();
+        DK.s[cur]->after = arg;
+        deck_modified = 1;
+        break;
+    case CMD_AFTERALL:
+        ckpt();
+        for (int i = 0; i < DK.n; i++)
+            DK.s[i]->after = DK.s[cur]->after;
+        deck_modified = 1;
+        break;
     case CMD_TRANSALL:
         ckpt();
         for (int i = 0; i < DK.n; i++)
@@ -3065,7 +3089,12 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 90, 52, "From Beginning", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 1);
         if (ui_btn(x + 92, y, 90, 52, "From Current", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 0);
         x += 186;
-        if (ui_btn(x, y, 56, 52, "Loop", 0, 11, DK.loop, 1)) do_cmd(CMD_LOOP, 0);
+        if (ui_btn(x, y, 56, 24, "Loop", 0, 11, DK.loop, 1)) do_cmd(CMD_LOOP, 0);
+        if (ui_btn(x, y + 28, 56, 24, "Timing v", 0, 10, DK.s[cur]->after != 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_AFTERMENU, 0);
+        }
         x += 60;
         ui_group_label(x0, x - x0, "Start Slide Show");
         ui_vsep(x, y, 62);
@@ -4336,11 +4365,12 @@ static void show_run(void)
             gfx_text(0, 10, "Last slide", W - 90, H - 60, RGB(180, 180, 180));
     }
     ink_draw();
-    if (auto_on && !pen_on && ++auto_t >= AUTO_FRAMES) { /* round and round */
+    int wait = DK.s[show_idx]->after ? DK.s[show_idx]->after * 60 : auto_on ? AUTO_FRAMES : 0;
+    if (wait && !pen_on && !show_over && ++auto_t >= wait) { /* its own time, or round and round */
         auto_t = 0;
         show_prev = show_idx;
         show_next();
-        if (show_over) { /* round again */
+        if (show_over && (auto_on || DK.loop)) { /* round again */
             show_over = 0;
             show_idx = 0;
         }
