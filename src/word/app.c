@@ -1242,6 +1242,7 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < n; i++)
             popup_add(spell_list[i], CMD_SPELLPICK, i, 0xFFFFFFFF, 0);
         popup_add("Ignore All", CMD_SPELLSKIP, 0, 0xFFFFFFFF, 0);
+        popup_add("Add to Dictionary", CMD_SPELLSKIP, 1, 0xFFFFFFFF, 0);
         px_ = gfx_w() - 220; /* clear of the start of the line, where the word likely is */
         py_ = TITLE_H + TAB_H + RIB_H + 10;
         break;
@@ -1254,7 +1255,10 @@ static void do_cmd(int cmd, int arg)
         }
         break;
     case CMD_SPELLSKIP:
-        spell_ignore(spell_word);
+        if (arg != 1)
+            spell_ignore(spell_word);
+        else if (!spell_add(spell_word))
+            set_toast("Could not save it; it is accepted until you quit.");
         caret = anchor = (Pos){caret.p, caret.i};
         do_cmd(CMD_SPELL, 0);
         break;

@@ -5,6 +5,7 @@
 #include "spell.h"
 
 #define MAXIGNORE 200
+#define MAXUSER   1000
 
 static char file[320] = "/apps/WiiOffice/words.txt";
 static char *blob; /* the whole list, each line end turned into a terminator */
@@ -12,6 +13,29 @@ static char **word;
 static int nword;
 static char ignored[MAXIGNORE][SPELL_LEN];
 static int nignored;
+static char user[MAXUSER][SPELL_LEN]; /* the words added to the dictionary */
+static int nuser;
+
+/* userwords.txt, in the folder the list is in */
+static void user_file(char *out, size_t n)
+{
+    const char *slash = strrchr(file, '/');
+    snprintf(out, n, "%.*suserwords.txt", slash ? (int)(slash + 1 - file) : 0, file);
+}
+
+static void load_user(void)
+{
+    char path[340], line[SPELL_LEN + 4];
+    user_file(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    nuser = 0;
+    while (nuser < MAXUSER && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] && strlen(line) < SPELL_LEN) snprintf(user[nuser++], SPELL_LEN, "%s", line);
+    }
+    fclose(f);
+}
 
 void spell_set_file(const char *path)
 {
@@ -50,6 +74,7 @@ int spell_load(void)
         if (end > p && end[-1] == '\r') end[-1] = 0;
         p = end + 1;
     }
+    load_user();
     return nword > 0;
 }
 
@@ -63,6 +88,8 @@ static int listed(const char *s)
     if (bsearch(s, word, nword, sizeof *word, by_word)) return 1;
     for (int i = 0; i < nignored; i++)
         if (!strcmp(ignored[i], s)) return 1;
+    for (int i = 0; i < nuser; i++)
+        if (!strcmp(user[i], s)) return 1;
     return 0;
 }
 
@@ -143,6 +170,8 @@ int spell_ok(const char *w)
     if (!nword || !lower_of(w, low)) return 1;
     for (int i = 0; i < nignored; i++)
         if (!strcmp(ignored[i], low)) return 1;
+    for (int i = 0; i < nuser; i++)
+        if (!strcmp(user[i], low)) return 1; /* what the user added is right, whatever else is said of it */
     return !slip(low) && known(low, 0);
 }
 
@@ -150,6 +179,18 @@ void spell_ignore(const char *w)
 {
     char low[SPELL_LEN];
     if (nignored < MAXIGNORE && lower_of(w, low)) snprintf(ignored[nignored++], SPELL_LEN, "%s", low);
+}
+
+int spell_add(const char *w)
+{
+    char low[SPELL_LEN], path[340];
+    if (!lower_of(w, low) || nuser >= MAXUSER) return 0;
+    snprintf(user[nuser++], SPELL_LEN, "%s", low);
+    user_file(path, sizeof path);
+    FILE *f = fopen(path, "a");
+    if (!f) return 0;
+    int ok = fprintf(f, "%s\n", low) > 0;
+    return !fclose(f) && ok;
 }
 
 static void offer(const char *t, const char *as, int strict, char out[][SPELL_LEN], int max, int *n)

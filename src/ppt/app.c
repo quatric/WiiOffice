@@ -550,6 +550,7 @@ static void spell_from(int slide, int obj, int para, int from)
                 for (int q = 0; q < n; q++)
                     ui_popup_add(spelling.with[q], CMD_SPELLPICK, q, 0xFFFFFFFF, 0);
                 ui_popup_add("Ignore All", CMD_SPELLSKIP, 0, 0xFFFFFFFF, 0);
+                ui_popup_add("Add to Dictionary", CMD_SPELLSKIP, 1, 0xFFFFFFFF, 0);
                 return;
             }
     }
@@ -3302,7 +3303,10 @@ static void do_cmd(int cmd, int arg)
         if (arg >= 0 && arg < 6) spell_pick(arg);
         break;
     case CMD_SPELLSKIP:
-        spell_ignore(spelling.word);
+        if (arg != 1)
+            spell_ignore(spelling.word);
+        else if (!spell_add(spelling.word))
+            ui_toast("Could not save it; it is accepted until you quit.");
         spell_from(spelling.slide, spelling.obj, spelling.para, spelling.end);
         break;
     case CMD_FINDTEXT:

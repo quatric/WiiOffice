@@ -9,6 +9,8 @@ int spell_load(void); /* 0 when the list can't be read */
 /* 1 when the word, as typed, needs no attention */
 int spell_ok(const char *word);
 void spell_ignore(const char *word); /* for as long as the app is open */
+/* for good: kept in userwords.txt beside the list; 0 if it could not be written there */
+int spell_add(const char *word);
 /* words one slip away from this one, written as it was; how many */
 int spell_suggest(const char *word, char out[][SPELL_LEN], int max);
 
