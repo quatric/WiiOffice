@@ -4232,3 +4232,134 @@ int list_allows(Sheet *sh, const PickList *l, const char *text)
         if (!strcasecmp(all[i], text)) return 1;
     return !*text;
 }
+
+/* ============================================================ conditional colouring */
+static u32 value_key(Sheet *sh, int r, int c)
+{
+    Val v = cell_value(sh, r, c);
+    if (v.t == V_EMPTY || (v.t == V_STR && !v.s[0])) return 0;
+    u32 k = 2166136261u ^ v.t;
+    if (v.t == V_STR)
+        for (const char *p = v.s; *p; p++)
+            k = (k ^ (u8)tolower((unsigned char)*p)) * 16777619u;
+    else {
+        double n = v.n == 0 ? 0 : v.n; /* -0 is 0 */
+        const u8 *p = (const u8 *)&n;
+        for (size_t i = 0; i < sizeof n; i++)
+            k = (k ^ p[i]) * 16777619u;
+    }
+    return k ? k : 1;
+}
+
+static int key_order(const void *a, const void *b)
+{
+    u32 x = *(const u32 *)a, y = *(const u32 *)b;
+    return x < y ? -1 : x > y;
+}
+
+static int num_order(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen)
+{
+    memset(seen, 0, sizeof *seen);
+    seen->lo = 1e300, seen->hi = -1e300;
+    size_t size = (size_t)(q->r2 - q->r1 + 1) * (q->c2 - q->c1 + 1);
+    if (q->type == RULE_DUP || q->type == RULE_UNIQUE) {
+        if (!(seen->keys = malloc(size * sizeof *seen->keys))) return;
+        for (int r = q->r1; r <= q->r2; r++)
+            for (int c = q->c1; c <= q->c2; c++) {
+                u32 k = value_key(sh, r, c);
+                if (k) seen->keys[seen->nkeys++] = k;
+            }
+        qsort(seen->keys, seen->nkeys, sizeof *seen->keys, key_order);
+        return;
+    }
+    if (q->type == RULE_BLANK) return;
+    double *all = q->type == RULE_TOP || q->type == RULE_BOTTOM ? malloc(size * sizeof *all) : NULL;
+    for (int r = q->r1; r <= q->r2; r++)
+        for (int c = q->c1; c <= q->c2; c++) {
+            Val v = cell_value(sh, r, c);
+            if (v.t != V_NUM) continue;
+            if (v.n < seen->lo) seen->lo = v.n;
+            if (v.n > seen->hi) seen->hi = v.n;
+            seen->sum += v.n;
+            if (all) all[seen->count] = v.n;
+            seen->count++;
+        }
+    if (all && seen->count) {
+        qsort(all, seen->count, sizeof *all, num_order);
+        int few = q->val < 1 ? 1 : q->val > seen->count ? seen->count : (int)q->val;
+        seen->cut = all[q->type == RULE_TOP ? seen->count - few : few - 1];
+    }
+    free(all);
+}
+
+int rule_paint(Sheet *sh, const Rule *q, const RuleSeen *seen, int r, int c, u32 *rgb, float *part)
+{
+    static const u32 green = 0xC6EFCE, red = 0xFFC7CE, amber = 0xFFEB9C;
+    if (r < q->r1 || r > q->r2 || c < q->c1 || c > q->c2) return PAINT_NONE;
+    if (q->type == RULE_DUP || q->type == RULE_UNIQUE) {
+        u32 k = seen->keys ? value_key(sh, r, c) : 0;
+        const u32 *at = k ? bsearch(&k, seen->keys, seen->nkeys, sizeof *seen->keys, key_order) : NULL;
+        if (!at) return PAINT_NONE;
+        int twice = (at > seen->keys && at[-1] == k) || (at + 1 < seen->keys + seen->nkeys && at[1] == k);
+        *rgb = twice ? red : green;
+        return twice == (q->type == RULE_DUP) ? PAINT_FILL : PAINT_NONE;
+    }
+    Val v = cell_value(sh, r, c);
+    if (q->type == RULE_BLANK) {
+        *rgb = amber;
+        return v.t == V_EMPTY ? PAINT_FILL : PAINT_NONE;
+    }
+    if (v.t != V_NUM || seen->hi < seen->lo) return PAINT_NONE;
+    double mean = seen->count ? seen->sum / seen->count : 0;
+    int hit = 0;
+    switch (q->type) {
+    case RULE_GT:
+        hit = v.n > q->val, *rgb = green;
+        break;
+    case RULE_LT:
+        hit = v.n < q->val, *rgb = red;
+        break;
+    case RULE_TOP:
+        hit = v.n >= seen->cut, *rgb = green;
+        break;
+    case RULE_BOTTOM:
+        hit = v.n <= seen->cut, *rgb = red;
+        break;
+    case RULE_EQ:
+        hit = v.n == q->val, *rgb = amber;
+        break;
+    case RULE_ABOVE:
+        hit = v.n > mean, *rgb = green;
+        break;
+    case RULE_BELOW:
+        hit = v.n < mean, *rgb = red;
+        break;
+    case RULE_BAR: {
+        double from = seen->lo > 0 ? 0 : seen->lo;
+        *part = seen->hi > from ? (float)((v.n - from) / (seen->hi - from)) : 0;
+        *rgb = 0x9BBBE6;
+        return PAINT_BAR;
+    }
+    default: { /* red through yellow to green */
+        float k = seen->hi > seen->lo ? (float)((v.n - seen->lo) / (seen->hi - seen->lo)) : 0.5f;
+        int R = k < 0.5f ? 248 + (int)((255 - 248) * k * 2) : 255 - (int)((255 - 99) * (k - 0.5f) * 2);
+        int G = k < 0.5f ? 105 + (int)((235 - 105) * k * 2) : 235 - (int)((235 - 190) * (k - 0.5f) * 2);
+        int Bl = k < 0.5f ? 107 + (int)((132 - 107) * k * 2) : 132 - (int)((132 - 123) * (k - 0.5f) * 2);
+        *rgb = (u32)R << 16 | (u32)G << 8 | (u32)Bl;
+        return PAINT_FILL;
+    }
+    }
+    return hit ? PAINT_FILL : PAINT_NONE;
+}
+
+void rule_done(RuleSeen *seen)
+{
+    free(seen->keys);
+    seen->keys = NULL;
+}

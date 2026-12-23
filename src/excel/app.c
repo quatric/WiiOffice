@@ -5262,34 +5262,6 @@ static void draw_arg_hint(float x, float y, float below_row)
 }
 
 /* a number standing for what a cell holds, the same for text that differs only in case; 0 for an empty one */
-static u32 value_key(Sheet *sh, int r, int c)
-{
-    Val v = cell_value(sh, r, c);
-    if (v.t == V_EMPTY || (v.t == V_STR && !v.s[0])) return 0;
-    u32 k = 2166136261u ^ v.t;
-    if (v.t == V_STR)
-        for (const char *p = v.s; *p; p++)
-            k = (k ^ (u8)tolower((unsigned char)*p)) * 16777619u;
-    else {
-        double n = v.n == 0 ? 0 : v.n; /* -0 is 0 */
-        const u8 *p = (const u8 *)&n;
-        for (size_t i = 0; i < sizeof n; i++)
-            k = (k ^ p[i]) * 16777619u;
-    }
-    return k ? k : 1;
-}
-
-static int key_order(const void *a, const void *b)
-{
-    u32 x = *(const u32 *)a, y = *(const u32 *)b;
-    return x < y ? -1 : x > y;
-}
-
-static int num_order(const void *a, const void *b)
-{
-    double x = *(const double *)a, y = *(const double *)b;
-    return x < y ? -1 : x > y;
-}
 
 /* the next cell or range a formula names on its own sheet, from *p on; 0 when there are no more */
 static int next_ref(const char **p, const char *start, int *r1, int *c1, int *r2, int *c2)
@@ -5446,103 +5418,24 @@ static void draw_grid(void)
     /* conditional colouring */
     for (int i = 0; i < sh->nrule; i++) {
         const Rule *q = &sh->rules[i];
-        if (q->type == RULE_DUP || q->type == RULE_UNIQUE) {
-            static u32 keys[MAXR * 8]; /* what the range holds, sorted, so that a repeat is two neighbours */
-            int n = 0;
-            for (int r = q->r1; r <= q->r2; r++)
-                for (int c = q->c1; c <= q->c2 && n < MAXR * 8; c++) {
-                    u32 k = value_key(sh, r, c);
-                    if (k) keys[n++] = k;
-                }
-            qsort(keys, n, sizeof *keys, key_order);
-            y = gy0;
-            for (int r = first_row(); r <= lastr; r = next_row(r)) {
-                x = gx0;
-                for (int c = first_col(); c <= lastc; c = next_col(c)) {
-                    u32 k = r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 ? value_key(sh, r, c) : 0;
-                    const u32 *at = k ? bsearch(&k, keys, n, sizeof *keys, key_order) : NULL;
-                    int twice = at && ((at > keys && at[-1] == k) || (at + 1 < keys + n && at[1] == k));
-                    if (at && twice == (q->type == RULE_DUP))
-                        gfx_rect(x, y, cw(c), rh(r), twice ? RGB(255, 199, 206) : RGB(198, 239, 206));
-                    x += cw(c);
-                }
-                y += rh(r);
-            }
-            continue;
-        }
-        if (q->type == RULE_BLANK) { /* before the sums: there may be no numbers at all */
-            y = gy0;
-            for (int r = first_row(); r <= lastr; r = next_row(r)) {
-                x = gx0;
-                for (int c = first_col(); c <= lastc; c = next_col(c)) {
-                    if (r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 && cell_value(sh, r, c).t == V_EMPTY)
-                        gfx_rect(x, y, cw(c), rh(r), RGB(255, 235, 156));
-                    x += cw(c);
-                }
-                y += rh(r);
-            }
-            continue;
-        }
-        double lo = 1e300, hi = -1e300, sum = 0;
-        int count = 0;
-        for (int r = q->r1; r <= q->r2; r++)
-            for (int c = q->c1; c <= q->c2; c++) {
-                Val v = cell_value(sh, r, c);
-                if (v.t != V_NUM) continue;
-                if (v.n < lo) lo = v.n;
-                if (v.n > hi) hi = v.n;
-                sum += v.n, count++;
-            }
-        if (hi < lo) continue;
-        double cut = 0; /* what a value must reach to be one of the top or bottom few */
-        if (q->type == RULE_TOP || q->type == RULE_BOTTOM) {
-            static double all[MAXR * 8];
-            int n = 0;
-            for (int r = q->r1; r <= q->r2; r++)
-                for (int c = q->c1; c <= q->c2 && n < MAXR * 8; c++) {
-                    Val v = cell_value(sh, r, c);
-                    if (v.t == V_NUM) all[n++] = v.n;
-                }
-            qsort(all, n, sizeof *all, num_order);
-            int few = q->val < 1 ? 1 : q->val > n ? n : (int)q->val;
-            cut = all[q->type == RULE_TOP ? n - few : few - 1];
-        }
+        RuleSeen seen;
+        rule_look(sh, q, &seen);
         y = gy0;
         for (int r = first_row(); r <= lastr; r = next_row(r)) {
             x = gx0;
             for (int c = first_col(); c <= lastc; c = next_col(c)) {
-                Val v = r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 ? cell_value(sh, r, c) : (Val){V_EMPTY};
-                if (v.t == V_NUM) {
-                    float k = hi > lo ? (float)((v.n - lo) / (hi - lo)) : 0.5f;
-                    if (q->type == RULE_GT || q->type == RULE_LT) {
-                        if (q->type == RULE_GT ? v.n > q->val : v.n < q->val)
-                            gfx_rect(x, y, cw(c), rh(r), q->type == RULE_GT ? RGB(198, 239, 206) : RGB(255, 199, 206));
-                    } else if (q->type == RULE_TOP || q->type == RULE_BOTTOM) {
-                        if (q->type == RULE_TOP ? v.n >= cut : v.n <= cut)
-                            gfx_rect(x, y, cw(c), rh(r), q->type == RULE_TOP ? RGB(198, 239, 206) : RGB(255, 199, 206));
-                    } else if (q->type == RULE_EQ) {
-                        if (v.n == q->val) gfx_rect(x, y, cw(c), rh(r), RGB(255, 235, 156));
-                    } else if (q->type == RULE_ABOVE || q->type == RULE_BELOW) {
-                        double mean = sum / count;
-                        if (q->type == RULE_ABOVE ? v.n > mean : v.n < mean)
-                            gfx_rect(x, y, cw(c), rh(r),
-                                     q->type == RULE_ABOVE ? RGB(198, 239, 206) : RGB(255, 199, 206));
-                    } else if (q->type == RULE_BAR) {
-                        float from = lo > 0 ? 0 : lo;
-                        float w = hi > from ? (float)((v.n - from) / (hi - from)) : 0;
-                        gfx_rect(x + 1, y + 2, (cw(c) - 3) * w, rh(r) - 4, RGB(155, 187, 230));
-                    } else {
-                        int R = k < 0.5f ? 248 + (int)((255 - 248) * k * 2) : 255 - (int)((255 - 99) * (k - 0.5f) * 2);
-                        int G = k < 0.5f ? 105 + (int)((235 - 105) * k * 2) : 235 - (int)((235 - 190) * (k - 0.5f) * 2);
-                        int Bl =
-                            k < 0.5f ? 107 + (int)((132 - 107) * k * 2) : 132 - (int)((132 - 123) * (k - 0.5f) * 2);
-                        gfx_rect(x, y, cw(c), rh(r), RGB(R, G, Bl));
-                    }
-                }
+                u32 rgb;
+                float part;
+                int how = rule_paint(sh, q, &seen, r, c, &rgb, &part);
+                if (how == PAINT_FILL)
+                    gfx_rect(x, y, cw(c), rh(r), (rgb << 8) | 255);
+                else if (how == PAINT_BAR)
+                    gfx_rect(x + 1, y + 2, (cw(c) - 3) * part, rh(r) - 4, (rgb << 8) | 255);
                 x += cw(c);
             }
             y += rh(r);
         }
+        rule_done(&seen);
     }
     /* gridlines */
     if (show_grid) {

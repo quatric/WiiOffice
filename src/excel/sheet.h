@@ -240,6 +240,17 @@ int list_choices(Sheet *sh, const PickList *l, char out[][40], int max);
 int list_allows(Sheet *sh, const PickList *l, const char *text);
 int list_limits(const PickList *l, double *lo, double *hi); /* "1..10": numbers from one to the other, no choices */
 
+/* conditional colouring: what a rule makes of its range, then how it paints each cell of it */
+typedef struct {
+    double lo, hi, sum, cut; /* cut: what a value must reach to be one of the top or bottom few */
+    int count, nkeys;
+    u32 *keys; /* what the range holds, sorted, so that a repeat is two neighbours */
+} RuleSeen;
+enum { PAINT_NONE, PAINT_FILL, PAINT_BAR };
+void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen);
+int rule_paint(Sheet *sh, const Rule *q, const RuleSeen *seen, int r, int c, u32 *rgb, float *part);
+void rule_done(RuleSeen *seen);
+
 typedef struct BookSnap BookSnap;
 BookSnap *book_snap(void);
 void book_snap_restore(BookSnap *s); /* replaces the current book; the snapshot stays valid */

@@ -37,6 +37,8 @@ static float row_pt(const Sheet *sh, int r)
     return sh->rowh[r] * SCALE;
 }
 
+static RuleSeen seen_by[MAXRULES]; /* what each rule found in its range, for the pages being made */
+
 static float text_wide(const char *s, int n, int face, float pt)
 {
     float wide = 0;
@@ -105,13 +107,20 @@ static void wrapped_out(PdfOut *o, const char *t, float pt, float x, float y, fl
 static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float w, float h)
 {
     Cell *cell = sheet_cell(sh, r, c, 0);
-    if (!cell) return;
-    CStyle st = style_get(cell->style);
+    CStyle st = style_get(cell ? cell->style : 0);
     if (st.hasfill) pdfw_box(o, x, y, w, h, st.fill & 0xFFFFFF);
+    for (int i = 0; i < sh->nrule; i++) { /* the colouring that goes by what the cells hold */
+        u32 rgb;
+        float part;
+        int how = rule_paint(sh, &sh->rules[i], &seen_by[i], r, c, &rgb, &part);
+        if (how == PAINT_FILL) pdfw_box(o, x, y, w, h, rgb);
+        if (how == PAINT_BAR) pdfw_box(o, x + 1, y + 2, (w - 3) * part, h - 4, rgb);
+    }
     if (st.border & BD_T) pdfw_box(o, x, y, w, 0.7f, 0);
     if (st.border & BD_B) pdfw_box(o, x, y + h, w, 0.7f, 0);
     if (st.border & BD_L) pdfw_box(o, x, y, 0.7f, h, 0);
     if (st.border & BD_R) pdfw_box(o, x + w, y, 0.7f, h, 0);
+    if (!cell) return;
     char t[128];
     Val v = cell_value(sh, r, c);
     cell_display(sh, r, c, t, sizeof t);
@@ -351,5 +360,10 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     for (int k = 0; k < j.ncols * j.nrows && j.nused < 1024; k++)
         if (has_something(&j, k / j.nrows, k % j.nrows)) j.used[j.nused++] = k;
     if (!j.nused) j.used[j.nused++] = 0; /* an empty sheet still makes a page */
-    return pdfw_save(path, j.nused, paper_w, paper_h, draw_page, &j, pics, npics);
+    for (int k = 0; k < sh->nrule; k++)
+        rule_look(sh, &sh->rules[k], &seen_by[k]);
+    int ok = pdfw_save(path, j.nused, paper_w, paper_h, draw_page, &j, pics, npics);
+    for (int k = 0; k < sh->nrule; k++)
+        rule_done(&seen_by[k]);
+    return ok;
 }
