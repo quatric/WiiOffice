@@ -141,6 +141,7 @@ enum {
     CMD_RULE,
     CMD_MERGE,
     CMD_HIDE,
+    CMD_HIDEMENU,
     CMD_FILLSEL,
     CMD_COPYUP,
     CMD_COPYVALUP,
@@ -3577,6 +3578,13 @@ static void do_cmd(int cmd, int arg)
         start_edit(1, t);
         break;
     }
+    case CMD_HIDEMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Hide rows", CMD_HIDE, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Hide columns", CMD_HIDE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Unhide rows", CMD_UNHIDE, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Unhide columns", CMD_UNHIDE, 0, 0xFFFFFFFF, 0);
+        break;
     case CMD_HIDE:
         hide_rc(arg, 1);
         break;
@@ -3943,15 +3951,20 @@ static void ribbon_draw(void)
         x += 4;
 
         x0 = x;
-        if (ui_btn(x, y, 58, 24, "Insert v", 0, 10, 0, 1)) {
+        if (ui_btn(x, y, 58, 18, "Insert v", 0, 10, 0, 1)) {
             px_ = x;
-            py_ = y + 24;
+            py_ = y + 18;
             do_cmd(CMD_INSMENU, 0);
         }
-        if (ui_btn(x, y + 28, 58, 24, "Delete v", 0, 10, 0, 1)) {
+        if (ui_btn(x, y + 19, 58, 18, "Delete v", 0, 10, 0, 1)) {
             px_ = x;
-            py_ = y + 52;
+            py_ = y + 37;
             do_cmd(CMD_DELMENU, 0);
+        }
+        if (ui_btn(x, y + 38, 58, 18, "Hide v", 0, 10, 0, 1)) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_HIDEMENU, 0);
         }
         x += 62;
         ui_group_label(x0, x - x0, "Cells");
