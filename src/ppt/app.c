@@ -4,6 +4,7 @@
 #include <string.h>
 #include <strings.h>
 #include <math.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <gccore.h>
 #include <wiiuse/wpad.h>
@@ -153,6 +154,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
+    {"Alt+Shift+D / T", "Type the date, the time"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
     {"Ctrl+] / [", "Bring front, send back"},
@@ -1411,6 +1413,18 @@ static void start_show(int from_start)
     edit_obj = -1;
 }
 
+/* text put into the box being typed in, or the chosen one */
+static void type_in(const char *t)
+{
+    if (edit_obj < 0 && sel >= 0 && sel < CS()->n && text_capable(&CS()->o[sel])) start_edit(sel);
+    if (edit_obj < 0) {
+        ui_toast("Click a text box first.");
+        return;
+    }
+    ins_str(t);
+    deck_modified = 1;
+}
+
 static void do_cmd(int cmd, int arg)
 {
     Obj *o = SO();
@@ -1690,15 +1704,9 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add(symbol_name[i], CMD_SYMBOL, symbol_cp[i], 0xFFFFFFFF, 0);
         break;
     case CMD_SYMBOL: {
-        if (edit_obj < 0 && sel >= 0 && sel < CS()->n && text_capable(&CS()->o[sel])) start_edit(sel);
-        if (edit_obj < 0) {
-            ui_toast("Click a text box first.");
-            break;
-        }
         char t[4];
         symbol_utf8(arg, t);
-        ins_str(t);
-        deck_modified = 1;
+        type_in(t);
         break;
     }
     case CMD_TABLEMENU: {
@@ -2605,6 +2613,15 @@ static void goto_slide(int i)
 static void handle_key(const input_key_event *ev)
 {
     if (ui_modal_active() || ui_osk_active()) return;
+    if ((ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) && !(ev->mods & INPUT_MOD_CTRL) &&
+        (ev->code == 0x07 || ev->code == 0x17)) { /* Alt+Shift+D, T: today's date, the time */
+        char b[48];
+        time_t now = time(NULL);
+        int clock = ev->code == 0x17;
+        strftime(b, sizeof b, clock ? "%I:%M %p" : "%B %d, %Y", localtime(&now));
+        type_in(clock && b[0] == '0' ? b + 1 : b);
+        return;
+    }
     if ((ev->mods & INPUT_MOD_ALT) && !(ev->mods & INPUT_MOD_CTRL) && ev->ch < 128) { /* Alt+letter: ribbon tabs */
         static const struct {
             u8 code, tab;
