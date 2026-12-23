@@ -1525,6 +1525,53 @@ void ed_table_row(int add)
     doc_layout();
 }
 
+void ed_table_col(int add)
+{
+    int cols = D.p[caret.p].tbl;
+    if (!cols || (add ? cols >= 10 : cols < 2)) return;
+    int k = 0;
+    for (int i = 0; i < caret.i && i < D.p[caret.p].len; i++)
+        k += D.p[caret.p].t[i] == '\t';
+    int a = caret.p, b = caret.p, at = 0;
+    while (a > 0 && D.p[a - 1].tbl)
+        a--;
+    while (b + 1 < D.n && D.p[b + 1].tbl)
+        b++;
+    for (int r = a; r <= b; r++) {
+        Para *p = &D.p[r];
+        if (p->tbl != cols) continue;
+        int s = 0, e, seen = 0; /* cell k runs from s to the wall at e */
+        while (s < p->len && seen < k)
+            seen += p->t[s++] == '\t';
+        for (e = s; e < p->len && p->t[e] != '\t'; e++)
+            ;
+        if (add) {
+            if (!para_reserve(p, p->len + 2)) continue;
+            u16 f = e ? p->f[e - 1] : fmt_intern(fmt_default());
+            memmove(p->t + e + 1, p->t + e, (p->len - e) * sizeof *p->t);
+            memmove(p->f + e + 1, p->f + e, (p->len - e) * sizeof *p->f);
+            p->t[e] = '\t', p->f[e] = f;
+            p->len++;
+            p->tbl = cols + 1;
+            if (r == caret.p) at = e + 1;
+        } else {
+            /* the last column takes the wall before it, any other the one after */
+            int from = k == cols - 1 && s ? s - 1 : s, to = k == cols - 1 ? e : e + 1;
+            if (to > p->len) to = p->len;
+            memmove(p->t + from, p->t + to, (p->len - to) * sizeof *p->t);
+            memmove(p->f + from, p->f + to, (p->len - to) * sizeof *p->f);
+            p->len -= to - from;
+            p->tbl = cols - 1;
+            if (r == caret.p) at = from;
+        }
+        p->dirty = 1;
+    }
+    caret.i = at;
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+}
+
 void ed_table_remove(void)
 {
     int a = caret.p, b = caret.p;

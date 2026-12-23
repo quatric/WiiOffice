@@ -318,7 +318,8 @@ static void st_start(void *ud, const char *el, const char **a)
         s->borders[s->nborders] = 0;
     } else if (s->in_border &&
                (!strcmp(l, "left") || !strcmp(l, "right") || !strcmp(l, "top") || !strcmp(l, "bottom"))) {
-        if (attr(a, "style")) s->borders[s->nborders] = 1;
+        if (attr(a, "style"))
+            s->borders[s->nborders] |= l[0] == 'l' ? BD_L : l[0] == 't' ? BD_T : l[0] == 'r' ? BD_R : BD_B;
     } else if (!strcmp(l, "xf") && s->in_cellxfs && s->nxf < 512) {
         XXf *x = &s->xf[s->nxf];
         memset(x, 0, sizeof *x);
@@ -1096,7 +1097,8 @@ int xlsx_load(const char *path)
                 cs.hasfill = 1;
                 cs.fill = st->fills[x->fill].rgb;
             }
-            if (x->border >= 0 && x->border < st->nborders && st->borders[x->border]) cs.border = BD_ALL;
+            if (x->border >= 0 && x->border < st->nborders && st->borders[x->border])
+                cs.border = st->borders[x->border];
             if (x->wrap) cs.flags |= S_WRAP;
             cs.align = x->align;
             cs.valign = x->valign;
@@ -1319,11 +1321,18 @@ int xlsx_save(const char *path)
             buf_s(&stx, "<fill><patternFill patternType=\"none\"/></fill>");
     }
     buf_s(&stx, "</fills>");
-    buf_f(&stx, "<borders count=\"%d\"><border><left/><right/><top/><bottom/><diagonal/></border>", any_border ? 2 : 1);
-    if (any_border)
-        buf_s(
-            &stx,
-            "<border><left style=\"thin\"><color auto=\"1\"/></left><right style=\"thin\"><color auto=\"1\"/></right><top style=\"thin\"><color auto=\"1\"/></top><bottom style=\"thin\"><color auto=\"1\"/></bottom><diagonal/></border>");
+    buf_f(&stx, "<borders count=\"%d\">", any_border ? 16 : 1);
+    for (int m = 0; m < (any_border ? 16 : 1); m++) {
+        static const char *const side[4] = {"left", "right", "top", "bottom"};
+        static const int bit[4] = {BD_L, BD_R, BD_T, BD_B};
+        buf_s(&stx, "<border>");
+        for (int k = 0; k < 4; k++)
+            if (m & bit[k])
+                buf_f(&stx, "<%s style=\"thin\"><color auto=\"1\"/></%s>", side[k], side[k]);
+            else
+                buf_f(&stx, "<%s/>", side[k]);
+        buf_s(&stx, "<diagonal/></border>");
+    }
     buf_s(
         &stx,
         "</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
@@ -1334,7 +1343,7 @@ int xlsx_save(const char *path)
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
-            nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, s.border && any_border ? 1 : 0);
+            nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, any_border ? s.border & BD_ALL : 0);
         if (s.align || s.valign || (s.flags & S_WRAP)) {
             buf_s(&stx, "<alignment");
             if (s.align) buf_f(&stx, " horizontal=\"%s\"", al[s.align & 3]);

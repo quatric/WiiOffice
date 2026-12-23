@@ -48,6 +48,7 @@ enum {
     CMD_ITALIC,
     CMD_UL,
     CMD_STRIKE,
+    CMD_BORDERSET,
     CMD_TEXTSIZE,
     CMD_VALIGN,
     CMD_ASTABLE,
@@ -1441,7 +1442,7 @@ static void format_table(int which)
             s.color = r == r1 ? 0xFFFFFF : 0;
             s.fill = r == r1 ? head[which] : (r - r1) % 2 ? band[which] : 0xFFFFFF;
             s.hasfill = 1;
-            s.border = 1;
+            s.border = BD_ALL;
             s.flags = r == r1 ? s.flags | S_B : s.flags & ~S_B;
             sheet_set_style(sh, r, c, style_intern(s));
         }
@@ -1456,6 +1457,44 @@ static void st_valign(CStyle *s, int a)
 {
     s->valign = (u8)a;
 }
+/* 0 none, 1 every side, 2 around the selection, 3 along its top, 4 along its bottom */
+static void set_borders(int which)
+{
+    Sheet *sh = SH();
+    int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
+    if ((long)(r2 - r1 + 1) * (c2 - c1 + 1) > 4000 && sh->maxr >= 0 && r2 > sh->maxr) r2 = sh->maxr;
+    if (r2 < r1) return;
+    ckpt();
+    for (int r = r1; r <= r2; r++)
+        for (int c = c1; c <= c2; c++) {
+            Cell *x = sheet_cell(sh, r, c, 0);
+            CStyle s = style_get(x ? x->style : 0);
+            u8 m = s.border;
+            if (which == 0)
+                m = 0;
+            else if (which == 1)
+                m = BD_ALL;
+            else {
+                if (which == 2) m |= (c == c1 ? BD_L : 0) | (c == c2 ? BD_R : 0);
+                if (which == 2 || which == 3) m |= r == r1 ? BD_T : 0;
+                if (which == 2 || which == 4) m |= r == r2 ? BD_B : 0;
+            }
+            if (m == s.border) continue;
+            s.border = m;
+            sheet_set_style(sh, r, c, style_intern(s));
+        }
+    book_touch();
+}
+
+static void draw_borders(float x, float y, float w, float h, int m)
+{
+    u32 ink = RGB(0, 0, 0); /* lines, as a frame draws: 1px bars drop out when the picture is narrowed to 640 */
+    if (m & BD_L) gfx_line(x, y, x, y + h, ink);
+    if (m & BD_T) gfx_line(x, y, x + w, y, ink);
+    if (m & BD_R) gfx_line(x + w, y, x + w, y + h, ink);
+    if (m & BD_B) gfx_line(x, y + h, x + w, y + h, ink);
+}
+
 static void st_flag(CStyle *s, int a)
 {
     if (a > 0)
@@ -1479,7 +1518,7 @@ static void st_color(CStyle *s, int a)
 }
 static void st_border(CStyle *s, int a)
 {
-    s->border = a ? BD_ALL : 0;
+    s->border = (u8)a;
 }
 /* the text size of a cell on screen */
 static int cell_px(const CStyle *s, int usual)
@@ -1936,10 +1975,16 @@ static void do_cmd(int cmd, int arg)
         apply_style(st_color, arg, 0);
         break;
     case CMD_BORDER: {
-        Cell *x = sheet_cell(SH(), ar, ac, 0);
-        apply_style(st_border, !(style_get(x ? x->style : 0).border), 0);
+        static const char *const names[5] = {"No border", "All borders", "Outside border", "Top border",
+                                             "Bottom border"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 5; i++)
+            ui_popup_add(names[i], CMD_BORDERSET, i, 0xFFFFFFFF, 0);
         break;
     }
+    case CMD_BORDERSET:
+        set_borders(arg);
+        break;
     case CMD_ALIGN:
         apply_style(st_align, arg, 0);
         break;
@@ -2435,7 +2480,11 @@ static void ribbon_draw(void)
         if (ui_btn(x + 26, y, 24, 24, "I", FACE(0, 0, 1), 14, cs.flags & S_I, 1)) do_cmd(CMD_ITALIC, 0);
         if (ui_btn(x + 52, y, 24, 24, "U", 0, 14, cs.flags & S_U, 1)) do_cmd(CMD_UL, 0);
         gfx_line(x + 58, y + 20, x + 69, y + 20, C_TEXT);
-        if (ui_btn(x + 78, y, 24, 24, NULL, 0, 12, cs.border, 1)) do_cmd(CMD_BORDER, 0);
+        if (ui_btn(x + 78, y, 24, 24, NULL, 0, 12, cs.border, 1)) {
+            px_ = x + 78;
+            py_ = y + 24;
+            do_cmd(CMD_BORDER, 0);
+        }
         gfx_frame(x + 84, y + 6, 12, 12, C_TEXT);
         gfx_line(x + 90, y + 6, x + 90, y + 18, C_TEXT);
         gfx_line(x + 84, y + 12, x + 96, y + 12, C_TEXT);
@@ -2998,7 +3047,7 @@ static void draw_grid(void)
             Cell *cell = sh->cells[r][c];
             if (cell && w > 0 && h > 0 && !(editing && r == ar && c == ac)) {
                 CStyle st = style_get(cell->style);
-                if (st.border) gfx_frame(x, y, w, h, RGB(0, 0, 0));
+                if (st.border) draw_borders(x, y, w, h, st.border);
                 char t[128];
                 Val v = cell_value(sh, r, c);
                 val_text(&v, st.numfmt, t, sizeof t);
@@ -3080,7 +3129,7 @@ static void draw_grid(void)
         Cell *cell = sh->cells[m->r1][m->c1];
         CStyle st = style_get(cell ? cell->style : 0);
         gfx_rect(mx0 + 1, my0 + 1, mw - 1, mh - 1, st.hasfill ? (st.fill << 8) | 255 : C_WHITE);
-        if (st.border) gfx_frame(mx0, my0, mw, mh, RGB(0, 0, 0));
+        if (st.border) draw_borders(mx0, my0, mw, mh, st.border);
         if (!cell) continue;
         char t[128];
         Val v = cell_value(sh, m->r1, m->c1);

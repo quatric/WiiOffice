@@ -126,6 +126,8 @@ enum {
     CMD_TABLE,
     CMD_ROWADD,
     CMD_ROWDEL,
+    CMD_COLADD,
+    CMD_COLDEL,
     CMD_TABLEDEL,
     CMD_PAGESIZE,
     CMD_ORIENT,
@@ -1077,6 +1079,8 @@ static void do_cmd(int cmd, int arg)
         if (D.p[caret.p].tbl) {
             popup_add("Insert row below", CMD_ROWADD, 0, 0xFFFFFFFF, 0);
             popup_add("Delete row", CMD_ROWDEL, 0, 0xFFFFFFFF, 0);
+            popup_add("Insert column right", CMD_COLADD, 0, 0xFFFFFFFF, 0);
+            popup_add("Delete column", CMD_COLDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
         } else
             for (int i = 0; i < 4; i++)
@@ -1092,6 +1096,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_ROWDEL:
         ck(0);
         ed_table_row(cmd == CMD_ROWADD);
+        want_scroll = 1;
+        break;
+    case CMD_COLADD:
+    case CMD_COLDEL:
+        ck(0);
+        ed_table_col(cmd == CMD_COLADD);
         want_scroll = 1;
         break;
     case CMD_TABLEDEL:
