@@ -106,6 +106,7 @@ enum {
     CMD_SORTER,
     CMD_GOTOSLIDE,
     CMD_FINDTEXT,
+    CMD_FINDCASE,
     CMD_REPLTEXT,
     CMD_REPLMENU,
     CMD_REPLONE,
@@ -424,11 +425,18 @@ static void build_template(int t)
 
 static char find_s[64];
 
-static const char *find_nocase(const char *s, const char *what)
+static int find_case; /* Find and Replace mind capitals */
+
+static int find_same(const char *a, const char *b, int n)
+{
+    return !(find_case ? strncmp(a, b, n) : strncasecmp(a, b, n));
+}
+
+static const char *find_in_text(const char *s, const char *what)
 {
     int n = (int)strlen(what);
     for (; *s; s++)
-        if (!strncasecmp(s, what, n)) return s;
+        if (find_same(s, what, n)) return s;
     return NULL;
 }
 
@@ -442,7 +450,7 @@ static void find_next(void)
         Slide *s = DK.s[i];
         for (int j = k ? 0 : sel + 1; j < s->n; j++)
             for (int p = 0; p < s->o[j].np; p++)
-                if (find_nocase(s->o[j].p[p].s, find_s)) {
+                if (find_in_text(s->o[j].p[p].s, find_s)) {
                     cur = i;
                     sel = j;
                     edit_obj = -1;
@@ -465,11 +473,11 @@ static int replace_obj(Obj *o, const char *with, int before)
     int count = 0, n = (int)strlen(find_s);
     for (int k = 0; k < o->np; k++) {
         SPara *p = &o->p[k];
-        if (!find_nocase(p->s, find_s)) continue;
+        if (!find_in_text(p->s, find_s)) continue;
         char out[2048];
         int len = 0;
         for (const char *c = p->s; *c && len < (int)sizeof out - 1;) {
-            if (!strncasecmp(c, find_s, n)) {
+            if (find_same(c, find_s, n)) {
                 len += snprintf(out + len, sizeof out - len, "%s", with);
                 c += n;
                 if (!before && !count) ckpt();
@@ -513,7 +521,7 @@ static int repl_ready;
 static int has_match(const Obj *o)
 {
     for (int k = 0; k < o->np; k++)
-        if (find_nocase(o->p[k].s, find_s)) return 1;
+        if (find_in_text(o->p[k].s, find_s)) return 1;
     return 0;
 }
 
@@ -2469,6 +2477,7 @@ static void do_cmd(int cmd, int arg)
         }
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Find...", CMD_FINDTEXT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add(find_case ? "Match case: on" : "Match case: off", CMD_FINDCASE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Replace...", CMD_REPLMENU, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Slide sorter", CMD_SORTER, 0, 0xFFFFFFFF, 0);
         break;
@@ -2484,6 +2493,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_SORTER:
         stop_edit();
         sorter = !sorter;
+        break;
+    case CMD_FINDCASE:
+        find_case = !find_case;
+        ui_toast(find_case ? "Find now minds capitals." : "Find ignores capitals.");
         break;
     case CMD_FINDTEXT:
         ui_osk("Find", find_s, 0, 63, on_osk_find);
