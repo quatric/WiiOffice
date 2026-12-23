@@ -2309,7 +2309,7 @@ static void st_indent(CStyle *s, int by)
 {
     int to = s->indent + by;
     s->indent = to < 0 ? 0 : to > 15 ? 15 : to;
-    if (s->indent && s->align == AL_CENTER) s->align = AL_LEFT;
+    if (s->indent && s->align != AL_RIGHT) s->align = AL_LEFT; /* an indent is from a side; the file says which */
 }
 
 static void merge_cells(void)

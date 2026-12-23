@@ -237,13 +237,15 @@ typedef struct {
     int numfmt, font, fill, border;
     u8 align, wrap, valign, indent, shrink;
 } XXf;
+/* as many as the editor keeps (1024), plus the two fills every file starts with */
+#define MAXXF 1026
 typedef struct {
-    XFont fonts[128];
+    XFont fonts[MAXXF];
     int nfonts;
     struct {
         int has;
         u32 rgb;
-    } fills[128];
+    } fills[MAXXF];
     int nfills;
     u8 borders[64];
     int nborders;
@@ -252,7 +254,7 @@ typedef struct {
         char code[48];
     } nfm[32];
     int nnf;
-    XXf xf[512];
+    XXf xf[MAXXF];
     int nxf;
     int in_fonts, in_fills, in_borders, in_xfs, in_font, in_fill, in_border, in_xf;
     int in_numfmts, in_cellxfs;
@@ -286,7 +288,7 @@ static void st_start(void *ud, const char *el, const char **a)
         s->in_borders = 1;
     else if (!strcmp(l, "cellXfs"))
         s->in_cellxfs = 1;
-    else if (!strcmp(l, "font") && s->in_fonts && s->nfonts < 128) {
+    else if (!strcmp(l, "font") && s->in_fonts && s->nfonts < MAXXF) {
         s->in_font = 1;
         memset(&s->fonts[s->nfonts], 0, sizeof(XFont));
     } else if (s->in_font) {
@@ -307,7 +309,7 @@ static void st_start(void *ud, const char *el, const char **a)
             f->flags |= S_STRIKE;
         else if (!strcmp(l, "color"))
             f->color = parse_rgb(attr(a, "rgb"));
-    } else if (!strcmp(l, "fill") && s->in_fills && s->nfills < 128) {
+    } else if (!strcmp(l, "fill") && s->in_fills && s->nfills < MAXXF) {
         s->in_fill = 1;
         s->fills[s->nfills].has = 0;
         s->fills[s->nfills].rgb = 0;
@@ -323,7 +325,7 @@ static void st_start(void *ud, const char *el, const char **a)
                (!strcmp(l, "left") || !strcmp(l, "right") || !strcmp(l, "top") || !strcmp(l, "bottom"))) {
         if (attr(a, "style"))
             s->borders[s->nborders] |= l[0] == 'l' ? BD_L : l[0] == 't' ? BD_T : l[0] == 'r' ? BD_R : BD_B;
-    } else if (!strcmp(l, "xf") && s->in_cellxfs && s->nxf < 512) {
+    } else if (!strcmp(l, "xf") && s->in_cellxfs && s->nxf < MAXXF) {
         XXf *x = &s->xf[s->nxf];
         memset(x, 0, sizeof *x);
         const char *v;
@@ -1171,7 +1173,7 @@ int xlsx_load(const char *path)
     free(ss.cur.b);
 
     Styles *st = calloc(1, sizeof *st);
-    u16 *xf2style = calloc(512, sizeof(u16));
+    u16 *xf2style = calloc(MAXXF, sizeof(u16));
     int nxf = 0;
     if (!st || !xf2style) {
         for (int i = 0; i < ss.n; i++)
@@ -1188,7 +1190,7 @@ int xlsx_load(const char *path)
     if (tx) {
         parse_xml(tx, n, st_start, st_end, NULL, st);
         free(tx);
-        for (int i = 0; i < st->nxf && i < 512; i++) {
+        for (int i = 0; i < st->nxf && i < MAXXF; i++) {
             XXf *x = &st->xf[i];
             CStyle cs;
             memset(&cs, 0, sizeof cs);
