@@ -2295,6 +2295,159 @@ void sheet_delete(Sheet *sh, int is_row, int at)
     book_touch();
 }
 
+/* ---- inserting or deleting just some cells, the rest of their column or row closing up or making room */
+typedef struct {
+    Sheet *sh, *home;
+    int down, at, n, lo, hi, del; /* cells move along rows when down, within columns (or rows) lo..hi */
+} ShiftCells;
+
+/* what becomes of a rectangle: 0 unchanged or moved, -1 gone. One that is wider than the band stays as it is */
+static int shift_rect(const ShiftCells *x, int *r1, int *c1, int *r2, int *c2)
+{
+    int *a = x->down ? r1 : c1, *b = x->down ? r2 : c2;
+    if ((x->down ? *c1 : *r1) < x->lo || (x->down ? *c2 : *r2) > x->hi) return 0;
+    if (!x->del) {
+        if (*a >= x->at) *a += x->n;
+        if (*b >= x->at) *b += x->n;
+        return *b >= (x->down ? MAXR : MAXC) ? -1 : 0;
+    }
+    int end = x->at + x->n - 1;
+    if (*a >= x->at && *b <= end) return -1;
+    *a = *a > end ? *a - x->n : *a >= x->at ? x->at : *a;
+    *b = *b > end ? *b - x->n : *b >= x->at ? x->at - 1 : *b;
+    return 0;
+}
+
+static int cells_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, int sl)
+{
+    (void)ra;
+    (void)ca;
+    ShiftCells *x = ctx;
+    int r1 = *r, c1 = *c, r2 = *r, c2 = *c, or_, oc, end = 0;
+    if (*ref_to == ':' && plain_ref(ref_to + 1, &or_, &oc)) /* the start of a range */
+        r2 = or_, c2 = oc;
+    else if (ref_from > ref_text && ref_from[-1] == ':') { /* its end: the sheet is named at the start */
+        const char *b = ref_from - 1;
+        while (b > ref_text && (isalnum((unsigned char)b[-1]) || b[-1] == '$'))
+            b--;
+        if (!plain_ref(b, &or_, &oc)) return 0;
+        r1 = or_, c1 = oc, end = 1;
+        if (b > ref_text && b[-1] == '!') {
+            const char *e = b - 1, *f = e;
+            if (f > ref_text && f[-1] == '\'') {
+                e = --f;
+                while (f > ref_text && f[-1] != '\'')
+                    f--;
+            } else
+                while (f > ref_text && (isalnum((unsigned char)f[-1]) || f[-1] == '_' || f[-1] == '.'))
+                    f--;
+            sn = f;
+            sl = (int)(e - f);
+        }
+    }
+    Sheet *target = x->home;
+    if (sn) {
+        target = NULL;
+        for (int i = 0; i < B.n; i++)
+            if ((int)strlen(B.s[i]->name) == sl && !strncasecmp(B.s[i]->name, sn, sl)) target = B.s[i];
+    }
+    if (target != x->sh) return 0;
+    if (shift_rect(x, &r1, &c1, &r2, &c2)) return -1;
+    *r = end ? r2 : r1;
+    *c = end ? c2 : c1;
+    return 0;
+}
+
+#define SHIFT_LIST(arr, count)                                                                                         \
+    do {                                                                                                               \
+        int k_ = 0;                                                                                                    \
+        for (int i = 0; i < sh->count; i++) {                                                                          \
+            int r1_ = sh->arr[i].r1, c1_ = sh->arr[i].c1, r2_ = sh->arr[i].r2, c2_ = sh->arr[i].c2;                    \
+            if (shift_rect(&x, &r1_, &c1_, &r2_, &c2_)) continue;                                                      \
+            sh->arr[k_] = sh->arr[i];                                                                                  \
+            sh->arr[k_].r1 = r1_, sh->arr[k_].c1 = c1_, sh->arr[k_].r2 = r2_, sh->arr[k_].c2 = c2_;                    \
+            k_++;                                                                                                      \
+        }                                                                                                              \
+        sh->count = k_;                                                                                                \
+    } while (0)
+
+int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int del, int test_only)
+{
+    ShiftCells x = {sh, NULL, down, down ? r1 : c1, down ? r2 - r1 + 1 : c2 - c1 + 1, down ? c1 : r1, down ? c2 : r2,
+                    del};
+    int len = down ? MAXR : MAXC;
+    for (int i = 0; i < sh->nmerge; i++) { /* a merged cell cut in half cannot be moved */
+        const Merge *m = &sh->merges[i];
+        int a = down ? m->r1 : m->c1, b = down ? m->r2 : m->c2, p = down ? m->c1 : m->r1, q = down ? m->c2 : m->r2;
+        (void)a;
+        if (b >= x.at && q >= x.lo && p <= x.hi && (p < x.lo || q > x.hi)) return 0;
+    }
+    if (!del) /* nothing may be pushed off the edge */
+        for (int k = x.lo; k <= x.hi; k++)
+            for (int i = len - x.n; i < len; i++) {
+                Cell *e = down ? sh->cells[i][k] : sh->cells[k][i];
+                if (e && (e->isf || e->type != V_EMPTY)) return 0;
+            }
+    if (test_only) return 1;
+    for (int si = 0; si < B.n; si++) {
+        x.home = B.s[si];
+        for (int r = 0; r < MAXR; r++)
+            for (int c = 0; c < MAXC; c++) {
+                Cell *e = B.s[si]->cells[r][c];
+                if (!e || !e->isf || !e->text) continue;
+                char *nt = rewrite_dup(e->text, cells_fn, &x);
+                if (nt) {
+                    free(e->text);
+                    e->text = nt;
+                }
+            }
+    }
+    for (int k = x.lo; k <= x.hi; k++) {
+#define AT(i) (*(down ? &sh->cells[i][k] : &sh->cells[k][i]))
+        if (del) {
+            for (int i = x.at; i < x.at + x.n; i++)
+                cell_free(AT(i)), AT(i) = NULL;
+            for (int i = x.at + x.n; i < len; i++)
+                AT(i - x.n) = AT(i), AT(i) = NULL;
+        } else {
+            for (int i = len - x.n; i < len; i++)
+                cell_free(AT(i)), AT(i) = NULL;
+            for (int i = len - x.n - 1; i >= x.at; i--)
+                AT(i + x.n) = AT(i), AT(i) = NULL;
+        }
+#undef AT
+    }
+    int k = 0;
+    for (int i = 0; i < sh->nnotes; i++) {
+        Note q = sh->notes[i];
+        int a = q.r, b = q.c, c = q.r, d = q.c;
+        if (shift_rect(&x, &a, &b, &c, &d)) continue;
+        q.r = a, q.c = b;
+        sh->notes[k++] = q;
+    }
+    sh->nnotes = k;
+    SHIFT_LIST(merges, nmerge);
+    SHIFT_LIST(rules, nrule);
+    SHIFT_LIST(lists, nlists);
+    int si = 0;
+    for (int i = 0; i < B.n; i++)
+        if (B.s[i] == sh) si = i;
+    for (int i = 0; i < B.nnames; i++) {
+        Name *n = &B.names[i];
+        int a = n->r1, b = n->c1, c = n->r2, d = n->c2;
+        if (n->sheet == si && !shift_rect(&x, &a, &b, &c, &d)) n->r1 = a, n->c1 = b, n->r2 = c, n->c2 = d;
+    }
+    for (int i = 0; i < B.n; i++)
+        for (int j = 0; j < B.s[i]->nchart; j++) {
+            Chart *ch = &B.s[i]->charts[j];
+            int a = ch->r1, b = ch->c1, c = ch->r2, d = ch->c2;
+            if (ch->sheet == si && !shift_rect(&x, &a, &b, &c, &d)) ch->r1 = a, ch->c1 = b, ch->r2 = c, ch->c2 = d;
+        }
+    sheet_extent(sh);
+    book_touch();
+    return 1;
+}
+
 /* sort rows r1..r2 by key_col (stable insertion sort; formulas keep their text) */
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
 {

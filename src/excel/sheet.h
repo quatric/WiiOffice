@@ -161,6 +161,9 @@ int ref_parse(const char *s, int *r, int *c); /* "B12" -> 0 on success */
 void ref_str(int r, int c, char *out);
 char *shift_formula(const char *src, int dr, int dc);             /* malloc'd; NULL when out of memory */
 void adjust_for_insert(int sheet, int is_row, int at, int delta); /* delta +1 insert, -1 delete */
+/* make room for (or remove) just these cells, the others in their columns (down) or rows moving. 0 when a merged
+   cell or the edge of the sheet is in the way; with test_only nothing changes */
+int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int del, int test_only);
 void sheet_insert(Sheet *sh, int is_row, int at);
 int book_pic_add(u8 *data, long n); /* takes the memory; the picture's number, or -1 when the store is full */
 const u8 *book_pic(int i, long *n); /* NULL when there is no such picture */

@@ -86,6 +86,7 @@ enum {
     CMD_EXPORTCSV,
     CMD_INSERT,
     CMD_DELETE,
+    CMD_SHIFTCELLS,
     CMD_INSMENU,
     CMD_DELMENU,
     CMD_AUTOSUM,
@@ -2891,12 +2892,27 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("Insert Row", CMD_INSERT, 1, 0xFFFFFFFF, 0);
         ui_popup_add("Insert Column", CMD_INSERT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Cells, shift down", CMD_SHIFTCELLS, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Cells, shift right", CMD_SHIFTCELLS, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_DELMENU:
         ui_popup_open(px_, py_);
         ui_popup_add("Delete Row", CMD_DELETE, 1, 0xFFFFFFFF, 0);
         ui_popup_add("Delete Column", CMD_DELETE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Cells, shift up", CMD_SHIFTCELLS, 3, 0xFFFFFFFF, 0);
+        ui_popup_add("Cells, shift left", CMD_SHIFTCELLS, 2, 0xFFFFFFFF, 0);
         break;
+    case CMD_SHIFTCELLS: { /* arg: bit 0 along rows, bit 1 delete */
+        Sheet *sh = SH();
+        int down = arg & 1, del = arg >> 1;
+        if (!sheet_shift_cells(sh, rmin(), cmin(), rmax(), cmax(), down, del, 1)) {
+            ui_toast("A merged cell or the edge of the sheet is in the way.");
+            break;
+        }
+        ckpt();
+        sheet_shift_cells(sh, rmin(), cmin(), rmax(), cmax(), down, del, 0);
+        break;
+    }
     case CMD_INSERT:
         insert_rc(arg);
         break;
