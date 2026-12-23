@@ -1571,9 +1571,23 @@ void ed_autocorrect(void)
                                    {"untill", "until"},
                                    {"i", "I"},
                                    {"im", "I'm"},
-                                   {"(c)", "\xc2\xa9"},
-                                   {"(r)", "\xc2\xae"},
-                                   {"(tm)", "\xe2\x84\xa2"}};
+                                   {"!=", "\u2260"},
+                                   {"+-", "\u00b1"},
+                                   {"alot", "a lot"},
+                                   {"becuase", "because"},
+                                   {"wierd", "weird"},
+                                   {"beleive", "believe"},
+                                   {"freind", "friend"},
+                                   {"tommorow", "tomorrow"},
+                                   {"accross", "across"},
+                                   {"neccessary", "necessary"},
+                                   {"truely", "truly"},
+                                   {"publically", "publicly"},
+                                   {"arent", "aren't"},
+                                   {"wasnt", "wasn't"},
+                                   {"couldnt", "couldn't"},
+                                   {"shouldnt", "shouldn't"},
+                                   {"youre", "you're"}};
     Para *p = &D.p[caret.p];
     int end = caret.i - 1, start; /* the character just typed ended the word */
     if (ed_has_sel() || p->pic || end < 1) return;
