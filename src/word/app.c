@@ -2033,6 +2033,12 @@ static void status_draw(void)
     else
         snprintf(t, sizeof t, "Page %d of %d     %d words", page, doc_pages, doc_word_count());
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+    /* the counts open the fuller statistics, as F7 does */
+    if (ui_click && my >= y && mx < 8 + gfx_text_w(0, 11, t)) {
+        ui_click = 0;
+        click_raw = 0;
+        do_cmd(CMD_COUNT, 0);
+    }
     if (toast_ttl > 0 && toast) {
         gfx_text(0, 11, toast, 250, y + 14, RGB(255, 235, 150));
         toast_ttl--;
