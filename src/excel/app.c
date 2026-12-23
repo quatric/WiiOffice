@@ -174,6 +174,7 @@ enum {
     CMD_DBLUNDER,
     CMD_NOTE,
     CMD_LINK,
+    CMD_LINKGO,
     CMD_NEXTNOTE,
     CMD_LIST,
     CMD_PICK,
@@ -759,6 +760,31 @@ static int go_to_text(const char *s)
     if (second && (ref_parse(second, &r2, &c2) != 0 || r2 < 0 || c2 < 0 || r2 >= MAXR || c2 >= MAXC)) return 0;
     go_range(B.active, r1, c1, r2, c2);
     return 1;
+}
+
+/* goes to the place a link within the workbook names: Sheet2!B5, 'My sheet'!A1, a cell or a name */
+static void follow_link(const char *to)
+{
+    const char *bang = strrchr(to, '!');
+    if (bang) {
+        char name[64];
+        int n = 0, len = (int)(bang - to), quoted = len > 1 && to[0] == '\'';
+        for (int i = quoted; i < len - quoted && n < 63; i++) {
+            name[n++] = to[i];
+            if (quoted && to[i] == '\'' && to[i + 1] == '\'') i++; /* written twice inside quotes */
+        }
+        name[n] = 0;
+        int k = 0;
+        while (k < B.n && strcasecmp(B.s[k]->name, name))
+            k++;
+        if (k >= B.n || B.s[k]->hidden) {
+            ui_toast(k >= B.n ? "That sheet is not in this workbook." : "That sheet is hidden.");
+            return;
+        }
+        go_range(k, 0, 0, 0, 0);
+        to = bang + 1;
+    }
+    if (!go_to_text(to)) ui_toast("That link goes nowhere this workbook knows.");
 }
 
 static void go_to(const char *s)
@@ -4126,8 +4152,19 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_LINK: {
         const Link *q = link_at(ar, ac);
+        if (q && q->url[0] == '#' && !arg) { /* a place in the workbook can be gone to */
+            ui_popup_open(px_, py_);
+            ui_popup_add("Go there", CMD_LINKGO, 0, 0xFFFFFFFF, 0);
+            ui_popup_add("Edit address", CMD_LINK, 1, 0xFFFFFFFF, 0);
+            break;
+        }
         ui_osk(q ? "Address (empty to remove the link)" : "Address", q ? q->url : "https://", 0, sizeof q->url - 1,
                on_osk_link);
+        break;
+    }
+    case CMD_LINKGO: {
+        const Link *q = link_at(ar, ac);
+        if (q && q->url[0] == '#') follow_link(q->url + 1);
         break;
     }
     case CMD_NOTE: {
@@ -4528,7 +4565,11 @@ static void ribbon_draw(void)
             py_ = y + 25;
             do_cmd(CMD_SYMBOLMENU, 0);
         }
-        if (ui_btn(x, y + 27, 64, 25, "Link", 0, 11, link_at(ar, ac) != NULL, 1)) do_cmd(CMD_LINK, 0);
+        if (ui_btn(x, y + 27, 64, 25, "Link", 0, 11, link_at(ar, ac) != NULL, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_LINK, 0);
+        }
         x += 68;
         ui_group_label(x0, x - x0, "Text");
     } else if (cur_tab == TAB_FORMULAS) {
