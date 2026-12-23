@@ -426,6 +426,82 @@ int slide_set_layout(int at, int layout)
     return 1;
 }
 
+/* which of the layout's boxes stands for each placeholder; returns how far out of place they all are */
+static float match_layout(const Slide *s, const Slide *want, int *into)
+{
+    float off = 0;
+    u8 used[16] = {0};
+    for (int i = 0; i < s->n; i++) {
+        const Obj *o = &s->o[i];
+        into[i] = -1;
+        if (!o->ph) continue;
+        int body = o->ph == PH_BODY || o->ph == PH_SUBTITLE;
+        float near = 0;
+        for (int k = 0; k < want->n && k < 16; k++) {
+            const Obj *w = &want->o[k];
+            if (used[k] || (w->ph != o->ph && !(body && (w->ph == PH_BODY || w->ph == PH_SUBTITLE)))) continue;
+            float d = fabsf(w->x - o->x) + fabsf(w->y - o->y) + fabsf(w->w - o->w) + fabsf(w->h - o->h) +
+                      (w->ph == o->ph ? 0 : 400);
+            if (into[i] < 0 || d < near) into[i] = k, near = d;
+        }
+        if (into[i] >= 0) {
+            const Obj *w = &want->o[into[i]]; /* alignment tells apart layouts that moving the box would not */
+            used[into[i]] = 1, off += near;
+            if (o->np && w->np && o->p[0].align != w->p[0].align) off += 500;
+        } else
+            off += 5000; /* no place for it in this layout */
+    }
+    for (int k = 0; k < want->n && k < 16; k++)
+        if (want->o[k].ph && !used[k]) off += 1000;
+    return off;
+}
+
+int slide_reset(int at)
+{
+    if (at < 0 || at >= DK.n) return 0;
+    Slide *s = DK.s[at];
+    int count = 0;
+    for (int i = 0; i < s->n; i++)
+        count += s->o[i].ph != 0;
+    int *into = malloc((s->n + 1) * sizeof *into);
+    if (!count || !into) {
+        free(into);
+        return 0;
+    }
+    int best = -1; /* the slide doesn't record its layout: take the one it is closest to */
+    float least = 0;
+    for (int layout = 0; layout < 7; layout++) {
+        Slide *tmp = slide_new_layout(at + 1, layout);
+        if (!tmp) break;
+        float off = match_layout(s, tmp, into);
+        slide_delete(at + 1);
+        if (best < 0 || off < least) best = layout, least = off;
+    }
+    Slide *tmp = best < 0 ? NULL : slide_new_layout(at + 1, best);
+    if (tmp) {
+        match_layout(s, tmp, into);
+        for (int i = 0; i < s->n; i++) {
+            if (into[i] < 0) continue;
+            Obj *o = &s->o[i];
+            const Obj *w = &tmp->o[into[i]];
+            o->x = w->x, o->y = w->y, o->w = w->w, o->h = w->h;
+            o->valign = w->valign, o->fill = w->fill, o->line = w->line, o->linew = w->linew;
+            o->shadow = 0, o->flip = 0, o->dash = 0;
+            for (int p = 0; p < o->np; p++) {
+                char *text = o->p[p].s;
+                if (w->np)
+                    o->p[p] = w->p[0];
+                else
+                    fmt_default_para(&o->p[p], w->ph);
+                o->p[p].s = text;
+            }
+        }
+        slide_delete(at + 1);
+    }
+    free(into);
+    return tmp != NULL;
+}
+
 Slide *slide_dup(int at)
 {
     Slide *src = DK.s[at], *d = slide_alloc();

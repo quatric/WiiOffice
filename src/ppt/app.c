@@ -70,6 +70,7 @@ enum {
     CMD_NEWMENU,
     CMD_LAYOUTMENU,
     CMD_SETLAYOUT,
+    CMD_RESETSLIDE,
     CMD_NEWSLIDE,
     CMD_AGENDA,
     CMD_OUTLINEMENU,
@@ -2191,6 +2192,17 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < 7; i++)
             ui_popup_add(layout_names[i], CMD_SETLAYOUT, i, 0xFFFFFFFF, 0);
+        ui_popup_add("Reset slide", CMD_RESETSLIDE, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_RESETSLIDE:
+        ckpt();
+        stop_edit();
+        group_clear();
+        sel = -1;
+        if (slide_reset(cur))
+            deck_modified = 1, want_thumb = 1;
+        else
+            ui_toast("This slide has no placeholders to reset.");
         break;
     case CMD_SETLAYOUT:
         ckpt();
