@@ -853,7 +853,7 @@ static void list_put(int r, int c, double v, const char *text);
 static Val list_done(int rows, int cols);
 
 /* the constants between braces: numbers, text, TRUE and FALSE, ',' between columns and ';' between rows */
-static Val parse_array(Parser *p)
+static __attribute__((noinline)) Val parse_array(Parser *p)
 {
     if (!arrays) arrays = calloc(1, sizeof *arrays);
     int row = arr_row, col = 0, wide = 0;
@@ -913,7 +913,7 @@ static Val parse_array(Parser *p)
 }
 
 /* LET(name, value, ..., calculation) */
-static Val parse_let(Parser *p)
+static __attribute__((noinline)) Val parse_let(Parser *p)
 {
     int kept = nlet, floor = let_floor;
     Val v = verr("#VALUE!");
@@ -982,7 +982,7 @@ static int sep(Parser *p)
 
 /* MAP, REDUCE, SCAN, BYROW, BYCOL and MAKEARRAY, each taking a LAMBDA written out in place: its body is read again
    for every value, with the names standing for that value */
-static Val parse_lambda_call(Parser *p, const char *fn)
+static __attribute__((noinline)) Val parse_lambda_call(Parser *p, const char *fn)
 {
     enum {
         L_MAP,
@@ -2624,6 +2624,80 @@ int sheet_spill(Sheet *sh, int r, int c, int apply)
     return rows * cols;
 }
 
+/* A cell that needs a cell that needs another would go deeper on the stack each time, and the Wii's is small.
+   Past CHAIN cells deep the pass is given up, the cell it stopped at is worked out first, and the pass is run
+   again; nothing from a pass that was given up is kept. */
+#define CHAIN 16
+static int chain;
+static Cell *deeper; /* the cell the pass stopped at */
+static Sheet *deeper_sheet;
+
+static int fresh(const Cell *x)
+{
+    return x->gen == sheet_gen;
+}
+
+static Val kept_value(const Cell *x)
+{
+    Val v;
+    memset(&v, 0, sizeof v);
+    v.t = x->vt;
+    v.n = x->vn;
+    if (x->vs) snprintf(v.s, sizeof v.s, "%s", x->vs);
+    return v;
+}
+
+/* one pass at a formula cell; 0 if it went too deep */
+static __attribute__((noinline)) int try_cell(Sheet *sh, Cell *x, Val *res)
+{
+    x->busy = 1;
+    chain++;
+    int outer = list_made; /* what other cells do is their own affair */
+    *res = eval_formula(sh, x->text);
+    list_made = outer;
+    chain--;
+    x->busy = 0;
+    if (deeper) return 0;
+    free(x->vs);
+    x->vs = NULL;
+    x->vt = res->t;
+    x->vn = res->n;
+    x->gen = sheet_gen;
+    if (res->t == V_STR || res->t == V_ERR) x->vs = strdup(res->s);
+    return 1;
+}
+
+/* the cells waiting on the one they stopped at, the latest last; all stay busy so that a loop is seen */
+static __attribute__((noinline)) Val work_through(Sheet *sh, Cell *first)
+{
+    static struct Waiting {
+        Sheet *sh;
+        Cell *x;
+    } wait[4096];
+    int n = 0;
+    Val res = verr("#REF!");
+    wait[n].sh = sh, wait[n++].x = first;
+    while (n) {
+        struct Waiting w = wait[n - 1];
+        deeper = NULL;
+        w.x->busy = 0;
+        if (try_cell(w.sh, w.x, &res)) {
+            n--;
+            continue;
+        }
+        w.x->busy = 1;
+        if (n >= 4096) break;
+        wait[n].sh = deeper_sheet, wait[n++].x = deeper;
+    }
+    deeper = NULL;
+    if (n) { /* a chain longer than can be followed */
+        res = verr("#REF!");
+        while (n)
+            wait[--n].x->busy = 0;
+    }
+    return res;
+}
+
 Val cell_value(Sheet *sh, int r, int c)
 {
     Val v;
@@ -2635,25 +2709,23 @@ Val cell_value(Sheet *sh, int r, int c)
         if (x->type == V_STR) return vstr(x->text ? x->text : "");
         return v;
     }
-    if (x->gen == sheet_gen) {
-        v.t = x->vt;
-        v.n = x->vn;
-        if (x->vs) snprintf(v.s, sizeof v.s, "%s", x->vs);
+    if (fresh(x)) return kept_value(x);
+    if (x->busy) return verr("#CIRC!");
+    if (deeper) return v; /* this pass is already lost */
+    if (chain >= CHAIN) {
+        deeper = x, deeper_sheet = sh;
         return v;
     }
-    if (x->busy) return verr("#CIRC!");
+    Val res;
+    if (try_cell(sh, x, &res)) return res;
+    if (chain) return v;
+    Cell *stopped = deeper;
+    Sheet *stopped_sheet = deeper_sheet;
+    deeper = NULL;
     x->busy = 1;
-    int outer = list_made; /* what other cells do is their own affair */
-    Val res = eval_formula(sh, x->text);
-    list_made = outer;
+    work_through(stopped_sheet, stopped);
     x->busy = 0;
-    free(x->vs);
-    x->vs = NULL;
-    x->vt = res.t;
-    x->vn = res.n;
-    x->gen = sheet_gen;
-    if (res.t == V_STR || res.t == V_ERR) x->vs = strdup(res.s);
-    return res;
+    return cell_value(sh, r, c);
 }
 
 void cell_display(Sheet *sh, int r, int c, char *out, int n)

@@ -22,7 +22,7 @@ static const struct {
     {"WiiPoint", "Presentations (.pptx)", RGB(210, 71, 38), 'P'},
 };
 
-int main(int argc, char **argv)
+static int run(int argc, char **argv)
 {
     char fontdir[300] = "/apps/WiiOffice/fonts";
     if (argc > 0 && argv && argv[0]) {
@@ -98,4 +98,29 @@ int main(int argc, char **argv)
             ppt_main(argc, argv);
         argc = argc > 1 ? 1 : argc; /* a file passed on the command line opens only once */
     }
+}
+
+/* Formulas are worked out by recursion, which needs far more stack than the console's first thread has, so
+   everything runs on a thread with room to spare. */
+static struct {
+    int argc;
+    char **argv;
+    int result;
+} started;
+static u8 stack[512 * 1024] __attribute__((aligned(32)));
+
+static void *run_thread(void *unused)
+{
+    (void)unused;
+    started.result = run(started.argc, started.argv);
+    return NULL;
+}
+
+int main(int argc, char **argv)
+{
+    lwp_t thread;
+    started.argc = argc, started.argv = argv;
+    if (LWP_CreateThread(&thread, run_thread, NULL, stack, sizeof stack, 64) != 0) return run(argc, argv);
+    LWP_JoinThread(thread, NULL);
+    return started.result;
 }
