@@ -131,6 +131,7 @@ enum {
     CMD_HELP,
     CMD_AUTOFIT,
     CMD_PASTEVAL,
+    CMD_PAINTER,
     CMD_PASTEMENU,
     CMD_PASTEOP,
     CMD_PASTEFMT,
@@ -2472,6 +2473,43 @@ static void do_copy(int cut)
     }
 }
 /* only the looks of what was copied, repeated over a larger selection */
+/* Format Painter: the formats of one block, put on the next cells clicked or dragged over */
+#define BRUSH_R 32
+#define BRUSH_C 16
+static u16 brush[BRUSH_R][BRUSH_C];
+static int brush_rows, brush_cols, painting;
+
+static void brush_load(void)
+{
+    brush_rows = rmax() - rmin() + 1, brush_cols = cmax() - cmin() + 1;
+    if (brush_rows > BRUSH_R) brush_rows = BRUSH_R;
+    if (brush_cols > BRUSH_C) brush_cols = BRUSH_C;
+    for (int i = 0; i < brush_rows; i++)
+        for (int j = 0; j < brush_cols; j++) {
+            const Cell *q = SH()->cells[rmin() + i][cmin() + j];
+            brush[i][j] = q ? q->style : 0;
+        }
+    painting = 1;
+    ui_toast("Click or drag over the cells to format.");
+}
+
+static void brush_paint(void)
+{
+    Sheet *sh = SH();
+    int rows = rmax() - rmin() + 1, cols = cmax() - cmin() + 1, r0 = rmin(), c0 = cmin();
+    if (rows < brush_rows) rows = brush_rows; /* one click takes the whole pattern */
+    if (cols < brush_cols) cols = brush_cols;
+    ckpt();
+    for (int i = 0; i < rows && r0 + i < MAXR; i++)
+        for (int j = 0; j < cols && c0 + j < MAXC; j++) {
+            u16 style = brush[i % brush_rows][j % brush_cols];
+            if (style || sh->cells[r0 + i][c0 + j]) sheet_set_style(sh, r0 + i, c0 + j, style);
+        }
+    sheet_extent(sh);
+    book_touch();
+    painting = 0;
+}
+
 static void paste_format(void)
 {
     if (!clip.valid) {
@@ -3391,6 +3429,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_AUTOFIT:
         autofit();
         break;
+    case CMD_PAINTER:
+        if (painting)
+            painting = 0;
+        else
+            brush_load();
+        break;
     case CMD_PASTEFMT:
         paste_format();
         break;
@@ -3807,9 +3851,10 @@ static void ribbon_draw(void)
         gfx_rect(x + 13, y + 11, 12, 16, C_WHITE);
         gfx_rect(x + 14, y + 5, 10, 5, RGB(120, 120, 120));
         gfx_text(0, 11, "Paste", ui_cx(0, 11, "Paste", x, 38), y + 48, C_TEXT);
-        if (ui_btn(x + 40, y, 42, 17, "Cut", 0, 11, 0, 1)) do_cmd(CMD_CUT, 0);
-        if (ui_btn(x + 40, y + 18, 42, 17, "Copy", 0, 11, 0, 1)) do_cmd(CMD_COPY, 0);
-        if (ui_btn(x + 40, y + 36, 42, 17, "Undo", 0, 11, 0, nu > 0)) do_cmd(CMD_UNDO, 0);
+        if (ui_btn(x + 40, y, 42, 13, "Cut", 0, 10, 0, 1)) do_cmd(CMD_CUT, 0);
+        if (ui_btn(x + 40, y + 14, 42, 13, "Copy", 0, 10, 0, 1)) do_cmd(CMD_COPY, 0);
+        if (ui_btn(x + 40, y + 28, 42, 13, "Undo", 0, 10, 0, nu > 0)) do_cmd(CMD_UNDO, 0);
+        if (ui_btn(x + 40, y + 42, 42, 13, "Painter", 0, 10, painting, 1)) do_cmd(CMD_PAINTER, 0);
         x += 86;
         ui_group_label(x0, x - x0, "Clipboard");
         ui_vsep(x, y, 62);
@@ -5356,6 +5401,7 @@ static void grid_pointer(void)
     if (drag) {
         if (!ui.held) {
             if (drag == D_FILL) fill_to(rmin(), rmax(), cmin(), cmax());
+            if (drag == D_CELLS && painting) brush_paint();
             if (drag == D_MOVE) {
                 if (move_r != fill_r1 || move_c != fill_c1) {
                     ckpt();
@@ -5714,6 +5760,10 @@ static void handle_key(const input_key_event *ev)
     }
     if (editing) {
         edit_key(ev);
+        return;
+    }
+    if (painting && ev->code == 0x29) { /* Esc puts the brush down */
+        painting = 0;
         return;
     }
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
