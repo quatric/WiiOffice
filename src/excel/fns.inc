@@ -504,6 +504,39 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (r < 0 || c < 0 || h < 1 || w < 1 || r + h > MAXR || c + w > MAXC) RET(verr("#REF!"));
         RET(range_val(g.sheet, (int)r, (int)c, (int)(r + h - 1), (int)(c + w - 1)));
     }
+    if (IS("CONVERT")) { /* between units of the same kind */
+        WANT(3);
+        static const struct {
+            const char *name;
+            char kind;
+            double size; /* in metres, grams, seconds or litres */
+        } unit[] = {{"m", 'L', 1},          {"km", 'L', 1000},          {"cm", 'L', 0.01},
+                    {"mm", 'L', 0.001},     {"in", 'L', 0.0254},        {"ft", 'L', 0.3048},
+                    {"yd", 'L', 0.9144},    {"mi", 'L', 1609.344},      {"Nmi", 'L', 1852},
+                    {"g", 'M', 1},          {"kg", 'M', 1000},          {"mg", 'M', 0.001},
+                    {"lbm", 'M', 453.59237}, {"ozm", 'M', 28.349523125}, {"stone", 'M', 6350.29318},
+                    {"sec", 'T', 1},        {"s", 'T', 1},              {"mn", 'T', 60},
+                    {"min", 'T', 60},       {"hr", 'T', 3600},          {"day", 'T', 86400},
+                    {"d", 'T', 86400},      {"yr", 'T', 31557600},      {"l", 'V', 1},
+                    {"ml", 'V', 0.001},     {"gal", 'V', 3.785411784},  {"qt", 'V', 0.946352946},
+                    {"pt", 'V', 0.473176473}, {"cup", 'V', 0.2365882365}, {"oz", 'V', 0.0295735295625},
+                    {"tbs", 'V', 0.01478676478125}, {"tsp", 'V', 0.00492892159375},
+                    {"C", 'K', 0},          {"F", 'K', 0},              {"K", 'K', 0}};
+        double x = ARG(0);
+        arg_text(a[1], t, sizeof t);
+        arg_text(a[2], u, sizeof u);
+        int from = -1, to = -1;
+        for (int i = 0; i < (int)(sizeof unit / sizeof unit[0]); i++) {
+            if (!strcmp(t, unit[i].name)) from = i;
+            if (!strcmp(u, unit[i].name)) to = i;
+        }
+        if (from < 0 || to < 0 || unit[from].kind != unit[to].kind) RET(verr("#N/A"));
+        if (unit[from].kind == 'K') { /* temperatures have their own zeros */
+            double k = t[0] == 'C' ? x + 273.15 : t[0] == 'F' ? (x - 32) / 1.8 + 273.15 : x;
+            NUMRET(u[0] == 'C' ? k - 273.15 : u[0] == 'F' ? (k - 273.15) * 1.8 + 32 : k);
+        }
+        NUMRET(x * unit[from].size / unit[to].size);
+    }
     if (IS("LOOKUP")) { /* the value beside the last one that is not past the key, in a sorted row or column */
         WANT(2);
         if (a[1].t != V_RANGE || (n > 2 && a[2].t != V_RANGE)) RET(verr("#VALUE!"));
