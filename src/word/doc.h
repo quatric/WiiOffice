@@ -136,6 +136,7 @@ void ed_spacing(int s); /* space around paragraphs: 0 none, 1 normal, 2 open */
 void ed_style(int st);
 void ed_list(int l);
 void ed_pagebreak(void);
+int ed_insert_cover(const char *date);
 void ed_copy(void);
 void ed_cut(void);
 void ed_paste(void);

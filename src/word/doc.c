@@ -1854,6 +1854,36 @@ static void set_text(int pi, const char *text)
     p->dirty = 1;
 }
 
+/* a title page ahead of everything: a title, a subtitle and the date, centred, the text moved to page two. The title is
+   left selected, ready to be typed over; 0 when there is no room */
+int ed_insert_cover(const char *date)
+{
+    enum { TOP = 6 };                                    /* empty lines that push the title down the page */
+    int spare = D.p[0].tbl ? 1 : 0, n = TOP + 3 + spare; /* a table row cannot start a page itself */
+    for (int i = 0; i < n; i++)
+        if (!doc_ins_para(i)) return 0;
+    for (int i = 0; i < n; i++) {
+        Para *p = &D.p[i];
+        p->style = ST_NORMAL;
+        p->before = p->after = 0;
+        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = 0;
+    }
+    D.p[n - spare].pagebreak = 1;
+    D.p[n - spare].dirty = 1;
+    set_text(TOP, "Document Title");
+    set_text(TOP + 1, "Subtitle");
+    set_text(TOP + 2, date);
+    for (int i = 0; i < 3; i++) {
+        caret = anchor = (Pos){TOP + i, 0};
+        caret.i = D.p[TOP + i].len;
+        if (!i) ed_style(ST_TITLE);
+        ed_align(AL_CENTER);
+    }
+    anchor = (Pos){TOP, 0};
+    caret = (Pos){TOP, D.p[TOP].len};
+    return 1;
+}
+
 int ed_insert_contents(void)
 {
     enum { MAXH = 40 };

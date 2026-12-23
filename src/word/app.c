@@ -116,6 +116,7 @@ enum {
     CMD_ABOUT,
     CMD_EXIT,
     CMD_PAGEBREAK,
+    CMD_COVER,
     CMD_DATE,
     CMD_MARGIN,
     CMD_PAGENUM,
@@ -1103,6 +1104,15 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         ed_pagebreak();
         break;
+    case CMD_COVER: {
+        char b[48];
+        time_t t = time(NULL);
+        strftime(b, sizeof b, "%B %d, %Y", localtime(&t));
+        ck(0);
+        if (!ed_insert_cover(b)) set_toast("There is no room for a cover page.");
+        want_scroll = 1;
+        break;
+    }
     case CMD_DATE: {
         char b[48];
         time_t t = time(NULL);
@@ -1465,7 +1475,8 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHADEMENU, 0);
         }
         if (btn(x + 364, y, 60, 56, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
-        x += 428;
+        if (btn(x + 426, y, 48, 56, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
+        x += 478;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
