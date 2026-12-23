@@ -3411,6 +3411,29 @@ static void shift_extras(Sheet *sh, int is_row, int at, int by)
         if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by)) sh->lists[k++] = m;
     }
     sh->nlists = k;
+    /* what is printed and filtered moves with its cells as well */
+    if (sh->nparea) {
+        Merge m = sh->parea[0];
+        if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by))
+            sh->parea[0] = m;
+        else
+            sh->nparea = 0;
+    }
+    if (sh->nafilter) {
+        Merge m = sh->afilter[0];
+        if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by))
+            sh->afilter[0] = m;
+        else
+            sh->nafilter = 0;
+    }
+    int *first = is_row ? &sh->trow : &sh->tcol, *count = is_row ? &sh->ntrows : &sh->ntcols;
+    if (*count) {
+        s16 lo = (s16)*first, hi = (s16)(*first + *count - 1);
+        if (shift_span(&lo, &hi, at, by))
+            *first = lo, *count = hi - lo + 1;
+        else
+            *count = 0;
+    }
 }
 
 /* ------------------------------------------- moving a block */
@@ -3846,6 +3869,7 @@ int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int d
     sh->nlinks = k;
     SHIFT_LIST(merges, nmerge);
     SHIFT_LIST(parea, nparea);
+    SHIFT_LIST(afilter, nafilter);
     if (sh->ntrows && x.down && x.lo == 0 && x.hi == MAXC - 1) { /* whole rows moved */
         int r1 = sh->trow, r2 = r1 + sh->ntrows - 1, c1 = 0, c2 = 0;
         if (shift_rect(&x, &r1, &c1, &r2, &c2))
@@ -3969,6 +3993,8 @@ typedef struct {
     char head[256], foot[256];
     u8 rbreak[MAXR], cbreak[MAXC];
     u8 paper;
+    Merge afilter[1];
+    int nafilter;
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4024,6 +4050,7 @@ BookSnap *book_snap(void)
         memcpy(d->rbreak, sh->rbreak, sizeof d->rbreak);
         memcpy(d->cbreak, sh->cbreak, sizeof d->cbreak);
         d->paper = sh->paper;
+        d->afilter[0] = sh->afilter[0], d->nafilter = sh->nafilter;
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
@@ -4090,6 +4117,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->rbreak, d->rbreak, sizeof sh->rbreak);
         memcpy(sh->cbreak, d->cbreak, sizeof sh->cbreak);
         sh->paper = d->paper;
+        sh->afilter[0] = d->afilter[0], sh->nafilter = d->nafilter;
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;

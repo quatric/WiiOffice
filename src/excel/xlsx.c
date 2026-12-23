@@ -626,6 +626,18 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "oddHeader") || !strcmp(l, "oddFooter")) {
         x->in_band = l[3] == 'H' ? 1 : 2;
         buf_clear(&x->cf);
+    } else if (!strcmp(l, "autoFilter")) {
+        const char *ref = attr(a, "ref"), *colon = ref ? strchr(ref, ':') : NULL;
+        char first[12];
+        int r1, c1, r2, c2;
+        if (colon && colon - ref < (int)sizeof first) {
+            snprintf(first, sizeof first, "%.*s", (int)(colon - ref), ref);
+            if (!ref_parse(first, &r1, &c1) && !ref_parse(colon + 1, &r2, &c2) && r1 >= 0 && c1 >= 0 && r1 < MAXR &&
+                c2 >= c1 && c2 < MAXC && r2 >= r1) {
+                x->sh->afilter[0] = (Merge){r1, c1, r2 < MAXR ? r2 : MAXR - 1, c2};
+                x->sh->nafilter = 1;
+            }
+        }
     } else if (!strcmp(l, "rowBreaks") || !strcmp(l, "colBreaks")) {
         x->in_breaks = l[0] == 'r' ? 1 : 2;
     } else if (!strcmp(l, "brk") && x->in_breaks) {
@@ -2043,6 +2055,13 @@ int xlsx_save(const char *path)
             buf_s(&sx, "</row>");
         }
         buf_s(&sx, "</sheetData>");
+        if (sh->nafilter) {
+            const Merge *m = &sh->afilter[0];
+            char p1[12], p2[12];
+            ref_str(m->r1, m->c1, p1);
+            ref_str(m->r2, m->c2, p2);
+            buf_f(&sx, "<autoFilter ref=\"%s:%s\"/>", p1, p2);
+        }
         if (sh->nmerge) {
             buf_f(&sx, "<mergeCells count=\"%d\">", sh->nmerge);
             for (int i = 0; i < sh->nmerge; i++) {
