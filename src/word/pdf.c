@@ -91,6 +91,16 @@ static int page_of(float absy)
 static void page_out(PdfOut *o, int k)
 {
     if (PG.bg) pdfw_box(o, 0, 0, PG.w, PG.h, PG.bg & 0xFFFFFF);
+    if (PG.mark > 0 && PG.mark < NWATERMARKS) { /* faint, across the middle, sized to fit as on screen */
+        const char *word = WATERMARKS[PG.mark];
+        float pt = 110, wide = 0, most = PG.w * 0.8f;
+        for (const char *p = word; *p; p++)
+            wide += gfx_adv_em(FACE(0, 0, 0), (u8)*p) * pt;
+        if (wide > most) pt *= most / wide;
+        PDFW_PUT(o, "q /A1 gs\n");
+        pdfw_label(o, word, pt, PG.w / 2, PG.h / 2, 1, 0, 0x808080);
+        PDFW_PUT(o, "Q\n");
+    }
     if (PG.border) {
         pdfw_colour(o, 0, "RG");
         PUT(o, "1 w 24 24 %.2f %.2f re S\n", PG.w - 48, PG.h - 48);
