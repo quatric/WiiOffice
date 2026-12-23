@@ -722,8 +722,12 @@ static void read_extras(Slide *s, const char *sx, long n)
     for (const char *t = tm; t && (t = find_in(t, end, "<p:spTgt spid=\""));) {
         t += 15;
         int id = atoi(t);
+        /* the effect this target belongs to is named just ahead of it */
+        int preset = 1;
+        for (const char *p = tm; (p = find_in(p, t, "presetID=\"")) != NULL; p += 10)
+            preset = atoi(p + 10);
         for (int i = 0; i < s->n; i++)
-            if (s->o[i].xid == id) s->o[i].anim = 1;
+            if (s->o[i].xid == id) s->o[i].anim = preset == 2 ? 2 : 1;
     }
 }
 
@@ -1199,6 +1203,7 @@ static void put_timing(Buf *b, const Slide *s)
         "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\"><p:childTnLst>");
     for (int k = 0; k < s->n; k++) {
         if (!s->o[k].anim) continue;
+        int fly = s->o[k].anim == 2;
         buf_f(
             b,
             "<p:par><p:cTn id=\"%d\" fill=\"hold\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst><p:childTnLst>"
@@ -1206,16 +1211,22 @@ static void put_timing(Buf *b, const Slide *s)
             id, id + 1);
         buf_f(
             b,
-            "<p:par><p:cTn id=\"%d\" presetID=\"1\" presetClass=\"entr\" presetSubtype=\"0\" fill=\"hold\" nodeType=\"clickEffect\">"
+            "<p:par><p:cTn id=\"%d\" presetID=\"%d\" presetClass=\"entr\" presetSubtype=\"%d\" fill=\"hold\" nodeType=\"clickEffect\">"
             "<p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id=\"%d\" dur=\"1\" fill=\"hold\">"
             "<p:stCondLst><p:cond delay=\"0\"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"%d\"/></p:tgtEl>",
-            id + 2, id + 3, k + 2);
-        buf_s(
-            b,
-            "<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>"
-            "<p:to><p:strVal val=\"visible\"/></p:to></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"
-            "</p:childTnLst></p:cTn></p:par>");
-        id += 4;
+            id + 2, fly ? 2 : 1, fly ? 8 : 0, id + 3, k + 2);
+        buf_s(b, "<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>"
+                 "<p:to><p:strVal val=\"visible\"/></p:to></p:set>");
+        if (fly)
+            buf_f(
+                b,
+                "<p:anim calcmode=\"lin\" valueType=\"num\"><p:cBhvr additive=\"base\"><p:cTn id=\"%d\" dur=\"500\" fill=\"hold\"/>"
+                "<p:tgtEl><p:spTgt spid=\"%d\"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>"
+                "<p:tavLst><p:tav tm=\"0\"><p:val><p:strVal val=\"0-#ppt_w/2\"/></p:val></p:tav><p:tav tm=\"100000\"><p:val>"
+                "<p:strVal val=\"#ppt_x\"/></p:val></p:tav></p:tavLst></p:anim>",
+                id + 4, k + 2);
+        buf_s(b, "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
+        id += 5;
     }
     buf_s(
         b,

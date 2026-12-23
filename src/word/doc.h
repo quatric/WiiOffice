@@ -60,6 +60,7 @@ typedef struct {
     int pagenum;
     char header[80]; /* text centred at the top of every page */
                      /* a number centred at the foot of every page */
+    u32 bg;          /* page colour 0xRRGGBB with the top byte set; 0 is white */
 } Page;
 
 #define PAGE_GAP  14.0f

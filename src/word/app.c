@@ -94,6 +94,8 @@ enum {
     CMD_SORT,
     CMD_HLINE,
     CMD_MARKS,
+    CMD_PAGEBG,
+    CMD_SETBG,
     CMD_SAVE,
     CMD_SAVEAS,
     CMD_NEW,
@@ -838,6 +840,19 @@ static void do_cmd(int cmd, int arg)
     case CMD_REPLACE:
         osk_open(4, "Find", find_s, 0);
         break;
+    case CMD_PAGEBG: {
+        static const char *const names[7] = {"No colour", "Cream", "Light Blue", "Light Green",
+                                             "Pink",      "Grey",  "Yellow"};
+        static const u32 rgb[7] = {0xFFFFFF, 0xFFF2CC, 0xDEEBF7, 0xE2EFDA, 0xFCE4EC, 0xE7E6E6, 0xFFFF99};
+        popup_close();
+        for (int i = 0; i < 7; i++)
+            popup_add(names[i], CMD_SETBG, i ? (int)rgb[i] : 0, (rgb[i] << 8) | 255, 0);
+        break;
+    }
+    case CMD_SETBG:
+        PG.bg = arg ? (u32)arg | 0x1000000 : 0;
+        doc_modified = 1;
+        break;
     case CMD_MARKS:
         show_marks = !show_marks;
         break;
@@ -1289,7 +1304,12 @@ static void ribbon_draw(void)
             if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, mn[i], 0, 11, 0, 1)) do_cmd(CMD_MARGIN, i);
         x += 144;
         group_label(x0, x - x0, "Margins");
-        if (btn(x + 4, y, 70, 52, "Page No.", 0, 11, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
+        if (btn(x + 4, y, 70, 25, "Page No.", 0, 11, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
+        if (btn(x + 4, y + 27, 70, 25, "Colour v", 0, 11, PG.bg != 0, 1)) {
+            px_ = x;
+            py_ = y + 54;
+            do_cmd(CMD_PAGEBG, 0);
+        }
         x += 78;
         vsep(x, y, 62);
         x += 6;
@@ -1597,7 +1617,7 @@ static void doc_draw(void)
         float top = sy(k * (PG.h + PAGE_GAP));
         if (top > vy + vh || top + PG.h * zoom < vy) continue;
         gfx_rect(pl + 3, top + 3, PG.w * zoom, PG.h * zoom, COL(0, 0, 0, 40));
-        gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, C_WHITE);
+        gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, PG.bg ? ((PG.bg & 0xFFFFFF) << 8) | 255 : C_WHITE);
         if (PG.header[0]) {
             int px = (int)(11 * zoom + 0.5f);
             gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,

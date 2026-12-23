@@ -37,6 +37,7 @@ float font_adv(int face, u32 cp, float pt)
 
 /* ------------------------------------------------------------- model */
 int deck_reveal = -1;
+float deck_fly = 1;
 
 static void slide_free(Slide *s)
 {
@@ -825,8 +826,14 @@ void slide_render(const Slide *s, float ox, float oy, float k, int flags, const 
     u32 bg = s->bg != COLOR_NONE ? s->bg : THEMES[DK.theme].bg;
     gfx_rect(ox, oy, DK.w * k, DK.h * k, rgba(bg));
     for (int i = 0, shown = 0; i < s->n; i++) {
-        if (s->o[i].anim && deck_reveal >= 0 && shown++ >= deck_reveal) continue;
-        obj_render(&s->o[i], ox, oy, k, flags, &s->o[i] == editing, cp, ci);
+        float dx = 0;
+        if (s->o[i].anim && deck_reveal >= 0) {
+            if (shown++ >= deck_reveal) continue;
+            /* the newest one, if it flies, is still on its way in from the left */
+            if (s->o[i].anim == 2 && shown == deck_reveal && deck_fly < 1)
+                dx = -(1 - deck_fly) * (1 - deck_fly) * (s->o[i].x + s->o[i].w) * k;
+        }
+        obj_render(&s->o[i], ox + dx, oy, k, flags, &s->o[i] == editing, cp, ci);
     }
     int px = (int)(DK.h * k / 30);
     if (DK.footer[0] && px >= 7)

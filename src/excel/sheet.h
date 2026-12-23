@@ -94,6 +94,7 @@ typedef struct {
     int nmerge;
     Note notes[MAXNOTES];
     int nnotes;
+    u32 tab; /* the tab's colour, 0xRRGGBB; 0 for none */
     PickList lists[MAXLISTS];
     int nlists;
 

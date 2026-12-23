@@ -1364,9 +1364,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_ANIM:
         if (o) {
             ckpt();
-            o->anim = !o->anim;
-            deck_modified = 1;
-            ui_toast(o->anim ? "Appears on a click in the show." : "Shown with the slide.");
+            o->anim = (o->anim + 1) % 3;
+            ui_toast(o->anim == 2   ? "Flies in on a click in the show."
+                     : o->anim == 1 ? "Appears on a click in the show."
+                                    : "Shown with the slide.");
         } else
             ui_toast("Select an object first.");
         break;
@@ -1781,7 +1782,9 @@ static void ribbon_draw(void)
         x0 = x;
         if (ui_btn(x, y, 110, 18, "Speaker Notes", 0, 10, DK.s[cur]->notes != NULL, 1)) do_cmd(CMD_NOTES, 0);
         if (ui_btn(x, y + 19, 110, 18, "Hide Slide", 0, 10, DK.s[cur]->hidden, 1)) do_cmd(CMD_HIDESLIDE, 0);
-        if (ui_btn(x, y + 38, 110, 18, "Appear on Click", 0, 10, SO() && SO()->anim, 1)) do_cmd(CMD_ANIM, 0);
+        if (ui_btn(x, y + 38, 110, 18, SO() && SO()->anim == 2 ? "Fly In on Click" : "Appear on Click", 0, 10,
+                   SO() && SO()->anim, 1))
+            do_cmd(CMD_ANIM, 0);
         x += 114;
         ui_group_label(x0, x - x0, "Set Up");
         ui_vsep(x, y, 62);
@@ -2486,6 +2489,15 @@ static void show_run(void)
         show_step = 0;
     }
     deck_reveal = show_step;
+    {
+        static int last_step, last_slide = -1;
+        static unsigned since;
+        if (show_step != last_step || show_idx != last_slide) {
+            since = show_step > last_step && show_idx == last_slide ? ui.frame : ui.frame - 100;
+            last_step = show_step, last_slide = show_idx;
+        }
+        deck_fly = fminf(1, (ui.frame - since) / 24.0f);
+    }
     int tr = DK.s[show_idx]->trans;
     if (show_t < TR_FRAMES && tr) {
         float t = (float)++show_t / TR_FRAMES, e = t * t * (3 - 2 * t);

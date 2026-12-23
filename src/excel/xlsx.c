@@ -525,6 +525,9 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "formula") && x->rule >= 0 && x->pend.type >= RULE_GT) {
         x->in_formula = 1;
         buf_clear(&x->cf);
+    } else if (!strcmp(l, "tabColor")) {
+        const char *rgb = attr(a, "rgb");
+        if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
     } else if (!strcmp(l, "col")) {
         int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
         double w = (v = attr(a, "width")) ? atof(v) : 0;
@@ -1364,6 +1367,7 @@ int xlsx_save(const char *path)
             buf_s(
                 &sx,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
+            if (sh->tab) buf_f(&sx, "<sheetPr><tabColor rgb=\"FF%06X\"/></sheetPr>", sh->tab & 0xFFFFFF);
             buf_f(&sx, "<dimension ref=\"A1:%s\"/>", last);
         }
         buf_s(&sx,

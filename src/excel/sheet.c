@@ -2000,6 +2000,7 @@ typedef struct {
     int nmerge;
     Note notes[MAXNOTES];
     int nnotes;
+    u32 tab;
     PickList lists[MAXLISTS];
     int nlists;
     SnapCell *cells;
@@ -2039,6 +2040,7 @@ BookSnap *book_snap(void)
         d->nmerge = sh->nmerge;
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
+        d->tab = sh->tab;
         memcpy(d->lists, sh->lists, sizeof d->lists);
         d->nlists = sh->nlists;
         int cnt = 0;
@@ -2088,6 +2090,7 @@ void book_snap_restore(BookSnap *b)
         sh->nmerge = d->nmerge;
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;
+        sh->tab = d->tab;
         memcpy(sh->lists, d->lists, sizeof sh->lists);
         sh->nlists = d->nlists;
         for (int k = 0; k < d->ncells; k++) {

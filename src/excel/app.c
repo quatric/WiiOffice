@@ -120,6 +120,8 @@ enum {
     CMD_SHEETMOVE,
     CMD_UNHIDE,
     CMD_DUPSHEET,
+    CMD_TABMENU,
+    CMD_TABCOLOR,
     CMD_STYLEMENU,
     CMD_PRESET,
     CMD_NOTE,
@@ -2136,6 +2138,18 @@ static void do_cmd(int cmd, int arg)
     case CMD_UNHIDE:
         hide_rc(arg, 0);
         break;
+    case CMD_TABMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("No colour", CMD_TABCOLOR, -1, 0xFFFFFFFF, 0);
+        for (int i = 0; i < 8; i++)
+            ui_popup_add(palette_names[i], CMD_TABCOLOR, i, (palette[i] << 8) | 255, 0);
+        break;
+    case CMD_TABCOLOR:
+        ckpt();
+        /* the top byte marks that there is a colour at all, black included */
+        SH()->tab = arg >= 0 && arg < 8 ? palette[arg] | 0x1000000 : 0;
+        book_touch();
+        break;
     case CMD_DUPSHEET:
         duplicate_sheet();
         break;
@@ -2214,6 +2228,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("Rename", CMD_RENAME, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Duplicate Sheet", CMD_DUPSHEET, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Tab Colour...", CMD_TABMENU, 0, 0xFFFFFFFF, 0);
         if (B.active > 0) ui_popup_add("Move Left", CMD_SHEETMOVE, -1, 0xFFFFFFFF, 0);
         if (B.active < B.n - 1) ui_popup_add("Move Right", CMD_SHEETMOVE, 1, 0xFFFFFFFF, 0);
         if (B.n > 1) ui_popup_add("Delete Sheet", CMD_DELSHEET, 0, 0xFFFFFFFF, 0);
@@ -3142,6 +3157,7 @@ static void draw_sheet_tabs(void)
         } else if (hv)
             gfx_rect(x, y, w, TABS_H, RGB(220, 220, 220));
         gfx_text(act ? FACE(0, 1, 0) : 0, 12, B.s[i]->name, x + 11, y + 14, act ? RGB(23, 85, 50) : C_TEXT);
+        if (B.s[i]->tab) gfx_rect(x + 2, y + 17, w - 4, 3, ((B.s[i]->tab & 0xFFFFFF) << 8) | 255);
         if (hv && ui.click) {
             ui_consume();
             if (act) {

@@ -408,6 +408,11 @@ static void load_pic(RS *s, const char *rid)
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (!strcmp(el, "w:background")) {
+        const char *c = attr(a, "w:color");
+        if (c && strlen(c) == 6) PG.bg = (u32)strtoul(c, NULL, 16) | 0x1000000;
+        return;
+    }
     if (!strcmp(el, "w:body")) {
         s->in_body = 1;
         return;
@@ -987,12 +992,16 @@ static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocess
 int docx_save(const char *path)
 {
     Buf doc = {0}, out = {0};
-    ZEnt ents[10 + MAXPICS];
+    ZEnt ents[12 + MAXPICS];
     int ne = 0;
     char t[512];
     buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
     buf_s(&doc, NS);
-    buf_s(&doc, "><w:body>");
+    if (PG.bg) {
+        snprintf(t, sizeof t, "><w:background w:color=\"%06X\"/><w:body>", PG.bg & 0xFFFFFF);
+        buf_s(&doc, t);
+    } else
+        buf_s(&doc, "><w:body>");
     for (int i = 0; i < D.n;) {
         if (D.p[i].tbl)
             i = write_table(&doc, i);
@@ -1021,6 +1030,7 @@ int docx_save(const char *path)
         "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"
         "<Default Extension=\"png\" ContentType=\"image/png\"/>"
         "<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>"
+        "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>"
         "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"
         "</Types>";
     static const char rels[] =
@@ -1034,7 +1044,12 @@ int docx_save(const char *path)
         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
         "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
+        "<Relationship Id=\"rId90\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>"
         "<Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>";
+    static const char settings[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        "<w:displayBackgroundShape/></w:settings>";
     static const char footer[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
@@ -1103,6 +1118,7 @@ int docx_save(const char *path)
              zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
              zip_add(&out, ents, &ne, "word/numbering.xml", num.b, num.n) &&
              zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1) &&
+             zip_add(&out, ents, &ne, "word/settings.xml", settings, sizeof settings - 1) &&
              zip_add(&out, ents, &ne, "word/header1.xml", hd.b, hd.n);
     for (int i = 0; ok && i < doc_npics; i++) {
         snprintf(t, sizeof t, "word/media/image%d.%s", i + 1, pic_is_png(i) ? "png" : "jpg");
