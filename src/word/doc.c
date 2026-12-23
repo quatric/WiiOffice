@@ -48,6 +48,24 @@ u16 fmt_intern(Fmt f)
 /* --------------------------------------------------------------- paragraphs */
 DocPic doc_pics[MAXPICS];
 int doc_npics;
+char doc_notes[MAXNOTES][NOTELEN];
+static int nnotes;
+
+u8 doc_note_add(const char *s)
+{
+    if (nnotes >= MAXNOTES) return 0;
+    snprintf(doc_notes[nnotes], NOTELEN, "%s", s);
+    return (u8)++nnotes;
+}
+
+int ed_set_note(const char *s)
+{
+    u8 n = 0;
+    if (*s && !(n = doc_note_add(s))) return 0;
+    D.p[caret.p].note = n;
+    doc_modified = 1;
+    return 1;
+}
 
 int pic_add(u8 *data, long n)
 {
@@ -144,6 +162,7 @@ void doc_reset(void)
     for (int i = 0; i < doc_npics; i++)
         free(doc_pics[i].data);
     doc_npics = 0;
+    nnotes = 0;
     PG = (Page){595.f, 842.f, 72.f, 72.f, 72.f, 72.f};
     doc_ins_para(0);
     caret.p = caret.i = anchor.p = anchor.i = 0;
@@ -729,6 +748,9 @@ static int raw_split(Pos at)
     /* cut in two, the line stays under the lower half; Enter at the end leaves it where it is */
     b->hr = rest ? a->hr : 0;
     if (rest) a->hr = 0;
+    /* split at its very start, the comment goes with the text */
+    b->note = !a->len && rest ? a->note : 0;
+    if (b->note) a->note = 0;
     doc_modified = 1;
     return 1;
 }
@@ -740,6 +762,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
     memcpy(a->t + a->len, b->t, b->len * 4);
     memcpy(a->f + a->len, b->f, b->len * 2);
     a->len += b->len;
+    if (!a->note) a->note = b->note;
     if (a->len)
         a->pic = 0;
     else if (!a->pic)

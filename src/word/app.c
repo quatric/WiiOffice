@@ -78,6 +78,8 @@ enum {
     CMD_FINDNEXT,
     CMD_REPLACE,
     CMD_COUNT,
+    CMD_COMMENT,
+    CMD_NEXTCOMMENT,
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
     CMD_SPACING,
@@ -547,6 +549,7 @@ static const HelpRow help_rows[] = {
     {"Shift+arrows", "Select"},
     {"F5", "Go to page"},
     {"F7", "Word count"},
+    {"Ctrl+Alt+M", "Comment on a paragraph"},
     {"F6", "Jump to a heading"},
     {"Alt+Shift+Up / Down", "Move paragraph"},
     {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
@@ -870,6 +873,22 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         if (!ed_sort_paras()) set_toast("Tables, pictures and page breaks cannot be sorted.");
         want_scroll = 1;
+        break;
+    case CMD_COMMENT: {
+        u8 n = D.p[caret.p].note;
+        osk_open(8, "Comment on this paragraph (empty removes it)", n ? doc_notes[n - 1] : "", 0);
+        break;
+    }
+    case CMD_NEXTCOMMENT:
+        for (int k = 1; k <= D.n; k++) {
+            int i = (caret.p + k) % D.n;
+            if (!D.p[i].note) continue;
+            caret.p = i, caret.i = 0;
+            anchor = caret;
+            want_scroll = 1;
+            return;
+        }
+        set_toast("There are no comments.");
         break;
     case CMD_COUNT:
         show_word_count();
@@ -1365,6 +1384,13 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 6;
         x0 = x;
+        if (btn(x, y, 74, 26, "Comment", 0, 11, D.p[caret.p].note != 0, 1)) do_cmd(CMD_COMMENT, 0);
+        if (btn(x, y + 28, 74, 26, "Next", 0, 11, 0, 1)) do_cmd(CMD_NEXTCOMMENT, 0);
+        x += 78;
+        group_label(x0, x - x0, "Comments");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
         static const char *en[3] = {"Find", "Replace", "Select All"};
         static const int ec[3] = {CMD_FIND, CMD_REPLACE, CMD_SELALL};
         for (int i = 0; i < 3; i++) {
@@ -1585,6 +1611,12 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         gfx_glyph(fmt_face(f), (int)(fmt_pt(f) * zoom + 0.5f), 0x00B6, (float)(int)(pen + 2), (float)(int)(base + 0.5f),
                   RGB(70, 110, 190));
     }
+    if (li == 0 && p->note) { /* a speech bubble in the right margin */
+        float bx = plx + (PG.w - PG.mr + 14) * zoom;
+        gfx_rect(bx, y + 2, 16, 11, RGB(255, 199, 44));
+        gfx_line(bx + 4, y + 13, bx + 4, y + 17, RGB(255, 199, 44));
+        gfx_line(bx + 4, y + 17, bx + 9, y + 13, RGB(255, 199, 44));
+    }
     if (li == 0 && p->list) {
         Fmt f = p->len ? fmt_of(p->f[0]) : curfmt;
         int face = fmt_face(f);
@@ -1673,6 +1705,20 @@ static void doc_draw(void)
         float x = pl + cx * zoom, y = sy(cy);
         gfx_rect((int)x, y, 1.5f, ch * zoom, RGB(0, 0, 0));
     }
+    gfx_unclip();
+}
+
+/* the comment on the paragraph the caret is in, along the foot of the page area */
+static void note_bar(void)
+{
+    u8 n = D.p[caret.p].note;
+    if (!n) return;
+    float x = 12, y = view_y() + view_h() - 30, w = gfx_w() - SB_W - 24;
+    gfx_rect(x, y, w, 24, RGB(255, 244, 206));
+    gfx_frame(x, y, w, 24, RGB(214, 170, 40));
+    gfx_clip((int)x + 4, (int)y, (int)w - 8, 24);
+    gfx_text(FACE(0, 1, 0), 12, "Comment:", x + 8, y + 16, RGB(120, 90, 0));
+    gfx_text(0, 12, doc_notes[n - 1], x + 76, y + 16, RGB(40, 40, 40));
     gfx_unclip();
 }
 
@@ -1913,6 +1959,10 @@ static void handle_key(const input_key_event *ev)
             modal_resolve(2); /* Esc: Cancel */
         else if (ev->ch == 'd' || ev->ch == 'D' || ev->ch == 'n' || ev->ch == 'N')
             modal_resolve(1); /* Don't Save */
+        return;
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x10) { /* Ctrl+Alt+M */
+        do_cmd(CMD_COMMENT, 0);
         return;
     }
     if ((ev->mods & INPUT_MOD_ALT) && !(ev->mods & INPUT_MOD_CTRL) && ev->ch < 128) { /* Alt+letter: ribbon tabs */
@@ -2422,6 +2472,7 @@ int main(int argc, char **argv)
             ui_click = overlay ? 0 : click_raw;
             click_in_doc();
             doc_draw();
+            note_bar();
             scrollbar();
             chrome_draw();
             status_draw();
@@ -2466,6 +2517,9 @@ int main(int argc, char **argv)
                         ed_set_header(buf);
                     } else if (osk_purpose == 5) {
                         replace_all(buf);
+                    } else if (osk_purpose == 8) {
+                        ck(0);
+                        if (!ed_set_note(buf)) set_toast("No room for more comments.");
                     } else if (osk_purpose == 1) {
                         ck(1);
                         ed_insert_utf8(buf);

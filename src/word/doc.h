@@ -37,6 +37,7 @@ typedef struct {
     u8 indent; /* steps of half an inch */
     u8 hr;     /* a line across the page under it */
     u8 first;  /* its first line starts half an inch in */
+    u8 note;   /* 1 + its comment in doc_notes, or 0 */
 
     u8 tbl;     /* a table row of this many cells, separated by tabs */
     float rowh; /* its height, set by layout */
@@ -129,7 +130,14 @@ void ed_paste(void);
 void ed_set_pagenum(int on);
 void ed_set_header(const char *s);
 
-#define MAXPICS 24
+#define MAXPICS  24
+
+/* comment texts. A slot is never changed once made, so undo only has to restore the number */
+#define MAXNOTES 200
+#define NOTELEN  160
+extern char doc_notes[MAXNOTES][NOTELEN];
+u8 doc_note_add(const char *s); /* 1 + the slot, or 0 when they are all used */
+int ed_set_note(const char *s); /* the caret paragraph's comment; empty removes it */
 typedef struct {
     u8 *data; /* the PNG or JPEG file as it was read */
     long n;

@@ -405,9 +405,83 @@ static void load_pic(RS *s, const char *rid)
     p->dirty = 1;
 }
 
+/* comments.xml is read first; the body then refers to them by id */
+static struct {
+    int id;
+    char text[NOTELEN];
+} got[MAXNOTES];
+static int ngot, got_in_t, got_open;
+
+static void XMLCALL note_start(void *ud, const char *el, const char **a)
+{
+    (void)ud;
+    if (!strcmp(el, "w:comment") && ngot < MAXNOTES) {
+        const char *id = attr(a, "w:id");
+        got[ngot].id = id ? atoi(id) : -1;
+        got[ngot].text[0] = 0;
+        got_open = 1;
+    } else if (!strcmp(el, "w:t"))
+        got_in_t = 1;
+    else if (!strcmp(el, "w:p") && got_open && got[ngot].text[0])
+        strncat(got[ngot].text, " ", NOTELEN - 1 - strlen(got[ngot].text));
+}
+static void XMLCALL note_end(void *ud, const char *el)
+{
+    (void)ud;
+    if (!strcmp(el, "w:t"))
+        got_in_t = 0;
+    else if (!strcmp(el, "w:comment") && got_open)
+        ngot++, got_open = 0;
+}
+static void XMLCALL note_chars(void *ud, const char *t, int n)
+{
+    (void)ud;
+    if (!got_in_t || !got_open) return;
+    int have = (int)strlen(got[ngot].text), room = NOTELEN - 1 - have;
+    if (n > room) { /* cut between characters, not inside one */
+        n = room;
+        while (n > 0 && ((u8)t[n] & 0xC0) == 0x80)
+            n--;
+    }
+    memcpy(got[ngot].text + have, t, n);
+    got[ngot].text[have + n] = 0;
+}
+static void read_notes(const u8 *z, long zn)
+{
+    ngot = got_in_t = got_open = 0;
+    long n = 0;
+    u8 *x = zip_extract(z, zn, "word/comments.xml", &n);
+    XML_Parser p = x ? XML_ParserCreate(NULL) : NULL;
+    if (p) {
+        XML_SetElementHandler(p, note_start, note_end);
+        XML_SetCharacterDataHandler(p, note_chars);
+        XML_Parse(p, (const char *)x, (int)n, 1);
+        XML_ParserFree(p);
+    }
+    free(x);
+}
+/* a paragraph with several comments keeps them all in one */
+static void take_note(int id)
+{
+    for (int i = 0; i < ngot; i++) {
+        if (got[i].id != id) continue;
+        char both[NOTELEN * 2];
+        u8 had = D.p[caret.p].note;
+        snprintf(both, sizeof both, "%s%s%s", had ? doc_notes[had - 1] : "", had ? " / " : "", got[i].text);
+        u8 slot = doc_note_add(both);
+        if (slot) D.p[caret.p].note = slot;
+        return;
+    }
+}
+
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (!strcmp(el, "w:commentReference")) {
+        const char *id = attr(a, "w:id");
+        if (id) take_note(atoi(id));
+        return;
+    }
     if (!strcmp(el, "w:background")) {
         const char *c = attr(a, "w:color");
         if (c && strlen(c) == 6) PG.bg = (u32)strtoul(c, NULL, 16) | 0x1000000;
@@ -721,6 +795,7 @@ int docx_load(const char *path)
         free(z);
         return 0;
     }
+    read_notes(z, zn);
     XML_SetUserData(p, &s);
     XML_SetElementHandler(p, on_start, on_end);
     XML_SetCharacterDataHandler(p, on_chars);
@@ -881,6 +956,9 @@ static void write_pic(Buf *b, const Para *p)
     buf_s(b, t);
 }
 
+static Buf notes_xml; /* comments.xml, gathered as the paragraphs are written */
+static int notes_n;
+
 static void write_para(Buf *b, const Para *p, int from, int to)
 {
     char t[160];
@@ -915,6 +993,18 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(b, t);
     }
     buf_s(b, "</w:pPr>");
+    int note = p->note && !from ? ++notes_n : 0;
+    if (note) {
+        char m[160];
+        snprintf(m, sizeof m, "<w:commentRangeStart w:id=\"%d\"/>", note - 1);
+        buf_s(b, m);
+        snprintf(m, sizeof m, "<w:comment w:id=\"%d\" w:author=\"WiiWord\"><w:p><w:r><w:t xml:space=\"preserve\">",
+                 note - 1);
+        buf_s(&notes_xml, m);
+        const char *c = doc_notes[p->note - 1];
+        buf_esc(&notes_xml, c, strlen(c));
+        buf_s(&notes_xml, "</w:t></w:r></w:p></w:comment>");
+    }
     int i = from;
     while (i < to) {
         u16 fid = p->f[i];
@@ -951,6 +1041,12 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         i = j;
     }
     if (p->pic) write_pic(b, p);
+    if (note) {
+        char m[160];
+        snprintf(m, sizeof m, "<w:commentRangeEnd w:id=\"%d\"/><w:r><w:commentReference w:id=\"%d\"/></w:r>", note - 1,
+                 note - 1);
+        buf_s(b, m);
+    }
     buf_s(b, "</w:p>");
 }
 
@@ -999,7 +1095,11 @@ static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocess
 int docx_save(const char *path)
 {
     Buf doc = {0}, out = {0};
-    ZEnt ents[12 + MAXPICS];
+    notes_xml.n = 0, notes_xml.bad = 0;
+    notes_n = 0;
+    buf_s(&notes_xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                      "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
+    ZEnt ents[14 + MAXPICS];
     int ne = 0;
     char t[512];
     buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
@@ -1046,6 +1146,7 @@ int docx_save(const char *path)
         "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"
         "<Default Extension=\"png\" ContentType=\"image/png\"/>"
         "<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>"
+        "<Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>"
         "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>"
         "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"
         "</Types>";
@@ -1060,6 +1161,7 @@ int docx_save(const char *path)
         "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
         "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
+        "<Relationship Id=\"rId91\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>"
         "<Relationship Id=\"rId90\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>"
         "<Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>";
     static const char settings[] =
@@ -1134,6 +1236,8 @@ int docx_save(const char *path)
              zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
              zip_add(&out, ents, &ne, "word/numbering.xml", num.b, num.n) &&
              zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1) &&
+             (buf_s(&notes_xml, "</w:comments>"), !notes_xml.bad) &&
+             zip_add(&out, ents, &ne, "word/comments.xml", notes_xml.b, notes_xml.n) &&
              zip_add(&out, ents, &ne, "word/settings.xml", settings, sizeof settings - 1) &&
              zip_add(&out, ents, &ne, "word/header1.xml", hd.b, hd.n);
     for (int i = 0; ok && i < doc_npics; i++) {
