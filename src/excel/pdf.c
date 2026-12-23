@@ -516,7 +516,7 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     if (j.tw > (j.w - j.ml - j.mr - j.hw) / 2) j.tw = 0; /* too wide to be worth repeating */
     float across = j.w - j.ml - j.mr - j.hw;
     for (int c = firstc; c <= j.lastc; used += col_pt(sh, c), c++)
-        if (used && used + col_pt(sh, c) > across && j.ncols < ACROSS) {
+        if (used && (used + col_pt(sh, c) > across || sh->cbreak[c]) && j.ncols < ACROSS) {
             j.col0[j.ncols++] = c, used = 0;
             across = j.w - j.ml - j.mr - j.hw - (c >= sh->tcol + sh->ntcols ? j.tw : 0);
         }
@@ -526,7 +526,7 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     used = 0;
     float room = j.h - j.mt - j.mb - j.hh;
     for (int r = firstr; r <= j.lastr; used += row_pt(sh, r), r++)
-        if (used && used + row_pt(sh, r) > room && j.nrows < 512) {
+        if (used && (used + row_pt(sh, r) > room || sh->rbreak[r]) && j.nrows < 512) {
             j.row0[j.nrows++] = r, used = 0;
             room = j.h - j.mt - j.mb - j.hh - (r >= sh->trow + sh->ntrows ? j.th : 0);
         }

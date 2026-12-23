@@ -3645,6 +3645,8 @@ void sheet_insert(Sheet *sh, int is_row, int at)
             memcpy(sh->cells[r], sh->cells[r - 1], sizeof sh->cells[r]);
             sh->rowh[r] = sh->rowh[r - 1];
         }
+        memmove(sh->rbreak + at + 1, sh->rbreak + at, MAXR - 1 - at);
+        sh->rbreak[at] = 0;
         memset(sh->cells[at], 0, sizeof sh->cells[at]);
         sh->rowh[at] = DEF_ROWH;
     } else {
@@ -3657,6 +3659,8 @@ void sheet_insert(Sheet *sh, int is_row, int at)
         for (int c = MAXC - 1; c > at; c--)
             sh->colw[c] = sh->colw[c - 1];
         sh->colw[at] = DEF_COLW;
+        memmove(sh->cbreak + at + 1, sh->cbreak + at, MAXC - 1 - at);
+        sh->cbreak[at] = 0;
     }
     adjust_for_insert(si, is_row, at, 1);
     shift_extras(sh, is_row, at, 1);
@@ -3679,6 +3683,8 @@ void sheet_delete(Sheet *sh, int is_row, int at)
         }
         memset(sh->cells[MAXR - 1], 0, sizeof sh->cells[0]);
         sh->rowh[MAXR - 1] = DEF_ROWH;
+        memmove(sh->rbreak + at, sh->rbreak + at + 1, MAXR - 1 - at);
+        sh->rbreak[MAXR - 1] = 0;
     } else {
         for (int r = 0; r < MAXR; r++) {
             cell_free(sh->cells[r][at]);
@@ -3689,6 +3695,8 @@ void sheet_delete(Sheet *sh, int is_row, int at)
         for (int c = at; c < MAXC - 1; c++)
             sh->colw[c] = sh->colw[c + 1];
         sh->colw[MAXC - 1] = DEF_COLW;
+        memmove(sh->cbreak + at, sh->cbreak + at + 1, MAXC - 1 - at);
+        sh->cbreak[MAXC - 1] = 0;
     }
     adjust_for_insert(si, is_row, at, -1);
     shift_extras(sh, is_row, at, -1);
@@ -3959,6 +3967,7 @@ typedef struct {
     u8 turned, fit, grid_print, note_print, head_print, centred;
     float marg[4];
     char head[256], foot[256];
+    u8 rbreak[MAXR], cbreak[MAXC];
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4011,6 +4020,8 @@ BookSnap *book_snap(void)
         d->centred = sh->centred;
         memcpy(d->marg, sh->marg, sizeof d->marg);
         memcpy(d->head, sh->head, sizeof d->head);
+        memcpy(d->rbreak, sh->rbreak, sizeof d->rbreak);
+        memcpy(d->cbreak, sh->cbreak, sizeof d->cbreak);
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
@@ -4074,6 +4085,8 @@ void book_snap_restore(BookSnap *b)
         sh->centred = d->centred;
         memcpy(sh->marg, d->marg, sizeof sh->marg);
         memcpy(sh->head, d->head, sizeof sh->head);
+        memcpy(sh->rbreak, d->rbreak, sizeof sh->rbreak);
+        memcpy(sh->cbreak, d->cbreak, sizeof sh->cbreak);
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;

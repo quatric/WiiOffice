@@ -1983,6 +1983,8 @@ static void duplicate_sheet(void)
     to->centred = from->centred;
     memcpy(to->marg, from->marg, sizeof to->marg);
     memcpy(to->head, from->head, sizeof to->head);
+    memcpy(to->rbreak, from->rbreak, sizeof to->rbreak);
+    memcpy(to->cbreak, from->cbreak, sizeof to->cbreak);
     memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
@@ -4014,8 +4016,23 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(margins_name(SH()), CMD_AREA, 12, 0xFFFFFFFF, 0);
         ui_popup_add("Page header...", CMD_AREA, 13, 0xFFFFFFFF, 0);
         ui_popup_add("Page footer...", CMD_AREA, 14, 0xFFFFFFFF, 0);
+        ui_popup_add(SH()->rbreak[ar] || SH()->cbreak[ac] ? "Remove page break" : "Insert page break", CMD_AREA, 15,
+                     0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
+        if (arg == 15) { /* above and left of the current cell */
+            ckpt();
+            int had = SH()->rbreak[ar] || SH()->cbreak[ac];
+            if (!had && !ar && !ac) {
+                ui_toast("Pick a cell below or right of where the new page should start.");
+                break;
+            }
+            SH()->rbreak[ar] = !had && ar;
+            SH()->cbreak[ac] = !had && ac;
+            book_touch();
+            ui_toast(had ? "Page break removed" : "A new PDF page starts at this cell");
+            break;
+        }
         if (arg >= 13) { /* typed; nothing changes until it comes back */
             ui_osk(arg == 13 ? "Page header (&P page, &N pages, &A sheet, &D date)"
                              : "Page footer (&P page, &N pages, &A sheet, &D date)",
@@ -5528,6 +5545,10 @@ static void draw_grid(void)
             gfx_line(gx0, y, gx0 + gw, y, C_GRID);
         }
     }
+    for (int r = first_row(); r <= lastr; r = next_row(r)) /* where printed pages are made to break */
+        if (sh->rbreak[r]) gfx_rect(gx0, cell_sy(r) - 1, gw, 2, RGB(90, 90, 160));
+    for (int c = first_col(); c <= lastc; c = next_col(c))
+        if (sh->cbreak[c]) gfx_rect(cell_sx(c) - 1, gy0, 2, gh, RGB(90, 90, 160));
     y = gy0;
     for (int r = first_row(); r <= lastr; r = next_row(r)) {
         float h = rh(r);

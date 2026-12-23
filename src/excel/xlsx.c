@@ -495,6 +495,7 @@ typedef struct {
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
     int in_band;    /* 1 reading the page header, 2 the footer */
+    int in_breaks;  /* 1 reading the row page breaks, 2 the column ones */
     int in_list;    /* the choices of a drop-down list */
     int limits;     /* the validation being read holds numbers between two */
     PickList list;
@@ -625,6 +626,13 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "oddHeader") || !strcmp(l, "oddFooter")) {
         x->in_band = l[3] == 'H' ? 1 : 2;
         buf_clear(&x->cf);
+    } else if (!strcmp(l, "rowBreaks") || !strcmp(l, "colBreaks")) {
+        x->in_breaks = l[0] == 'r' ? 1 : 2;
+    } else if (!strcmp(l, "brk") && x->in_breaks) {
+        const char *id = attr(a, "id"); /* how many come before the break */
+        int n = id ? atoi(id) : 0;
+        if (x->in_breaks == 1 && n > 0 && n < MAXR) x->sh->rbreak[n] = 1;
+        if (x->in_breaks == 2 && n > 0 && n < MAXC) x->sh->cbreak[n] = 1;
     } else if (!strcmp(l, "pageMargins")) {
         static const char *const side[4] = {"left", "right", "top", "bottom"};
         float *m = x->sh->marg;
@@ -2177,6 +2185,18 @@ int xlsx_save(const char *path)
                 buf_s(&sx, "</oddFooter>");
             }
             buf_s(&sx, "</headerFooter>");
+        }
+        for (int way = 0; way < 2; way++) {
+            const u8 *brk = way ? sh->cbreak : sh->rbreak;
+            int count = 0, most = way ? MAXC : MAXR;
+            for (int i = 1; i < most; i++)
+                count += brk[i] != 0;
+            if (!count) continue;
+            const char *tag = way ? "colBreaks" : "rowBreaks";
+            buf_f(&sx, "<%s count=\"%d\" manualBreakCount=\"%d\">", tag, count, count);
+            for (int i = 1; i < most; i++)
+                if (brk[i]) buf_f(&sx, "<brk id=\"%d\" max=\"%d\" man=\"1\"/>", i, way ? 1048575 : 16383);
+            buf_f(&sx, "</%s>", tag);
         }
         if (sh->nchart) {
             ndrawings++;
