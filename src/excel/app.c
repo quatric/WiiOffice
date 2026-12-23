@@ -639,6 +639,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+9 / 0", "Unhide them"},
     {"Enter / Tab", "Move down, right"},
     {"Ctrl+arrows", "Jump to the edge"},
+    {"Ctrl+End", "Last used cell"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -4746,6 +4747,13 @@ static void handle_key(const input_key_event *ev)
         case 0x4A:
             ar = ac = 0;
             if (!shift) sr = sc = 0;
+            want_visible = 1;
+            return;
+        case 0x4D: /* the bottom right corner of what is in use */
+            ar = SH()->maxr < 0 ? 0 : SH()->maxr;
+            ac = SH()->maxc < 0 ? 0 : SH()->maxc;
+            if (!shift) sr = ar, sc = ac;
+            sel_chart = -1;
             want_visible = 1;
             return;
         }
