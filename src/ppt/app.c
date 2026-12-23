@@ -2245,6 +2245,29 @@ static void pdf_handout(PdfOut *o, int page, void *ud)
     }
 }
 
+/* a bookmark for each slide of the PDF, named by its title, or its number when it has none */
+static void slide_marks(const int *which, int pages)
+{
+    static PdfMark marks[500];
+    static u32 words[500][80];
+    for (int p = 0; p < pages && p < 500; p++) {
+        const Slide *s = DK.s[which[p]];
+        char *text = NULL, num[24];
+        for (int k = 0; k < s->n && !text; k++)
+            if (s->o[k].ph == PH_TITLE) {
+                text = obj_get_text(&s->o[k]);
+                if (text && !text[0]) free(text), text = NULL;
+            }
+        snprintf(num, sizeof num, "Slide %d", which[p] + 1);
+        int n = 0;
+        for (const char *t = text ? text : num; *t && n < 80;)
+            words[p][n++] = gfx_utf8_next(&t); /* a line break is written as a space */
+        free(text);
+        marks[p] = (PdfMark){words[p], n, 0, p, DK.h};
+    }
+    pdfw_outline(marks, pages < 500 ? pages : 500);
+}
+
 static int pdf_export(const char *file, int notes)
 {
     static int which[506];
@@ -2262,6 +2285,7 @@ static int pdf_export(const char *file, int notes)
         which[i] = -1;
     int reveal = deck_reveal;
     deck_reveal = -1; /* with everything that would appear on a click */
+    if (!notes && pages) slide_marks(which, pages);
     int ok = pages && (notes == 2 ? pdfw_save(file, (pages + 5) / 6, 595, 842, pdf_handout, which, pics, npics)
                        : notes    ? pdfw_save(file, note_pages(which, pages), 595, 842, pdf_notes, NULL, pics, npics)
                                   : pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics));
