@@ -639,13 +639,20 @@ void ed_foot_remove(void)
     ed_number_feet();
 }
 
+/* a note's words are never changed once made, so that Undo only has to restore the number that points at them */
 void ed_foot_set(int id, const char *text)
 {
-    if (id < 1 || id > nfeet) return;
-    char *copy = strdup(text);
-    if (!copy) return;
-    free(doc_feet[id - 1]);
-    doc_feet[id - 1] = copy;
+    if (id < 1 || id > nfeet || !strcmp(doc_feet[id - 1], text)) return;
+    int to = doc_foot_add(text, doc_feet_end[id - 1]);
+    if (!to) return;
+    for (int i = 0; i < D.n; i++)
+        for (int k = 0; k < D.p[i].len; k++) {
+            Fmt f = fmt_of(D.p[i].f[k]);
+            if (f.foot != id) continue;
+            f.foot = to;
+            D.p[i].f[k] = fmt_intern(f);
+            D.p[i].dirty = 1;
+        }
     doc_modified = 1;
 }
 
