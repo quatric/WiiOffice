@@ -3911,6 +3911,21 @@ void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
     for (int i = 0; i < n; i++)
         for (int c = 0; c < w; c++)
             sh->cells[r1 + i][c1 + c] = rows[idx[i] * w + c];
+    /* comments and links go with the cells they are on */
+    int *to = malloc(n * sizeof(int));
+    if (to) {
+        for (int i = 0; i < n; i++)
+            to[idx[i]] = i;
+        for (int i = 0; i < sh->nnotes; i++) {
+            Note *q = &sh->notes[i];
+            if (q->r >= r1 && q->r <= r2 && q->c >= c1 && q->c <= c2) q->r = r1 + to[q->r - r1];
+        }
+        for (int i = 0; i < sh->nlinks; i++) {
+            Link *q = &sh->links[i];
+            if (q->r >= r1 && q->r <= r2 && q->c >= c1 && q->c <= c2) q->r = r1 + to[q->r - r1];
+        }
+        free(to);
+    }
     free(rows);
     free(idx);
     sheet_extent(sh);
