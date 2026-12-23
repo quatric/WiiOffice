@@ -160,8 +160,32 @@ static void doc_del_para(int at)
     D.n--;
 }
 
+static char *links[255];
+static int nlinks;
+
+int link_add(const char *url)
+{
+    if (!url || !url[0]) return 0;
+    for (int i = 0; i < nlinks; i++)
+        if (!strcmp(links[i], url)) return i + 1;
+    if (nlinks >= 255 || !(links[nlinks] = strdup(url))) return 0;
+    return ++nlinks;
+}
+
+const char *link_url(int id)
+{
+    return id > 0 && id <= nlinks ? links[id - 1] : "";
+}
+
+int link_count(void)
+{
+    return nlinks;
+}
+
 void doc_reset(void)
 {
+    while (nlinks)
+        free(links[--nlinks]);
     for (int i = 0; i < D.n; i++)
         para_free(&D.p[i]);
     D.n = 0;
@@ -908,7 +932,10 @@ static Fmt fmt_at_caret(void)
 {
     Para *p = &D.p[caret.p];
     if (p->len == 0) return curfmt;
-    return fmt_of(p->f[caret.i > 0 ? caret.i - 1 : 0]);
+    Fmt f = fmt_of(p->f[caret.i > 0 ? caret.i - 1 : 0]);
+    /* typing carries a link on only from inside it */
+    if (f.link && (caret.i <= 0 || caret.i >= p->len || fmt_of(p->f[caret.i]).link != f.link)) f.link = 0;
+    return f;
 }
 
 void ed_insert_cp(u32 cp)
@@ -1264,7 +1291,47 @@ void ed_toggle(int flag)
 
 static void fn_set(Fmt *f, void *arg)
 {
+    u8 link = f->link; /* a format given to text does not move its links */
     *f = *(Fmt *)arg;
+    f->link = link;
+}
+
+static void fn_link(Fmt *f, void *arg)
+{
+    f->link = (u8) * (const int *)arg;
+}
+
+void ed_set_link(int id)
+{
+    if (ed_has_sel()) apply_fmt(fn_link, &id);
+}
+
+int ed_link_at_caret(void)
+{
+    const Para *p = &D.p[caret.p];
+    int id = caret.i < p->len ? fmt_of(p->f[caret.i]).link : 0;
+    return id ? id : caret.i > 0 && caret.i <= p->len ? fmt_of(p->f[caret.i - 1]).link : 0;
+}
+
+void ed_link_change(int id, const char *url)
+{
+    if (id <= 0 || id > nlinks) return;
+    if (url[0]) {
+        char *n = strdup(url);
+        if (n) free(links[id - 1]), links[id - 1] = n;
+    } else
+        for (int pi = 0; pi < D.n; pi++) {
+            Para *p = &D.p[pi];
+            for (int i = 0; i < p->len; i++) {
+                Fmt f = fmt_of(p->f[i]);
+                if (f.link != id) continue;
+                f.link = 0;
+                p->f[i] = fmt_intern(f);
+                touch(pi);
+            }
+        }
+    curfmt.link = 0;
+    doc_modified = 1;
 }
 
 void ed_apply(Fmt f)

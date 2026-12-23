@@ -303,6 +303,7 @@ typedef struct {
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
+    u8 link; /* the hyperlink being read */
     int style, align, list, pbbefore, pbdr, hr;
     u32 shade;
     int depth_skip;     /* inside w:instrText / drawing etc. */
@@ -368,6 +369,35 @@ static int onoff(const char **a)
 {
     const char *v = attr(a, "w:val");
     return !(v && (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off") || !strcmp(v, "none")));
+}
+
+/* the address an outside link's relationship gives, as its number; 0 for a place within the document */
+static int load_link(RS *s, const char *rid)
+{
+    char key[64], url[1024];
+    if (!s->rels || !rid || strlen(rid) > 48) return 0;
+    snprintf(key, sizeof key, "Id=\"%s\"", rid);
+    const char *at = strstr(s->rels, key);
+    if (!at) return 0;
+    const char *open = at;
+    while (open > s->rels && *open != '<')
+        open--;
+    const char *close = strchr(at, '>'), *t = strstr(open, "Target=\""), *out = strstr(open, "External");
+    if (!close || !t || t > close || !out || out > close) return 0;
+    int n = 0;
+    for (t += 8; *t && *t != '"' && n < (int)sizeof url - 1;) {
+        static const struct {
+            const char *code;
+            char c;
+        } ent[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+        int k = 0;
+        while (k < 5 && strncmp(t, ent[k].code, strlen(ent[k].code)))
+            k++;
+        url[n++] = k < 5 ? ent[k].c : *t;
+        t += k < 5 ? strlen(ent[k].code) : 1;
+    }
+    url[n] = 0;
+    return link_add(url);
 }
 
 /* the picture that relationship points at, put into the document */
@@ -672,9 +702,14 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->in_rpr = 1;
         return;
     }
+    if (!strcmp(el, "w:hyperlink")) {
+        s->link = (u8)load_link(s, attr(a, "r:id"));
+        return;
+    }
     if (!strcmp(el, "w:r")) {
         s->in_r = 1;
         s->rf = s->base;
+        s->rf.link = s->link;
         return;
     }
     if (!strcmp(el, "w:rPr") && s->in_r) {
@@ -820,6 +855,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         s->in_r = 0;
         return;
     }
+    if (!strcmp(el, "w:hyperlink")) s->link = 0;
 }
 
 static void XMLCALL on_chars(void *ud, const char *t, int n)
@@ -1101,6 +1137,7 @@ static void put_rpr(Buf *b, Fmt f)
 {
     char t[96];
     buf_s(b, "<w:rPr>");
+    if (f.link) buf_s(b, "<w:rStyle w:val=\"Hyperlink\"/>");
     snprintf(t, sizeof t, "<w:rFonts w:ascii=\"%s\" w:hAnsi=\"%s\" w:cs=\"%s\"/>", font_names[f.font & 3],
              font_names[f.font & 3], font_names[f.font & 3]);
     buf_s(b, t);
@@ -1215,12 +1252,22 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(&notes_xml, "</w:t></w:r></w:p></w:comment>");
     }
     int i = from;
+    int open = 0; /* the link the runs are inside */
     while (i < to) {
         u16 fid = p->f[i];
         int j = i;
         while (j < to && p->f[j] == fid)
             j++;
         Fmt f = fmt_of(fid);
+        if (f.link != open) {
+            if (open) buf_s(b, "</w:hyperlink>");
+            if (f.link) {
+                char h[48];
+                snprintf(h, sizeof h, "<w:hyperlink r:id=\"rIdL%d\">", f.link);
+                buf_s(b, h);
+            }
+            open = f.link;
+        }
         /* split the run at tabs and soft breaks */
         int k = i;
         while (k < j) {
@@ -1249,6 +1296,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         i = j;
     }
+    if (open) buf_s(b, "</w:hyperlink>");
     if (p->pic) write_pic(b, p);
     if (note) {
         char m[160];
@@ -1408,6 +1456,16 @@ int docx_save(const char *path)
             i + 1, i + 1, pic_is_png(i) ? "png" : "jpg");
         buf_s(&dr, t);
     }
+    for (int i = 1; i <= link_count(); i++) {
+        const char *url = link_url(i);
+        snprintf(
+            t, sizeof t,
+            "<Relationship Id=\"rIdL%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" TargetMode=\"External\" Target=\"",
+            i);
+        buf_s(&dr, t);
+        buf_esc(&dr, url, strlen(url));
+        buf_s(&dr, "\"/>");
+    }
     buf_s(&dr, "</Relationships>");
     buf_s(&hd, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
@@ -1442,6 +1500,7 @@ int docx_save(const char *path)
         "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style>"
         "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:color w:val=\"2F5496\"/><w:sz w:val=\"26\"/></w:rPr></w:style>"
         "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:color w:val=\"1F3763\"/><w:sz w:val=\"24\"/></w:rPr></w:style>"
+        "<w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr></w:style>"
         "</w:styles>";
     static const char num_head[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"

@@ -133,6 +133,7 @@ enum {
     CMD_PICTURE,
     CMD_PICSIZE,
     CMD_HEADER,
+    CMD_LINK,
     CMD_FOOTER,
     CMD_AUTOCORR,
     CMD_TABLEMENU,
@@ -619,6 +620,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Alt+. / -", "Ellipsis, em dash"},
     {"Ctrl+Shift+C / V", "Copy, paint format"},
     {"Ctrl+L / E / R / J", "Align / justify"},
+    {"Ctrl+K", "Link"},
     {"Ctrl+1 / 2 / 3", "Heading 1, 2, 3"},
     {"Ctrl+0", "Normal style"},
     {"Ctrl+Shift+L", "Bulleted list"},
@@ -927,6 +929,37 @@ static void show_word_count(void)
 }
 
 static char text_list[12][64]; /* the .txt files offered for inserting */
+static int link_at;            /* the link being edited */
+
+/* what was typed for a link: a new address for the one the caret is in, or a link on the selection; with nothing
+   selected the address itself goes in as the link */
+static void link_entered(const char *url)
+{
+    if (!strcmp(url, "https://")) url = "";
+    if (link_at) {
+        ck(0);
+        ed_link_change(link_at, url);
+        return;
+    }
+    if (!url[0]) return;
+    int id = link_add(url);
+    if (!id) {
+        set_toast("This document has all the links it can hold.");
+        return;
+    }
+    ck(0);
+    if (!ed_has_sel()) {
+        ed_insert_utf8(url);
+        Pos end = caret;
+        anchor = end;
+        anchor.i -= (int)strlen(url) <= end.i ? (int)strlen(url) : end.i;
+        ed_set_link(id);
+        anchor = caret = end;
+    } else
+        ed_set_link(id);
+    doc_modified = 1;
+}
+
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -1494,6 +1527,12 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         ed_pic_scale(arg > 0 ? 1.2f : 1 / 1.2f);
         break;
+    case CMD_LINK: { /* the link the caret is in, or a new one */
+        link_at = ed_has_sel() ? 0 : ed_link_at_caret();
+        osk_open(10, link_at ? "Address (empty to remove the link)" : "Address",
+                 link_at ? link_url(link_at) : "https://", 0);
+        break;
+    }
     case CMD_HEADER:
         osk_open(7, "Header text", PG.header, 0);
         break;
@@ -1729,12 +1768,13 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHADEMENU, 0);
         }
         if (btn(x + 364, y, 60, 56, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
-        if (btn(x + 426, y, 54, 25, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
-        if (btn(x + 426, y + 27, 54, 25, "Text File", 0, 11, 0, 1)) {
+        if (btn(x + 426, y, 54, 18, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
+        if (btn(x + 426, y + 19, 54, 18, "Text File", 0, 11, 0, 1)) {
             do_cmd(CMD_TXTMENU, 0);
             px_ = x + 426;
             py_ = TITLE_H + TAB_H + 2;
         }
+        if (btn(x + 426, y + 38, 54, 18, "Link", 0, 11, ed_link_at_caret() != 0, 1)) do_cmd(CMD_LINK, 0);
         x += 484;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
@@ -2034,7 +2074,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         if ((f.flags & F_HL) && cp != '\n' && !has_sel)
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, RGB(255, 240, 90));
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
-            u32 col = f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
+            u32 col = f.link ? RGB(5, 99, 193) : f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
             gfx_glyph(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
                       (float)(int)(by + 0.5f), col);
         }
@@ -2042,8 +2082,11 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             gfx_rect(pen, base + 1.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
             gfx_rect(pen, base + 3.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
         }
-        if ((f.flags & F_U) && cp != '\n')
-            gfx_rect(pen, base + 1.5f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
+        if (((f.flags & F_U) || f.link) && cp != '\n')
+            gfx_rect(pen, base + 1.5f, adv * zoom, 1,
+                     f.link    ? RGB(5, 99, 193)
+                     : f.color ? ((f.color << 8) | 255)
+                               : RGB(0, 0, 0));
         if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
         if (show_marks) {
             u32 grey = RGB(70, 110, 190);
@@ -2328,6 +2371,11 @@ static void status_draw(void)
     else
         snprintf(t, sizeof t, "Page %d of %d     %d words", page, doc_pages, doc_word_count());
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+    if (ed_link_at_caret()) { /* where the link under the caret goes */
+        char to[64];
+        snprintf(to, sizeof to, "%.56s", link_url(ed_link_at_caret()));
+        gfx_text(0, 11, to, 8 + gfx_text_w(0, 11, t) + 16, y + 14, C_WHITE);
+    }
     /* the counts open the fuller statistics, as F7 does */
     if (ui_click && my >= y && mx < 8 + gfx_text_w(0, 11, t)) {
         ui_click = 0;
@@ -2744,6 +2792,9 @@ static void handle_key(const input_key_event *ev)
                 do_cmd(CMD_FLAG, F_CAPS);
             else
                 do_cmd(CMD_SELALL, 0);
+            return;
+        case 'k':
+            do_cmd(CMD_LINK, 0);
             return;
         case 'l':
             do_cmd(CMD_ALIGN, AL_LEFT);
@@ -3280,6 +3331,8 @@ int main(int argc, char **argv)
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
                         }
+                    } else if (osk_purpose == 10) {
+                        link_entered(buf);
                     } else if (osk_purpose == 9) {
                         ck(0);
                         ed_set_footer(buf);

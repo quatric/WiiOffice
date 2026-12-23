@@ -6,7 +6,8 @@ typedef struct {
     u16 flags;
     u16 size2;
     u8 font;
-    u8 spare[3]; /* formats are compared byte for byte, so no gaps */
+    u8 link;     /* 1 + the address it goes to, or 0; see link_url */
+    u8 spare[2]; /* formats are compared byte for byte, so no gaps */
     u32 color;
 } Fmt; /* size2 = half-points */
 enum {
@@ -114,6 +115,12 @@ static inline float col_width(void)
 }
 Fmt fmt_default(void);
 u16 fmt_intern(Fmt f);
+int link_add(const char *url); /* the number for an address, 0 if there is no room */
+const char *link_url(int id);
+int link_count(void);
+void ed_set_link(int id); /* on the selection */
+int ed_link_at_caret(void);
+void ed_link_change(int id, const char *url); /* every place that goes there; "" unlinks them */
 Fmt fmt_of(u16 id);
 int fmt_face(Fmt f);
 

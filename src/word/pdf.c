@@ -39,14 +39,14 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0);
         float x = line_x_at(p, l, i);
         float adv = cp == '\n' ? 0 : line_x_at(p, l, i + 1) - x;
-        u32 col = f.color & 0xFFFFFF;
+        u32 col = f.link ? 0x0563C1 : f.color & 0xFFFFFF;
         int gap = cp == ' ' || cp == '\t' || cp == '\n' || cp == 0xA0;
         if (n && (gap || n >= (int)sizeof run || face_no(f) != face || size != pt || by != ry || col != ink)) {
             pdfw_words(o, run, n, face, pt, rx, ry, ink);
             n = 0;
         }
         if ((f.flags & F_HL) && cp != '\n') pdfw_box(o, x, top, adv, l->h, 0xFFF05A);
-        if ((f.flags & F_U) && cp != '\n') pdfw_box(o, x, base + 1.5f, adv, 0.7f, col);
+        if (((f.flags & F_U) || f.link) && cp != '\n') pdfw_box(o, x, base + 1.5f, adv, 0.7f, col);
         if ((f.flags & F_DBLU) && cp != '\n') {
             pdfw_box(o, x, base + 1.5f, adv, 0.6f, col);
             pdfw_box(o, x, base + 3.5f, adv, 0.6f, col);
