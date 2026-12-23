@@ -148,6 +148,7 @@ static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
 static int showing, show_idx;
 static int show_prev, show_t = 1000; /* the slide leaving, and frames into the transition */
 static u32 show_start;               /* ui.frame when the show began */
+static int show_all;                 /* every slide at once, to pick the next from */
 static int show_num, show_blank;     /* slide number being typed; 1 black, 2 white screen */
 #define INK_MAX 1500
 static struct {
@@ -221,6 +222,7 @@ static const HelpRow help_rows[] = {
     {"C", "Change the pen colour"},
     {"Backspace", "Undo the last line drawn"},
     {"E", "Erase the drawing"},
+    {"G", "See all slides"},
     {"A", "Advance by itself"},
     {"Home / End", "First, last slide"},
     {"Esc", "End the show"},
@@ -1884,6 +1886,7 @@ static void start_show(int from_start)
     show_prev = -1;
     show_num = show_blank = 0;
     pen_on = auto_on = ink_n = 0;
+    show_all = 0;
     show_over = 0;
     ink_slide = -1;
     show_t = 0;
@@ -4151,6 +4154,40 @@ static void show_slide(int i, float dx)
     slide_render(DK.s[i], (W - DK.w * k) / 2 + dx, (H - DK.h * k) / 2, k, 0, NULL, 0, 0);
 }
 
+/* where slide i sits when all of them are on the screen */
+static void all_cell(int i, float *x, float *y, float *w, float *h)
+{
+    float W = gfx_w(), H = gfx_h();
+    int across = 1;
+    while (across * across < DK.n)
+        across++;
+    int down = (DK.n + across - 1) / across;
+    float cw = (W - 20) / across, ch = (H - 30) / down;
+    float k = fminf((cw - 8) / DK.w, (ch - 14) / DK.h);
+    *w = DK.w * k, *h = DK.h * k;
+    *x = 10 + (i % across) * cw + (cw - *w) / 2;
+    *y = 20 + (i / across) * ch + (ch - *h) / 2;
+}
+
+static void all_draw(void)
+{
+    gfx_rect(0, 0, gfx_w(), gfx_h(), RGB(20, 20, 20));
+    gfx_text(0, 11, "All slides: click one to go there, G or Esc to close", 10, 14, RGB(200, 200, 200));
+    for (int i = 0; i < DK.n; i++) {
+        float x, y, w, h;
+        all_cell(i, &x, &y, &w, &h);
+        int under = ui.cursor_on && ui.mx >= x && ui.mx < x + w && ui.my >= y && ui.my < y + h;
+        if (under || i == show_idx) gfx_rect(x - 3, y - 3, w + 6, h + 6, under ? RGB(255, 200, 60) : RGB(200, 80, 40));
+        gfx_bound((int)x, (int)y, (int)w, (int)h);
+        slide_render(DK.s[i], x, y, w / DK.w, 0, NULL, 0, 0);
+        gfx_unbound();
+        char num[8];
+        snprintf(num, sizeof num, "%d", i + 1);
+        gfx_text(0, 9, num, x, y + h + 10, RGB(170, 170, 170));
+    }
+    if (ui.cursor_on) gfx_rect(ui.mx - 2, ui.my - 2, 5, 5, RGB(255, 40, 40));
+}
+
 static void show_run(void)
 {
     float W = gfx_w(), H = gfx_h();
@@ -4276,6 +4313,7 @@ static void show_run(void)
     u32 secs = (ui.frame - show_start) / 60;
     snprintf(t, sizeof t, "%u:%02u    %d/%d", (unsigned)(secs / 60), (unsigned)(secs % 60), show_idx + 1, DK.n);
     gfx_text(0, 11, t, W - gfx_text_w(0, 11, t) - 10, H - 8, RGB(110, 110, 110));
+    if (show_all) all_draw(); /* over everything else */
 }
 
 static void show_input(void)
@@ -4283,6 +4321,15 @@ static void show_input(void)
     int was = show_idx;
     input_key_event ev;
     while (ui_key(&ev)) {
+        if (show_all) { /* only closing it */
+            if (ev.code == 0x29 || ev.ch == 'g' || ev.ch == 'G') show_all = 0;
+            continue;
+        }
+        if (ev.ch == 'g' || ev.ch == 'G') {
+            show_all = 1;
+            show_blank = 0;
+            continue;
+        }
         if (ev.code != 0x29) {
             if (ev.ch == 'b' || ev.ch == 'B' || ev.ch == 'w' || ev.ch == 'W') {
                 int want = (ev.ch | 32) == 'b' ? 1 : 2;
@@ -4340,6 +4387,22 @@ static void show_input(void)
             show_idx = 0;
         else if (ev.code == 0x4D)
             show_idx = DK.n - 1;
+    }
+    if (show_all) { /* the buttons belong to the grid while it is up */
+        if (ui.click || (ui.down & WPAD_BUTTON_A))
+            for (int i = 0; i < DK.n; i++) {
+                float x, y, w, h;
+                all_cell(i, &x, &y, &w, &h);
+                if (ui.mx >= x && ui.mx < x + w && ui.my >= y && ui.my < y + h) {
+                    show_idx = i;
+                    show_over = show_all = 0;
+                    show_t = TR_FRAMES;
+                    was = i;
+                }
+            }
+        if (ui.down & (WPAD_BUTTON_B | WPAD_BUTTON_HOME)) show_all = 0;
+        ui.down = 0;
+        if (ui.click) ui_consume();
     }
     if (ui.down & WPAD_BUTTON_2) pen_on = !pen_on;
     if (pen_on) ui.down &= ~WPAD_BUTTON_A; /* A draws */
