@@ -142,6 +142,7 @@ enum {
     CMD_TABCOLOR,
     CMD_STYLEMENU,
     CMD_PRESET,
+    CMD_SHRINK,
     CMD_NOTE,
     CMD_LIST,
     CMD_PICK,
@@ -2782,12 +2783,20 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < NPRESETS; i++)
             ui_popup_add(presets[i].name, CMD_PRESET, i, presets[i].fill ? presets[i].fill : 0xFFFFFF, 0);
+        {
+            const Cell *q = SH()->cells[ar][ac];
+            int on = style_get(q ? q->style : 0).flags & S_SHRINK;
+            ui_popup_add(on ? "Shrink to fit: on" : "Shrink to fit: off", CMD_SHRINK, 0, 0xFFFFFFFF, 0);
+        }
         ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496FF, 0);
         ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346FF, 0);
         ui_popup_add("Table, orange", CMD_ASTABLE, 2, 0xC55A11FF, 0);
         break;
     case CMD_ASTABLE:
         format_table(arg);
+        break;
+    case CMD_SHRINK:
+        apply_style(st_flag, 0, S_SHRINK);
         break;
     case CMD_PRESET:
         apply_style(st_preset, arg, 0);
@@ -3704,9 +3713,15 @@ static void draw_grid(void)
                     v.t = V_STR;
                 }
                 if (t[0]) {
-                    const int spx = cell_px(&st, fpx);
+                    int spx = cell_px(&st, fpx);
                     int face = FACE(0, st.flags & S_B, st.flags & S_I);
                     float tw = gfx_text_w(face, spx, t);
+                    float room = w - 6 - st.indent * 9.0f;
+                    if ((st.flags & S_SHRINK) && !(st.flags & S_WRAP) && tw > room && room > 0) {
+                        spx = (int)(spx * room / tw); /* smaller letters rather than spilling over */
+                        if (spx < 5) spx = 5;
+                        tw = gfx_text_w(face, spx, t);
+                    }
                     int num = v.t == V_NUM, err = v.t == V_ERR;
                     int al = st.align    ? st.align
                              : st.indent ? AL_LEFT
@@ -3728,7 +3743,7 @@ static void draw_grid(void)
                         cx = x + w - 3 - tw - in;
                     else if (al == AL_CENTER)
                         cx = x + (w - tw) / 2;
-                    else if (!(st.flags & S_WRAP)) {
+                    else if (!(st.flags & (S_WRAP | S_SHRINK))) {
                         int cc = c + 1;
                         while (tw + in > clipw - 6 && cc <= lastc && !sh->cells[r][cc]) {
                             clipw += cw(cc);
