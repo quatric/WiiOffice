@@ -95,6 +95,7 @@ enum {
     CMD_FOOTER,
     CMD_SNAPGRID,
     CMD_PICMENU,
+    CMD_ALBUM,
     CMD_PICTURE,
     CMD_NOTES,
     CMD_SYMBOLMENU,
@@ -620,38 +621,103 @@ static void autorecover(void)
 static char pics_list[12][64];
 static int npics;
 
-static void add_picture(int i)
+/* a picture file's bytes and size, or NULL when it cannot be used */
+static u8 *read_picture(const char *name, long *n, int *w, int *h)
 {
     char p[300];
-    snprintf(p, sizeof p, "%s/%s", DOC_DIR, pics_list[i]);
+    snprintf(p, sizeof p, "%s/%s", DOC_DIR, name);
     FILE *f = fopen(p, "rb");
-    if (!f) return;
+    if (!f) return NULL;
     fseek(f, 0, SEEK_END);
-    long n = ftell(f);
+    *n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    u8 *data = n > 8 && n < 6 * 1024 * 1024 ? malloc(n) : NULL;
-    int ok = data && fread(data, 1, n, f) == (size_t)n, w = 0, h = 0;
+    u8 *data = *n > 8 && *n < 6 * 1024 * 1024 ? malloc(*n) : NULL;
+    int ok = data && fread(data, 1, *n, f) == (size_t)*n;
     fclose(f);
-    if (!ok || !image_size(data, n, &w, &h)) {
+    if (!ok || !image_size(data, *n, w, h)) {
         free(data);
-        ui_toast("Could not read that picture.");
-        return;
+        return NULL;
     }
-    ckpt();
-    float k = fminf(DK.w * 0.6f / w, DK.h * 0.6f / h);
-    Obj *o = slide_add(CS(), OB_PIC, (DK.w - w * k) / 2, (DK.h - h * k) / 2, w * k, h * k);
+    return data;
+}
+
+/* the picture on slide s, as large as fits in a box of bw by bh whose top is at y; the slide owns the bytes */
+static int place_picture(Slide *s, const char *name, u8 *data, long n, int w, int h, float bw, float bh, float y)
+{
+    float k = fminf(bw / w, bh / h);
+    Obj *o = slide_add(s, OB_PIC, (DK.w - w * k) / 2, y + (bh - h * k) / 2, w * k, h * k);
     if (!o) {
         free(data);
-        return;
+        return 0;
     }
     o->img = data;
     o->imgn = n;
     snprintf(o->imgext, sizeof o->imgext, "%s", data[0] == 0x89 ? "png" : "jpg");
-    snprintf(o->label, sizeof o->label, "%.31s", pics_list[i]);
+    snprintf(o->label, sizeof o->label, "%.31s", name);
+    return 1;
+}
+
+static void add_picture(int i)
+{
+    long n;
+    int w = 0, h = 0;
+    u8 *data = read_picture(pics_list[i], &n, &w, &h);
+    if (!data) {
+        ui_toast("Could not read that picture.");
+        return;
+    }
+    ckpt();
+    if (!place_picture(CS(), pics_list[i], data, n, w, h, DK.w * 0.6f, DK.h * 0.6f, DK.h * 0.2f)) return;
     sel = CS()->n - 1;
     edit_obj = -1;
     deck_modified = 1;
     want_thumb = 1;
+}
+
+/* Insert > Photo Album: a slide after this one for every picture in the folder, named after its file */
+static void photo_album(void)
+{
+    static char names[30][64];
+    int count = ui_scan(DOC_DIR, ".png", ".jpg", names, 30), made = 0;
+    long total = 0;
+    edit_obj = -1;
+    qsort(names, count, sizeof names[0], (int (*)(const void *, const void *))strcasecmp); /* by name */
+    for (int i = 0; i < count; i++) {
+        long n;
+        int w = 0, h = 0;
+        u8 *data = read_picture(names[i], &n, &w, &h);
+        if (!data) continue;
+        if (total + n > 20 * 1024 * 1024) { /* leave the console room to work in */
+            free(data);
+            break;
+        }
+        if (!made) ckpt();
+        Slide *s = slide_new(cur + made + 1);
+        if (!s) {
+            free(data);
+            break;
+        }
+        if (!place_picture(s, names[i], data, n, w, h, DK.w * 0.9f, DK.h * 0.76f, DK.h * 0.05f)) break;
+        total += n;
+        made++;
+        char caption[64];
+        snprintf(caption, sizeof caption, "%s", names[i]);
+        char *dot = strrchr(caption, '.');
+        if (dot) *dot = 0;
+        Obj *t = slide_add(s, OB_TEXT, DK.w * 0.05f, DK.h * 0.84f, DK.w * 0.9f, DK.h * 0.11f);
+        SPara *para = t ? obj_add_para(t, caption) : NULL;
+        if (para) para->align = AL_C;
+    }
+    static char msg[64];
+    if (made) {
+        cur++;
+        sel = -1;
+        deck_modified = 1;
+        want_thumb = 1;
+        snprintf(msg, sizeof msg, made < count ? "Added %d of %d pictures." : "Added %d picture slides.", made, count);
+        ui_toast(msg);
+    } else
+        ui_toast("No pictures could be read from the /WiiPoint folder.");
 }
 
 static void on_osk_notes(const char *t)
@@ -2635,6 +2701,10 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < npics; i++)
             ui_popup_add(pics_list[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
+        ui_popup_add("Photo album: a slide each", CMD_ALBUM, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_ALBUM:
+        photo_album();
         break;
     case CMD_PICTURE:
         add_picture(arg);
