@@ -4002,6 +4002,7 @@ typedef struct {
     char head[256], foot[256];
     u8 rbreak[MAXR], cbreak[MAXC];
     u8 rlevel[MAXR], clevel[MAXC];
+    u16 pscale;
     u8 paper;
     Merge afilter[1];
     int nafilter;
@@ -4055,6 +4056,7 @@ BookSnap *book_snap(void)
         d->trow = sh->trow, d->ntrows = sh->ntrows;
         d->tcol = sh->tcol, d->ntcols = sh->ntcols;
         d->turned = sh->turned, d->fit = sh->fit, d->grid_print = sh->grid_print;
+        d->pscale = sh->pscale;
         d->note_print = sh->note_print;
         d->head_print = sh->head_print;
         d->centred = sh->centred;
@@ -4128,6 +4130,7 @@ void book_snap_restore(BookSnap *b)
         sh->trow = d->trow, sh->ntrows = d->ntrows;
         sh->tcol = d->tcol, sh->ntcols = d->ntcols;
         sh->turned = d->turned, sh->fit = d->fit, sh->grid_print = d->grid_print;
+        sh->pscale = d->pscale;
         sh->note_print = d->note_print;
         sh->head_print = d->head_print;
         sh->centred = d->centred;

@@ -1996,6 +1996,7 @@ static void duplicate_sheet(void)
     to->trow = from->trow, to->ntrows = from->ntrows;
     to->tcol = from->tcol, to->ntcols = from->ntcols;
     to->turned = from->turned, to->fit = from->fit, to->grid_print = from->grid_print;
+    to->pscale = from->pscale;
     to->note_print = from->note_print;
     to->head_print = from->head_print;
     to->centred = from->centred;
@@ -3616,6 +3617,25 @@ static void group_do(int what)
     book_touch();
 }
 
+/* full size, every column on a page, then the sizes round in turn; one from a file goes back to full */
+static void next_scale(Sheet *sh)
+{
+    static const int round[] = {90, 75, 50, 125, 150};
+    if (sh->fit) {
+        sh->fit = 0;
+        sh->pscale = round[0];
+        return;
+    }
+    if (!sh->pscale) {
+        sh->fit = 1;
+        return;
+    }
+    int i = 0;
+    while (i < 5 && round[i] != sh->pscale)
+        i++;
+    sh->pscale = i < 4 ? round[i + 1] : 0;
+}
+
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -4140,7 +4160,9 @@ static void do_cmd(int cmd, int arg)
                      : SH()->turned == 1 ? "Pages: portrait"
                                          : "Pages: landscape",
                      CMD_AREA, 4, 0xFFFFFFFF, 0);
-        ui_popup_add(SH()->fit ? "All columns on a page: on" : "All columns on a page", CMD_AREA, 5, 0xFFFFFFFF, 0);
+        static char scaled[32];
+        snprintf(scaled, sizeof scaled, "Scale: %d%%", SH()->pscale ? SH()->pscale : 100);
+        ui_popup_add(SH()->fit ? "Scale: all columns on a page" : scaled, CMD_AREA, 5, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->grid_print ? "Print gridlines: on" : "Print gridlines", CMD_AREA, 8, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->note_print ? "Print comments: on" : "Print comments", CMD_AREA, 9, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->head_print ? "Print headings: on" : "Print headings", CMD_AREA, 10, 0xFFFFFFFF, 0);
@@ -4237,12 +4259,19 @@ static void do_cmd(int cmd, int arg)
             if (arg == 4)
                 SH()->turned = (SH()->turned + 1) % 3;
             else
-                SH()->fit = !SH()->fit;
+                next_scale(SH());
             book_touch();
-            ui_toast(arg == 5            ? (SH()->fit ? "PDF pages will take every column" : "PDF pages are full size")
-                     : SH()->turned == 0 ? "PDF pages stand as they best fit"
-                     : SH()->turned == 1 ? "PDF pages will be portrait"
-                                         : "PDF pages will be landscape");
+            static char said[48];
+            if (arg == 4)
+                snprintf(said, sizeof said, "%s",
+                         SH()->turned == 0   ? "PDF pages stand as they best fit"
+                         : SH()->turned == 1 ? "PDF pages will be portrait"
+                                             : "PDF pages will be landscape");
+            else if (SH()->fit)
+                snprintf(said, sizeof said, "PDF pages will take every column");
+            else
+                snprintf(said, sizeof said, "PDF pages will print at %d%%", SH()->pscale ? SH()->pscale : 100);
+            ui_toast(said);
             break;
         }
         if (arg >= 2) { /* the rows at the head of every page */

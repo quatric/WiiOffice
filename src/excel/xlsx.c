@@ -730,6 +730,9 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *way = attr(a, "orientation"), *size = attr(a, "paperSize");
         int paper = size ? atoi(size) : 0;
         x->sh->paper = paper == 1 || paper == 5 || paper == 8 ? (u8)paper : 0;
+        const char *by = attr(a, "scale");
+        int pct = by ? atoi(by) : 0;
+        x->sh->pscale = pct >= 10 && pct <= 400 && pct != 100 ? pct : 0;
         x->sh->turned = !way ? 0 : !strcmp(way, "portrait") ? 1 : !strcmp(way, "landscape") ? 2 : 0;
     } else if (!strcmp(l, "pageSetUpPr")) {
         const char *fit = attr(a, "fitToPage");
@@ -2283,9 +2286,10 @@ int xlsx_save(const char *path)
         int own = mg[0] || mg[1] || mg[2] || mg[3];
         buf_f(&sx, "<pageMargins left=\"%g\" right=\"%g\" top=\"%g\" bottom=\"%g\" header=\"0.3\" footer=\"0.3\"/>",
               own ? mg[0] : 0.7, own ? mg[1] : 0.7, own ? mg[2] : 0.75, own ? mg[3] : 0.75);
-        if (sh->turned || sh->fit || sh->note_print || sh->paper) {
+        if (sh->turned || sh->fit || sh->note_print || sh->paper || sh->pscale) {
             buf_s(&sx, "<pageSetup");
             if (sh->paper) buf_f(&sx, " paperSize=\"%d\"", sh->paper);
+            if (sh->pscale) buf_f(&sx, " scale=\"%d\"", sh->pscale);
             if (sh->note_print) buf_s(&sx, " cellComments=\"atEnd\"");
             if (sh->turned) buf_f(&sx, " orientation=\"%s\"", sh->turned == 1 ? "portrait" : "landscape");
             if (sh->fit) buf_s(&sx, " fitToWidth=\"1\" fitToHeight=\"0\"");
