@@ -121,6 +121,8 @@ enum {
     CMD_STYLEMENU,
     CMD_PRESET,
     CMD_NOTE,
+    CMD_LIST,
+    CMD_PICK,
     CMD_FREEZE,
     CMD_SERIES,
     CMD_DEDUPE,
@@ -512,7 +514,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+'", "Copy the cell above"},
     {"Ctrl+Enter", "Fill the selection"},
     {"F4 (editing)", "Fix a reference with $"},
-    {"Alt+Down", "Filter this column"},
+    {"Alt+Down", "Filter, or a cell's choices"},
     {"Ctrl+F3", "Named ranges"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
@@ -829,6 +831,41 @@ static const char *ac_rest(void)
 }
 
 static void merge_cells(void);
+/* drop-down lists: making one, and picking from it */
+static void on_osk_list(const char *t)
+{
+    Sheet *sh = SH();
+    ckpt();
+    int k = 0; /* lists touching the selection give way */
+    for (int i = 0; i < sh->nlists; i++) {
+        const PickList *l = &sh->lists[i];
+        if (l->r1 > rmax() || l->r2 < rmin() || l->c1 > cmax() || l->c2 < cmin()) sh->lists[k++] = *l;
+    }
+    sh->nlists = k;
+    if (t[0]) {
+        if (k >= MAXLISTS) {
+            ui_toast("This sheet has all the lists it can hold.");
+            return;
+        }
+        PickList *l = &sh->lists[sh->nlists++];
+        *l = (PickList){rmin(), cmin(), rmax(), cmax(), ""};
+        snprintf(l->items, sizeof l->items, "%s", t);
+    }
+    book_touch();
+}
+
+static char pick_items[15][40];
+
+static void pick_menu(float x, float y)
+{
+    const PickList *l = list_at(SH(), ar, ac);
+    if (!l) return;
+    int n = list_choices(SH(), l, pick_items, 15);
+    ui_popup_open(x, y);
+    for (int i = 0; i < n; i++)
+        ui_popup_add(pick_items[i], CMD_PICK, i, 0xFFFFFFFF, 0);
+}
+
 static void on_osk_note(const char *t)
 {
     Sheet *sh = SH();
@@ -914,6 +951,8 @@ static void duplicate_sheet(void)
     to->nrule = from->nrule;
     to->nmerge = from->nmerge;
     to->nnotes = from->nnotes;
+    memcpy(to->lists, from->lists, sizeof to->lists);
+    to->nlists = from->nlists;
     to->maxr = from->maxr;
     to->maxc = from->maxc;
     select_sheet(B.n - 1);
@@ -1249,6 +1288,11 @@ static void on_osk_csv(const char *t)
 /* ------------------------------------------------------------ editing */
 static void commit_input(const char *txt)
 {
+    const PickList *pl = list_at(SH(), ar, ac);
+    if (pl && !list_allows(SH(), pl, txt)) {
+        ui_toast("That is not one of this cell's choices.");
+        return;
+    }
     ckpt();
     sheet_set_input(SH(), ar, ac, txt);
 }
@@ -2078,6 +2122,17 @@ static void do_cmd(int cmd, int arg)
     case CMD_MERGE:
         merge_cells();
         break;
+    case CMD_LIST: {
+        const PickList *l = list_at(SH(), ar, ac);
+        ui_osk("Choices: a,b,c or =A1:A5 (empty removes)", l ? l->items : "", 0, 127, on_osk_list);
+        break;
+    }
+    case CMD_PICK:
+        if (arg >= 0 && arg < 15) {
+            ckpt();
+            sheet_set_input(SH(), ar, ac, pick_items[arg]);
+        }
+        break;
     case CMD_NOTE: {
         Note *q = note_at(ar, ac);
         ui_osk("Comment (empty to delete)", q ? q->text : "", 0, 126, on_osk_note);
@@ -2434,9 +2489,10 @@ static void ribbon_draw(void)
         x0 = x;
         if (ui_btn(x, y, 118, 18, "Fill Series", 0, 10, 0, 1)) do_cmd(CMD_SERIES, 0);
         if (ui_btn(x, y + 19, 118, 18, "Remove Duplicates", 0, 10, 0, 1)) do_cmd(CMD_DEDUPE, 0);
-        if (ui_btn(x + 119, y, 40, 52, "Split", 0, 11, 0, 1)) do_cmd(CMD_SPLIT, 0);
+        if (ui_btn(x + 119, y, 42, 25, "Split", 0, 11, 0, 1)) do_cmd(CMD_SPLIT, 0);
+        if (ui_btn(x + 119, y + 27, 42, 25, "List", 0, 11, list_at(SH(), ar, ac) != NULL, 1)) do_cmd(CMD_LIST, 0);
         if (ui_btn(x, y + 38, 118, 18, "Paste Transposed", 0, 10, 0, 1)) do_cmd(CMD_TRANSPOSE, 0);
-        x += 163;
+        x += 165;
         ui_group_label(x0, x - x0, "Data Tools");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2872,6 +2928,13 @@ static void draw_grid(void)
         gfx_text(face, fpx, t, tx, my0 + mh / 2 + fpx * 0.36f, st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
         gfx_clip(gx0, gy0, gw, gh);
     }
+    if (!editing && list_at(sh, ar, ac) && row_shown(ar) && col_shown(ac)) { /* the arrow beside a list cell */
+        float bx = cell_sx(ac) + cw(ac), by = cell_sy(ar), bh = rh(ar);
+        gfx_rect(bx, by, 14, bh, RGB(235, 235, 235));
+        gfx_frame(bx, by, 14, bh, RGB(130, 130, 130));
+        for (int k = 0; k < 4; k++)
+            gfx_rect(bx + 3 + k, by + bh / 2 - 2 + k, 8 - 2 * k, 1, RGB(60, 60, 60));
+    }
     for (int i = 0; i < sh->nnotes; i++) { /* a red corner marks a comment */
         const Note *q = &sh->notes[i];
         if (!row_shown(q->r) || !col_shown(q->c)) continue;
@@ -3243,6 +3306,14 @@ static void grid_pointer(void)
                     drag_ox = mx - cx;
                     drag_oy = my - cy;
                     break;
+                }
+            }
+            /* the arrow beside a list cell sits over its neighbour */
+            if (hitc < 0 && !editing && list_at(sh, ar, ac) && row_shown(ar) && col_shown(ac)) {
+                float bx = cell_sx(ac) + cw(ac), by = cell_sy(ar);
+                if (mx >= bx && mx < bx + 14 && my >= by && my < by + rh(ar)) {
+                    pick_menu(bx, by + rh(ar));
+                    return;
                 }
             }
             if (hitc >= 0) {
@@ -3700,6 +3771,10 @@ static void handle_key(const input_key_event *ev)
         px_ = 200;
         py_ = 120;
         do_cmd(CMD_NAMEMENU, 0);
+        return;
+    }
+    if ((ev->mods & INPUT_MOD_ALT) && ev->code == 0x51 && list_at(SH(), ar, ac)) { /* Alt+Down: the choices */
+        pick_menu(200, 120);
         return;
     }
     if ((ev->mods & INPUT_MOD_ALT) && ev->code == 0x51) { /* Alt+Down: filter this column */

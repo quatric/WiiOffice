@@ -1859,6 +1859,12 @@ static void shift_extras(Sheet *sh, int is_row, int at, int by)
         sh->notes[k++] = m;
     }
     sh->nnotes = k;
+    k = 0;
+    for (int i = 0; i < sh->nlists; i++) {
+        PickList m = sh->lists[i];
+        if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by)) sh->lists[k++] = m;
+    }
+    sh->nlists = k;
 }
 
 void sheet_insert(Sheet *sh, int is_row, int at)
@@ -1994,6 +2000,8 @@ typedef struct {
     int nmerge;
     Note notes[MAXNOTES];
     int nnotes;
+    PickList lists[MAXLISTS];
+    int nlists;
     SnapCell *cells;
     int ncells;
 } SnapSheet;
@@ -2031,6 +2039,8 @@ BookSnap *book_snap(void)
         d->nmerge = sh->nmerge;
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
+        memcpy(d->lists, sh->lists, sizeof d->lists);
+        d->nlists = sh->nlists;
         int cnt = 0;
         for (int r = 0; r <= sh->maxr; r++)
             for (int c = 0; c <= sh->maxc; c++)
@@ -2078,6 +2088,8 @@ void book_snap_restore(BookSnap *b)
         sh->nmerge = d->nmerge;
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;
+        memcpy(sh->lists, d->lists, sizeof sh->lists);
+        sh->nlists = d->nlists;
         for (int k = 0; k < d->ncells; k++) {
             SnapCell *sc = &d->cells[k];
             Cell *x = sheet_cell(sh, sc->r, sc->c, 1);
@@ -2165,4 +2177,56 @@ void names_sheets_swapped(int i, int j)
             B.names[k].sheet = j;
         else if (B.names[k].sheet == j)
             B.names[k].sheet = i;
+}
+
+/* --------------------------------------------------------- drop-down lists */
+const PickList *list_at(const Sheet *sh, int r, int c)
+{
+    for (int i = sh->nlists - 1; i >= 0; i--) {
+        const PickList *l = &sh->lists[i];
+        if (r >= l->r1 && r <= l->r2 && c >= l->c1 && c <= l->c2) return l;
+    }
+    return NULL;
+}
+
+int list_choices(Sheet *sh, const PickList *l, char out[][40], int max)
+{
+    int n = 0;
+    if (l->items[0] == '=') { /* what a range of cells holds */
+        char t[64];
+        int k = 0, r1, c1, r2, c2;
+        for (const char *p = l->items + 1; *p && k < 63; p++)
+            if (*p != '$') t[k++] = *p;
+        t[k] = 0;
+        char *colon = strchr(t, ':');
+        if (colon) *colon++ = 0;
+        if (ref_parse(t, &r1, &c1) != 0) return 0;
+        r2 = r1, c2 = c1;
+        if (colon && ref_parse(colon, &r2, &c2) != 0) return 0;
+        for (int r = r1; r >= 0 && r <= r2 && r < MAXR && n < max; r++)
+            for (int c = c1; c >= 0 && c <= c2 && c < MAXC && n < max; c++) {
+                char v[40];
+                cell_display(sh, r, c, v, sizeof v);
+                if (v[0]) snprintf(out[n++], 40, "%s", v);
+            }
+        return n;
+    }
+    for (const char *p = l->items; *p && n < max;) {
+        while (*p == ' ')
+            p++;
+        int len = (int)strcspn(p, ",");
+        if (len) snprintf(out[n++], 40, "%.*s", len > 39 ? 39 : len, p);
+        p += len;
+        if (*p == ',') p++;
+    }
+    return n;
+}
+
+int list_allows(Sheet *sh, const PickList *l, const char *text)
+{
+    static char all[64][40];
+    int n = list_choices(sh, l, all, 64);
+    for (int i = 0; i < n; i++)
+        if (!strcasecmp(all[i], text)) return 1;
+    return !*text;
 }

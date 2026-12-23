@@ -67,6 +67,13 @@ typedef struct {
 
 #define MAXMERGE 32
 #define MAXNOTES 32
+
+/* cells that take one of a few choices: "a,b,c", or "=A1:A5" for what those cells hold */
+#define MAXLISTS 16
+typedef struct {
+    s16 r1, c1, r2, c2;
+    char items[128];
+} PickList;
 typedef struct {
     s16 r1, c1, r2, c2;
 } Merge;
@@ -87,6 +94,8 @@ typedef struct {
     int nmerge;
     Note notes[MAXNOTES];
     int nnotes;
+    PickList lists[MAXLISTS];
+    int nlists;
 
 
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */
@@ -151,6 +160,10 @@ int name_set(const char *s, int sheet, int r1, int c1, int r2, int c2); /* adds 
 void name_remove(int i);
 void names_sheet_removed(int idx);
 void names_sheets_swapped(int i, int j);
+
+const PickList *list_at(const Sheet *sh, int r, int c); /* NULL when the cell takes anything */
+int list_choices(Sheet *sh, const PickList *l, char out[][40], int max);
+int list_allows(Sheet *sh, const PickList *l, const char *text);
 
 typedef struct BookSnap BookSnap;
 BookSnap *book_snap(void);

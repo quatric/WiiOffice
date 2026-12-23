@@ -431,6 +431,8 @@ typedef struct {
     int rule; /* the conditional format being read, or -1 */
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
+    int in_list;    /* the choices of a drop-down list */
+    PickList list;
     Buf cf;
     SS *ss;
     u16 *xf2style;
@@ -455,7 +457,30 @@ static void sx_start(void *ud, const char *el, const char **a)
 {
     SX *x = ud;
     const char *l = local(el), *v;
-    if (!strcmp(l, "mergeCell")) {
+    if (!strcmp(l, "dataValidation")) {
+        const char *t = attr(a, "type"), *ref = attr(a, "sqref");
+        char one[16], two[16];
+        int r1, c1, r2, c2, n = 0;
+        memset(&x->list, 0, sizeof x->list);
+        x->list.r1 = -1;
+        if (!t || strcmp(t, "list") || !ref) return;
+        while (*ref && *ref != ':' && *ref != ' ' && n < 15)
+            one[n++] = *ref++;
+        one[n] = 0;
+        n = 0;
+        if (*ref == ':')
+            for (ref++; *ref && *ref != ' ' && n < 15;)
+                two[n++] = *ref++;
+        two[n] = 0;
+        if (ref_parse(one, &r1, &c1) != 0) return;
+        r2 = r1, c2 = c1;
+        if (two[0] && ref_parse(two, &r2, &c2) != 0) return;
+        if (r1 >= 0 && c1 >= 0 && r2 < MAXR && c2 < MAXC && r2 >= r1 && c2 >= c1)
+            x->list = (PickList){r1, c1, r2, c2, ""};
+    } else if (!strcmp(l, "formula1") && x->list.r1 >= 0) {
+        x->in_list = 1;
+        buf_clear(&x->cf);
+    } else if (!strcmp(l, "mergeCell")) {
         const char *ref = attr(a, "ref"), *colon = ref ? strchr(ref, ':') : NULL;
         char one[16];
         int r1, c1, r2, c2;
@@ -557,7 +582,17 @@ static void sx_end(void *ud, const char *el)
     const char *l = local(el);
     if (!strcmp(l, "v"))
         x->in_v = 0;
-    else if (!strcmp(l, "formula") && x->in_formula) {
+    else if (!strcmp(l, "formula1") && x->in_list) {
+        x->in_list = 0;
+        const char *f = x->cf.b ? (char *)x->cf.b : "";
+        int n = (int)strlen(f);
+        if (n > 1 && f[0] == '"' && f[n - 1] == '"')
+            snprintf(x->list.items, sizeof x->list.items, "%.*s", n - 2, f + 1);
+        else if (n && !strchr(f, '!')) /* a list on another sheet is beyond this */
+            snprintf(x->list.items, sizeof x->list.items, "=%s", f);
+        if (x->list.items[0] && x->sh->nlists < MAXLISTS) x->sh->lists[x->sh->nlists++] = x->list;
+        x->list.r1 = -1;
+    } else if (!strcmp(l, "formula") && x->in_formula) {
         x->in_formula = 0;
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
         double v = strtod(txt, &end);
@@ -630,7 +665,7 @@ static void sx_end(void *ud, const char *el)
 static void sx_chars(void *ud, const char *t, int n)
 {
     SX *x = ud;
-    if (x->in_formula)
+    if (x->in_formula || x->in_list)
         buf_put(&x->cf, t, n);
     else if (x->in_v)
         buf_put(&x->v, t, n);
@@ -1417,6 +1452,28 @@ int xlsx_save(const char *path)
                       "<cfvo type=\"percentile\" val=\"50\"/><cfvo type=\"max\"/><color rgb=\"FFF8696B\"/>"
                       "<color rgb=\"FFFFEB84\"/><color rgb=\"FF63BE7B\"/></colorScale></cfRule></conditionalFormatting>",
                 i + 1);
+        }
+        if (sh->nlists) {
+            buf_f(&sx, "<dataValidations count=\"%d\">", sh->nlists);
+            for (int i = 0; i < sh->nlists; i++) {
+                const PickList *l = &sh->lists[i];
+                char p1[16], p2[16];
+                ref_str(l->r1, l->c1, p1);
+                ref_str(l->r2, l->c2, p2);
+                buf_f(&sx,
+                      "<dataValidation type=\"list\" allowBlank=\"1\" showInputMessage=\"1\" showErrorMessage=\"1\" "
+                      "sqref=\"%s:%s\"><formula1>",
+                      p1, p2);
+                if (l->items[0] == '=')
+                    buf_esc(&sx, l->items + 1, strlen(l->items + 1));
+                else {
+                    buf_s(&sx, "\"");
+                    buf_esc(&sx, l->items, strlen(l->items));
+                    buf_s(&sx, "\"");
+                }
+                buf_s(&sx, "</formula1></dataValidation>");
+            }
+            buf_s(&sx, "</dataValidations>");
         }
         buf_s(&sx,
               "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
