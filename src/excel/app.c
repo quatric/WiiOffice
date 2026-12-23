@@ -3650,6 +3650,8 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Repeated values", CMD_RULE, RULE_DUP, 0xFFFFFFFF, 0);
         ui_popup_add("Above average", CMD_RULE, RULE_ABOVE, 0xFFFFFFFF, 0);
         ui_popup_add("Below average", CMD_RULE, RULE_BELOW, 0xFFFFFFFF, 0);
+        ui_popup_add("Top 10", CMD_RULE, RULE_TOP, 0xFFFFFFFF, 0);
+        ui_popup_add("Bottom 10", CMD_RULE, RULE_BOTTOM, 0xFFFFFFFF, 0);
         ui_popup_add("Equal to...", CMD_RULE, RULE_EQ, 0xFFFFFFFF, 0);
         break;
     case CMD_RULE: {
@@ -3676,6 +3678,7 @@ static void do_cmd(int cmd, int arg)
             ui_toast("This sheet has all the rules it can hold.");
         else
             sh->rules[sh->nrule++] = (Rule){rmin(), cmin(), rmax(), cmax(), (u8)arg};
+        if ((arg == RULE_TOP || arg == RULE_BOTTOM) && sh->nrule) sh->rules[sh->nrule - 1].val = 10;
         book_touch();
         break;
     }
@@ -4840,6 +4843,12 @@ static int key_order(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+static int num_order(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -4913,6 +4922,19 @@ static void draw_grid(void)
                 sum += v.n, count++;
             }
         if (hi < lo) continue;
+        double cut = 0; /* what a value must reach to be one of the top or bottom few */
+        if (q->type == RULE_TOP || q->type == RULE_BOTTOM) {
+            static double all[MAXR * 8];
+            int n = 0;
+            for (int r = q->r1; r <= q->r2; r++)
+                for (int c = q->c1; c <= q->c2 && n < MAXR * 8; c++) {
+                    Val v = cell_value(sh, r, c);
+                    if (v.t == V_NUM) all[n++] = v.n;
+                }
+            qsort(all, n, sizeof *all, num_order);
+            int few = q->val < 1 ? 1 : q->val > n ? n : (int)q->val;
+            cut = all[q->type == RULE_TOP ? n - few : few - 1];
+        }
         y = gy0;
         for (int r = first_row(); r <= lastr; r = next_row(r)) {
             x = gx0;
@@ -4923,6 +4945,9 @@ static void draw_grid(void)
                     if (q->type == RULE_GT || q->type == RULE_LT) {
                         if (q->type == RULE_GT ? v.n > q->val : v.n < q->val)
                             gfx_rect(x, y, cw(c), rh(r), q->type == RULE_GT ? RGB(198, 239, 206) : RGB(255, 199, 206));
+                    } else if (q->type == RULE_TOP || q->type == RULE_BOTTOM) {
+                        if (q->type == RULE_TOP ? v.n >= cut : v.n <= cut)
+                            gfx_rect(x, y, cw(c), rh(r), q->type == RULE_TOP ? RGB(198, 239, 206) : RGB(255, 199, 206));
                     } else if (q->type == RULE_EQ) {
                         if (v.n == q->val) gfx_rect(x, y, cw(c), rh(r), RGB(255, 235, 156));
                     } else if (q->type == RULE_ABOVE || q->type == RULE_BELOW) {

@@ -575,6 +575,14 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.type = above && (above[0] == '0' || above[0] == 'f') ? RULE_BELOW : RULE_ABOVE;
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "top10")) {
+            const char *bottom = attr(a, "bottom"), *rank = attr(a, "rank"), *percent = attr(a, "percent");
+            if (!percent || percent[0] == '0' || percent[0] == 'f') { /* a percentage is not a count */
+                x->pend.type = bottom && (bottom[0] == '1' || bottom[0] == 't') ? RULE_BOTTOM : RULE_TOP;
+                x->pend.val = rank ? atoi(rank) : 10;
+                x->sh->rules[x->sh->nrule++] = x->pend;
+            }
+            x->rule = -1;
         } else if (x->rule >= 0 && t && !strcmp(t, "cellIs")) {
             const char *op = attr(a, "operator");
             if (op && (!strcmp(op, "greaterThan") || !strcmp(op, "lessThan")))
@@ -1677,6 +1685,12 @@ int xlsx_save(const char *path)
             ref_str(q->r1, q->c1, p1);
             ref_str(q->r2, q->c2, p2);
             buf_f(&sx, "<conditionalFormatting sqref=\"%s:%s\">", p1, p2);
+            if (q->type == RULE_TOP || q->type == RULE_BOTTOM) {
+                buf_f(&sx,
+                      "<cfRule type=\"top10\" dxfId=\"%d\" priority=\"%d\" rank=\"%d\"%s/></conditionalFormatting>",
+                      q->type == RULE_TOP, i + 1, (int)q->val, q->type == RULE_BOTTOM ? " bottom=\"1\"" : "");
+                continue;
+            }
             if (q->type == RULE_DUP) {
                 buf_f(&sx, "<cfRule type=\"duplicateValues\" dxfId=\"0\" priority=\"%d\"/></conditionalFormatting>",
                       i + 1);

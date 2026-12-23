@@ -73,7 +73,18 @@ typedef struct {
 
 /* colouring a range by its own values: bars in the cells, or red through green */
 #define MAXRULES 8
-enum { RULE_BAR, RULE_SCALE, RULE_GT, RULE_LT, RULE_DUP, RULE_ABOVE, RULE_BELOW, RULE_EQ };
+enum {
+    RULE_BAR,
+    RULE_SCALE,
+    RULE_GT,
+    RULE_LT,
+    RULE_DUP,
+    RULE_ABOVE,
+    RULE_BELOW,
+    RULE_EQ,
+    RULE_TOP,
+    RULE_BOTTOM /* the val largest or smallest */
+};
 typedef struct {
     s16 r1, c1, r2, c2;
     u8 type;
