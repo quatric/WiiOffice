@@ -166,8 +166,11 @@ const u8 *book_pic(int i, long *n)
     return pic_store[i].data;
 }
 
+int book_gen;
+
 void book_reset(void)
 {
+    book_gen++;
     for (int i = 0; i < npic_store; i++)
         free(pic_store[i].data);
     npic_store = 0;

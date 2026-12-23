@@ -2115,8 +2115,74 @@ static void clip_free(void)
     clip.c = NULL;
     clip.valid = 0;
 }
+/* a copied chart or picture: it replaces copied cells on the clipboard, and they replace it */
+static struct {
+    Chart ch;
+    const Sheet *data; /* the sheet a chart reads, found again by address if sheets move */
+    int gen;           /* 0 nothing copied */
+} obj_clip;
+
+static Chart *picked_object(void)
+{
+    return sel_chart >= 0 && sel_chart < SH()->nchart ? &SH()->charts[sel_chart] : NULL;
+}
+
+static void delete_object(void)
+{
+    Sheet *sh = SH();
+    ckpt();
+    for (int i = sel_chart; i < sh->nchart - 1; i++)
+        sh->charts[i] = sh->charts[i + 1];
+    sh->nchart--;
+    sel_chart = -1;
+    drag = D_NONE;
+    book_touch();
+}
+
+static void copy_object(void)
+{
+    Chart *ch = picked_object();
+    obj_clip.ch = *ch;
+    obj_clip.data = ch->sheet >= 0 && ch->sheet < B.n ? B.s[ch->sheet] : NULL;
+    obj_clip.gen = book_gen;
+    clip_free();
+}
+
+/* at these sheet coordinates */
+static void place_object(Chart ch, int x, int y)
+{
+    Sheet *sh = SH();
+    if (sh->nchart >= MAXCHARTS) {
+        ui_toast("This sheet has all the charts and pictures it can hold.");
+        return;
+    }
+    ckpt();
+    ch.x = x;
+    ch.y = y;
+    sh->charts[sh->nchart++] = ch;
+    sel_chart = sh->nchart - 1;
+    book_touch();
+}
+
+static void paste_object(void)
+{
+    Chart ch = obj_clip.ch;
+    if (ch.type != CHART_PICTURE) {
+        int i = 0;
+        while (i < B.n && B.s[i] != obj_clip.data)
+            i++;
+        if (i == B.n) {
+            ui_toast("The data for that chart is gone.");
+            return;
+        }
+        ch.sheet = i;
+    }
+    place_object(ch, (int)abs_x(ac), (int)abs_y(ar));
+}
+
 static void do_copy(int cut)
 {
+    obj_clip.gen = 0;
     clip_free();
     Sheet *sh = SH();
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
@@ -2766,14 +2832,24 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add(nf_names[i], CMD_NUMFMT, i, 0xFFFFFFFF, 0);
         break;
     case CMD_CUT:
-        do_copy(1);
+        if (picked_object()) {
+            copy_object();
+            delete_object();
+        } else
+            do_copy(1);
         break;
     case CMD_COPY:
-        do_copy(0);
+        if (picked_object())
+            copy_object();
+        else
+            do_copy(0);
         ui_toast("Copied.");
         break;
     case CMD_PASTE:
-        do_paste();
+        if (obj_clip.gen == book_gen)
+            paste_object();
+        else
+            do_paste();
         break;
     case CMD_UNDO:
         do_undo();
@@ -5194,7 +5270,10 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_SELALL, 0);
             return;
         case 'd':
-            do_cmd(CMD_FILLDOWN, 0);
+            if (picked_object()) /* a second one, just off the first */
+                place_object(*picked_object(), picked_object()->x + 16, picked_object()->y + 16);
+            else
+                do_cmd(CMD_FILLDOWN, 0);
             return;
         case 'r':
             do_cmd(CMD_FILLRIGHT, 0);
@@ -5301,16 +5380,9 @@ static void handle_key(const input_key_event *ev)
     }
     case 0x4C:
     case 0x2A:
-        if (sel_chart >= 0 && sel_chart < SH()->nchart) {
-            Sheet *sh = SH();
-            ckpt();
-            for (int i = sel_chart; i < sh->nchart - 1; i++)
-                sh->charts[i] = sh->charts[i + 1];
-            sh->nchart--;
-            sel_chart = -1;
-            drag = D_NONE;
-            book_touch();
-        } else
+        if (picked_object())
+            delete_object();
+        else
             do_clear();
         return;
     case 0x3D:

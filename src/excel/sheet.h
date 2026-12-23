@@ -138,6 +138,7 @@ CStyle style_get(u16 id);
 int style_count(void);
 
 void book_reset(void);
+extern int book_gen; /* counts the workbooks opened: what was copied from an earlier one is stale */
 Sheet *book_add_sheet(const char *name);
 void sheet_set_input(Sheet *sh, int r, int c, const char *txt); /* parses numbers, '=' formulas */
 Cell *sheet_cell(Sheet *sh, int r, int c, int create);
