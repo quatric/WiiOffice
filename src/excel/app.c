@@ -2228,18 +2228,39 @@ static void do_fill(int down)
 
 static int cell_nonempty(int r, int c);
 
-/* carry the source block on to row r2 or column c2: a run of numbers keeps its step, anything else repeats */
-static void fill_to(int r2, int c2)
+static const char *const fill_days[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+static const char *const fill_months[] = {"January", "February", "March",     "April",   "May",      "June",
+                                          "July",    "August",   "September", "October", "November", "December"};
+static const struct {
+    const char *const *names;
+    int n, len; /* len: how much of each name is written, 0 for all of it */
+} fill_lists[] = {{fill_days, 7, 3}, {fill_days, 7, 0}, {fill_months, 12, 3}, {fill_months, 12, 0}};
+
+/* which name in a list the text is, or -1 */
+static int fill_name_at(int l, const char *t)
+{
+    for (int i = 0; i < fill_lists[l].n; i++) {
+        const char *s = fill_lists[l].names[i];
+        size_t len = fill_lists[l].len ? (size_t)fill_lists[l].len : strlen(s);
+        if (strlen(t) == len && !strncasecmp(s, t, len)) return i;
+    }
+    return -1;
+}
+
+/* carry the source block on to cover rows r1..r2 and columns c1..c2: numbers keep their step, day and month names
+   follow on, anything else repeats */
+static void fill_to(int r1, int r2, int c1, int c2)
 {
     Sheet *sh = SH();
-    int down = r2 > fill_r2;
-    if (!down && c2 <= fill_c2) return;
+    int down = r1 < fill_r1 || r2 > fill_r2;
+    if (!down && c1 >= fill_c1 && c2 <= fill_c2) return;
     ckpt();
     int lines = down ? fill_c2 - fill_c1 : fill_r2 - fill_r1;
     int n = down ? fill_r2 - fill_r1 + 1 : fill_c2 - fill_c1 + 1;
-    int end = down ? r2 : c2, last = down ? fill_r2 : fill_c2, first = down ? fill_r1 : fill_c1;
+    int first = down ? fill_r1 : fill_c1, last = down ? fill_r2 : fill_c2;
+    int lo = down ? r1 : c1, hi = down ? r2 : c2;
     for (int l = 0; l <= lines; l++) {
-        int series = n > 1;
+        int series = n > 1, list = -1, at0 = 0, step = 1;
         double v0 = 0, v1 = 0;
         for (int k = 0; k < n && series; k++) {
             int r = down ? fill_r1 + k : fill_r1 + l, c = down ? fill_c1 + l : fill_c1 + k;
@@ -2249,18 +2270,49 @@ static void fill_to(int r2, int c2)
             if (k == 0) v0 = v.n;
             v1 = v.n;
         }
-        for (int at = last + 1; at <= end; at++) {
-            int from = first + (at - first) % n;
-            int r = down ? at : fill_r1 + l, c = down ? fill_c1 + l : at;
-            int sr_ = down ? from : r, sc_ = down ? c : from;
-            copy_cell(sh, sr_, sc_, r, c);
-            if (series) {
-                u16 st = sh->cells[r][c] ? sh->cells[r][c]->style : 0;
-                char t[40];
-                snprintf(t, sizeof t, "%.15g", v0 + (v1 - v0) / (n - 1) * (at - first));
-                sheet_set_input(sh, r, c, t);
-                sheet_set_style(sh, r, c, st);
+        for (int t = 0; t < 4 && list < 0; t++) { /* every cell a name from one list, evenly spaced */
+            int ok = 1, prev = 0;
+            for (int k = 0; k < n && ok; k++) {
+                int r = down ? fill_r1 + k : fill_r1 + l, c = down ? fill_c1 + l : fill_c1 + k;
+                Cell *x = sh->cells[r][c];
+                char text[16] = "";
+                if (x && !x->isf) cell_input_text(sh, r, c, text, sizeof text);
+                int i = fill_name_at(t, text), m = fill_lists[t].n;
+                ok = i >= 0;
+                if (k == 0)
+                    at0 = i;
+                else if (k == 1)
+                    step = (i - prev + m) % m;
+                else
+                    ok = ok && (i - prev + m) % m == step;
+                prev = i;
             }
+            if (ok) list = t;
+        }
+        for (int at = lo; at <= hi; at++) {
+            if (at >= first && at <= last) continue;
+            int from = first + ((at - first) % n + n) % n;
+            int r = down ? at : fill_r1 + l, c = down ? fill_c1 + l : at;
+            copy_cell(sh, down ? from : r, down ? c : from, r, c);
+            u16 st = sh->cells[r][c] ? sh->cells[r][c]->style : 0;
+            char t[40];
+            if (series)
+                snprintf(t, sizeof t, "%.15g", v0 + (v1 - v0) / (n - 1) * (at - first));
+            else if (list >= 0) {
+                int m = fill_lists[list].n, i = (int)(((at0 + (long)(n > 1 ? step : 1) * (at - first)) % m + m) % m);
+                int len = fill_lists[list].len ? fill_lists[list].len : (int)strlen(fill_lists[list].names[i]);
+                snprintf(t, sizeof t, "%.*s", len, fill_lists[list].names[i]);
+                char model[16] = ""; /* all capitals, or none, as the first one was typed */
+                cell_input_text(sh, down ? first : r, down ? c : first, model, sizeof model);
+                for (char *q = t; *q; q++)
+                    if (islower((u8)model[0]))
+                        *q = tolower((u8)*q);
+                    else if (isupper((u8)model[1]))
+                        *q = toupper((u8)*q);
+            } else
+                continue;
+            sheet_set_input(sh, r, c, t);
+            sheet_set_style(sh, r, c, st);
         }
     }
     sheet_extent(sh);
@@ -4351,7 +4403,7 @@ static void grid_pointer(void)
                         end++;
                     drag = D_NONE;
                     if (end > fill_r2) {
-                        fill_to(end, fill_c2);
+                        fill_to(fill_r1, end, fill_c1, fill_c2);
                         sr = fill_r1, sc = fill_c1, ar = end, ac = fill_c2;
                     }
                 }
@@ -4390,7 +4442,7 @@ static void grid_pointer(void)
     }
     if (drag) {
         if (!ui.held) {
-            if (drag == D_FILL) fill_to(rmax(), cmax());
+            if (drag == D_FILL) fill_to(rmin(), rmax(), cmin(), cmax());
             drag = D_NONE;
             if (sh->nchart) {
             }
@@ -4408,14 +4460,28 @@ static void grid_pointer(void)
                 if (mx > gx0 + gw - 4 && left_col < MAXC - 2 && ui.frame % 6 == 0) left_col++;
                 break;
             }
-            case D_FILL: { /* grows downwards or to the right, whichever the pointer has gone further */
+            case D_FILL: { /* grows whichever way the pointer has gone furthest */
                 int c = hit_col(mx), r = hit_row(my);
                 if (r >= 0 && c >= 0) {
-                    float below = my - (cell_sy(fill_r2) + rh(fill_r2)), right = mx - (cell_sx(fill_c2) + cw(fill_c2));
-                    sr = fill_r1, sc = fill_c1;
-                    ar = r > fill_r2 && below > 6 && below >= right ? r : fill_r2;
-                    ac = c > fill_c2 && right > 6 && right > below ? c : fill_c2;
+                    /* how far outside the source, ignoring the few pixels the handle itself covers */
+                    float below = my - (cell_sy(fill_r2) + rh(fill_r2)) - 6, above = cell_sy(fill_r1) - my - 6;
+                    float right = mx - (cell_sx(fill_c2) + cw(fill_c2)) - 6, left = cell_sx(fill_c1) - mx - 6;
+                    float v = fmaxf(below, above), h = fmaxf(right, left);
+                    sr = fill_r1, sc = fill_c1, ar = fill_r2, ac = fill_c2;
+                    if (v > 0 && v >= h) {
+                        if (r > fill_r2)
+                            ar = r;
+                        else if (r < fill_r1)
+                            sr = fill_r2, ar = r;
+                    } else if (h > 0) {
+                        if (c > fill_c2)
+                            ac = c;
+                        else if (c < fill_c1)
+                            sc = fill_c2, ac = c;
+                    }
                 }
+                if (my < gy0 + 4 && top_row > 0) top_row--;
+                if (mx < gx0 + 4 && left_col > 0 && ui.frame % 6 == 0) left_col--;
                 if (my > gy0 + gh - 4 && top_row < MAXR - 2) top_row++;
                 if (mx > gx0 + gw - 4 && left_col < MAXC - 2 && ui.frame % 6 == 0) left_col++;
                 break;
