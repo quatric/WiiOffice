@@ -2591,7 +2591,7 @@ static void ribbon_draw(void)
         if (ui_btn(x + 52, y, 24, 24, "U", 0, 14, fl & F_U, cp != NULL)) do_cmd(CMD_UL, 0);
         gfx_line(x + 58, y + 20, x + 69, y + 20, C_TEXT);
         if (ui_btn(x + 78, y, 22, 24, "A-", 0, 11, 0, cp != NULL)) do_cmd(CMD_SIZE, -1);
-        if (ui_btn(x + 102, y, 22, 24, "A+", 0, 11, 0, cp != NULL)) do_cmd(CMD_SLIDESIZE, 1);
+        if (ui_btn(x + 102, y, 22, 24, "A+", 0, 11, 0, cp != NULL)) do_cmd(CMD_SIZE, 1);
         float y2 = y + 28;
         char sz[16];
         snprintf(sz, sizeof sz, "%d pt", cp ? cp->size2 / 2 : 0);
@@ -3740,7 +3740,7 @@ static void handle_key(const input_key_event *ev)
                 return;
             case '>':
             case '.':
-                do_cmd(CMD_SLIDESIZE, 1);
+                do_cmd(CMD_SIZE, 1);
                 return;
             case '<':
             case ',':
