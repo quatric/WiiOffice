@@ -2887,6 +2887,21 @@ static void clear_what(int what)
     }
     ckpt();
     Sheet *sh = SH();
+    if (what == 3) { /* the comments on the selected cells */
+        int k = 0;
+        for (int j = 0; j < sh->nnotes; j++) {
+            int in = 0;
+            for (int i = 0; i <= nextra && !in; i++) {
+                int r1, r2, c1, c2;
+                range_at(i, &r1, &r2, &c1, &c2);
+                in = sh->notes[j].r >= r1 && sh->notes[j].r <= r2 && sh->notes[j].c >= c1 && sh->notes[j].c <= c2;
+            }
+            if (!in) sh->notes[k++] = sh->notes[j];
+        }
+        sh->nnotes = k;
+        book_touch();
+        return;
+    }
     for (int i = 0; i <= nextra; i++) {
         int r1, r2, c1, c2;
         range_at(i, &r1, &r2, &c1, &c2);
@@ -3097,6 +3112,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Contents", CMD_CLEARWHAT, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Formats", CMD_CLEARWHAT, 1, 0xFFFFFFFF, 0);
         ui_popup_add("Everything", CMD_CLEARWHAT, 2, 0xFFFFFFFF, 0);
+        ui_popup_add("Comments", CMD_CLEARWHAT, 3, 0xFFFFFFFF, 0);
         break;
     case CMD_CLEARWHAT:
         clear_what(arg);

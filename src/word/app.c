@@ -85,6 +85,7 @@ enum {
     CMD_COUNT,
     CMD_COMMENT,
     CMD_NEXTCOMMENT,
+    CMD_NOCOMMENTS,
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
     CMD_SPACING,
@@ -1014,6 +1015,21 @@ static void do_cmd(int cmd, int arg)
         osk_open(8, "Comment on this paragraph (empty removes it)", n ? doc_notes[n - 1] : "", 0);
         break;
     }
+    case CMD_NOCOMMENTS: {
+        int any = 0;
+        for (int i = 0; i < D.n && !any; i++)
+            any = D.p[i].note;
+        if (!any) {
+            set_toast("There are no comments.");
+            break;
+        }
+        ck(0);
+        for (int i = 0; i < D.n; i++)
+            D.p[i].note = 0;
+        doc_modified = 1;
+        set_toast("All comments deleted.");
+        break;
+    }
     case CMD_NEXTCOMMENT:
         for (int k = 1; k <= D.n; k++) {
             int i = (caret.p + k) % D.n;
@@ -1609,8 +1625,9 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 6;
         x0 = x;
-        if (btn(x, y, 74, 26, "Comment", 0, 11, D.p[caret.p].note != 0, 1)) do_cmd(CMD_COMMENT, 0);
-        if (btn(x, y + 28, 74, 26, "Next", 0, 11, 0, 1)) do_cmd(CMD_NEXTCOMMENT, 0);
+        if (btn(x, y, 74, 18, "Comment", 0, 11, D.p[caret.p].note != 0, 1)) do_cmd(CMD_COMMENT, 0);
+        if (btn(x, y + 19, 74, 18, "Next", 0, 11, 0, 1)) do_cmd(CMD_NEXTCOMMENT, 0);
+        if (btn(x, y + 38, 74, 18, "Delete All", 0, 11, 0, 1)) do_cmd(CMD_NOCOMMENTS, 0);
         x += 78;
         group_label(x0, x - x0, "Comments");
         vsep(x, y, 62);
