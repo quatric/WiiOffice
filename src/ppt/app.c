@@ -123,6 +123,7 @@ static struct {
     u8 start;
 } ink[INK_MAX];
 static int ink_n, ink_slide = -1, pen_on, pen_down, auto_on, auto_t;
+static int show_over; /* past the last slide, waiting to be closed */
 
 static int show_step, step_slide = -1, notes_on;
 static int sorter, help_open, help_page, help_frame;
@@ -539,6 +540,11 @@ static int steps_of(int i)
 /* one click forward or back in the show; hidden slides are passed over */
 static void show_next(void)
 {
+    if (show_over) {
+        show_over = 0;
+        showing = 0;
+        return;
+    }
     if (show_step < steps_of(show_idx)) {
         show_step++;
         return;
@@ -547,7 +553,7 @@ static void show_next(void)
     while (i < DK.n && DK.s[i]->hidden)
         i++;
     if (i >= DK.n) {
-        showing = 0;
+        show_over = 1;
         return;
     }
     show_idx = step_slide = i;
@@ -556,6 +562,10 @@ static void show_next(void)
 
 static void show_prev_step(void)
 {
+    if (show_over) { /* back to the last slide */
+        show_over = 0;
+        return;
+    }
     if (show_step > 0) {
         show_step--;
         return;
@@ -1174,6 +1184,7 @@ static void start_show(int from_start)
     show_prev = -1;
     show_num = show_blank = 0;
     pen_on = auto_on = ink_n = 0;
+    show_over = 0;
     ink_slide = -1;
     show_t = 0;
     step_slide = -1;
@@ -2660,8 +2671,8 @@ static void show_run(void)
         auto_t = 0;
         show_prev = show_idx;
         show_next();
-        if (!showing) { /* round again */
-            showing = 1;
+        if (show_over) { /* round again */
+            show_over = 0;
             show_idx = 0;
         }
         show_t = 0;
@@ -2669,6 +2680,11 @@ static void show_run(void)
     if (pen_on || auto_on) {
         const char *m = pen_on ? "Pen: hold A to draw, E erases" : "Auto";
         gfx_text(0, 11, m, 10, 16, RGB(230, 60, 60));
+    }
+    if (show_over) {
+        static const char *const end = "End of slide show. Press A or click to exit.";
+        gfx_rect(0, 0, W, H, RGB(0, 0, 0));
+        gfx_text(0, 16, end, (W - gfx_text_w(0, 16, end)) / 2, H / 2, RGB(200, 200, 200));
     }
     if (show_blank) gfx_rect(0, 0, W, H, show_blank == 1 ? RGB(0, 0, 0) : RGB(255, 255, 255));
     if (ui.cursor_on) { /* a laser pointer */
