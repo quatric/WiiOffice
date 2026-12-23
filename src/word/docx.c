@@ -835,6 +835,68 @@ static void lift_textboxes(char *x)
     }
 }
 
+/* the paragraphs of one footnote or endnote, with its number put at the front */
+static void copy_note(Buf *to, const char *notes, const char *tag, int id, int number)
+{
+    char open[24], close[24], mark[96];
+    snprintf(open, sizeof open, "<w:%s ", tag);
+    snprintf(close, sizeof close, "</w:%s>", tag);
+    for (const char *at = notes; at && (at = strstr(at, open)); at++) {
+        const char *body = strchr(at, '>'), *idat = strstr(at, "w:id=\""), *end = strstr(at, close);
+        if (!body || !idat || !end || idat > body || atoi(idat + 6) != id || body > end) continue;
+        body++;
+        const char *first = strstr(body, "<w:p"), *after = NULL;
+        while (first && first[4] != ' ' && first[4] != '>')
+            first = strstr(first + 4, "<w:p");
+        if (first && first < end) {
+            after = strchr(first, '>');
+            const char *props = strstr(first, "</w:pPr>"), *run = strstr(first, "<w:r>");
+            if (props && props < end && (!run || props < run)) after = props + 7;
+        }
+        if (!after || after >= end) return;
+        buf_put(to, body, after + 1 - body);
+        snprintf(mark, sizeof mark, "<w:r><w:t xml:space=\"preserve\">[%d] </w:t></w:r>", number);
+        buf_s(to, mark);
+        buf_put(to, after + 1, end - after - 1);
+        return;
+    }
+}
+
+/* Footnotes have no place of their own here: each is marked [1], [2]... where it was referred to, and
+ * their text follows the document. Returns the new XML, or the old if there were none. */
+static char *gather_notes(char *doc, const char *foot, const char *end_)
+{
+    Buf out = {0}, tail = {0};
+    int count = 0;
+    const char *from = doc;
+    for (;;) {
+        const char *f = strstr(from, "<w:footnoteReference "), *e = strstr(from, "<w:endnoteReference ");
+        const char *at = f && (!e || f < e) ? f : e;
+        const char *stop = at ? strchr(at, '>') : NULL, *idat = at ? strstr(at, "w:id=\"") : NULL;
+        if (!stop || !idat || idat > stop) break;
+        char mark[48];
+        snprintf(mark, sizeof mark, "<w:t>[%d]</w:t>", ++count);
+        buf_put(&out, from, at - from);
+        buf_s(&out, mark);
+        copy_note(&tail, at == f ? foot : end_, at == f ? "footnote" : "endnote", atoi(idat + 6), count);
+        from = stop + 1;
+    }
+    if (!count) return doc;
+    /* before the body's own section settings, which come last */
+    const char *last = NULL;
+    for (const char *q = from; (q = strstr(q, "<w:sectPr")); q++)
+        last = q;
+    if (!last || strstr(last, "</w:p>")) last = strstr(from, "</w:body>");
+    if (!last) last = from + strlen(from);
+    buf_put(&out, from, last - from);
+    if (tail.n) buf_put(&out, (char *)tail.b, tail.n);
+    buf_s(&out, last);
+    free(tail.b);
+    if (!out.b) return doc;
+    free(doc);
+    return (char *)out.b;
+}
+
 int docx_load(const char *path)
 {
     long zn;
@@ -845,6 +907,13 @@ int docx_load(const char *path)
     if (!xml) {
         free(z);
         return 0;
+    }
+    {
+        long fn = 0, en = 0;
+        u8 *foot = zip_extract(z, zn, "word/footnotes.xml", &fn), *end_ = zip_extract(z, zn, "word/endnotes.xml", &en);
+        xml = (u8 *)gather_notes((char *)xml, (const char *)foot, (const char *)end_);
+        free(foot);
+        free(end_);
     }
     lift_textboxes((char *)xml);
     xn = (long)strlen((char *)xml);
