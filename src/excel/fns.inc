@@ -250,6 +250,40 @@ static double log_choose(double n, double k)
     return lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1);
 }
 
+/* the part of a year from one date to a later one, counted the way the basis says (0 to 4) */
+static double year_frac(double from, double to, int basis)
+{
+    int y1, m1, d1, y2, m2, d2;
+    serial_ymd(from, &y1, &m1, &d1);
+    serial_ymd(to, &y2, &m2, &d2);
+    if (basis == 2 || basis == 3) return (to - from) / (basis == 2 ? 360 : 365);
+    if (basis == 0 || basis == 4) { /* months of 30 days */
+        if (basis == 0) {
+            int feb1 = m1 == 2 && ymd_serial(y1, 3, 1) - 1 == from;
+            if (feb1 && m2 == 2 && ymd_serial(y2, 3, 1) - 1 == to) d2 = 30;
+            if (feb1) d1 = 30;
+            if (d2 == 31 && d1 >= 30) d2 = 30;
+            if (d1 == 31) d1 = 30;
+        } else {
+            if (d1 == 31) d1 = 30;
+            if (d2 == 31) d2 = 30;
+        }
+        return ((y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1) / 360.0;
+    }
+    double year;
+    if (y1 == y2 || (y2 == y1 + 1 && (m2 < m1 || (m2 == m1 && d2 <= d1)))) {
+        year = 365; /* 366 when a 29 February falls within */
+        for (int y = y1; y <= y2; y++) {
+            if (!(y % 4 == 0 && (y % 100 || y % 400 == 0))) continue;
+            double leap = ymd_serial(y, 2, 29);
+            if (leap >= from && leap <= to) year = 366;
+        }
+        if (y1 == y2 && y1 % 4 == 0 && (y1 % 100 || y1 % 400 == 0)) year = 366;
+    } else
+        year = (ymd_serial(y2 + 1, 1, 1) - ymd_serial(y1, 1, 1)) / (y2 - y1 + 1);
+    return (to - from) / year;
+}
+
 static double payment(double r, double n, double pv, double fv)
 {
     double g = pow(1 + r, n);
@@ -1390,6 +1424,59 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         RET(cnt ? vnum(sum / cnt) : verr("#DIV/0!"));
     }
+    if (IS("DISC") || IS("PRICEDISC") || IS("YIELDDISC") || IS("INTRATE") || IS("RECEIVED") || IS("ACCRINTM")) {
+        WANT(IS("ACCRINTM") ? 3 : 4);
+        double from = floor(ARG(0)), to = floor(ARG(1)), x = ARG(2);
+        double y = IS("ACCRINTM") ? (n > 3 ? ARG(3) : 1000) : ARG(3);
+        int basis = n > 4 ? IARG(4) : 0;
+        if (e || from < 0 || to <= from || basis < 0 || basis > 4 || x <= 0 || y <= 0) RET(verr("#NUM!"));
+        double part = year_frac(from, to, basis);
+        if (IS("DISC")) NUMRET((y - x) / y / part);                 /* price, redemption */
+        if (IS("PRICEDISC")) NUMRET(y - x * y * part);              /* discount, redemption */
+        if (IS("YIELDDISC") || IS("INTRATE")) NUMRET((y - x) / x / part); /* paid, got back */
+        if (IS("ACCRINTM")) NUMRET(y * x * part);                   /* rate, par */
+        if (y * part >= 1) RET(verr("#NUM!"));
+        NUMRET(x / (1 - y * part)); /* RECEIVED: invested, discount */
+    }
+    if (IS("TBILLPRICE") || IS("TBILLYIELD") || IS("TBILLEQ")) {
+        WANT(3);
+        double from = floor(ARG(0)), to = floor(ARG(1)), x = ARG(2), days = to - from;
+        if (days <= 0 || days > 366 || x <= 0) RET(verr("#NUM!"));
+        if (IS("TBILLYIELD")) NUMRET((100 - x) / x * 360 / days);
+        double price = 1 - x * days / 360;
+        if (price <= 0) RET(verr("#NUM!"));
+        if (IS("TBILLPRICE")) NUMRET(100 * price);
+        if (days <= 182) NUMRET(365 * x / (360 - x * days));
+        double t = days / (days == 366 ? 366 : 365); /* past half a year the interest compounds once */
+        NUMRET((-2 * t + 2 * sqrt(t * t - (2 * t - 1) * (1 - 1 / price))) / (2 * t - 1));
+    }
+    if (IS("STDEVA") || IS("STDEVPA") || IS("VARA") || IS("VARPA")) { /* TRUE counts as 1 and text as 0 */
+        double sum = 0, squares = 0;
+        int cnt = 0;
+        for (int i = 0; i < n; i++) {
+            Rng g = {0};
+            int rows = 0, cols = 0;
+            if (a[i].t == V_RANGE) {
+                g = rng_stack[(int)a[i].n];
+                rows = g.r2 - g.r1;
+                cols = g.c2 - g.c1;
+            }
+            for (int r = 0; r <= rows && r < MAXR; r++)
+                for (int c = 0; c <= cols && c < MAXC; c++) {
+                    Val v = a[i].t == V_RANGE ? rng_at(a[i], r, c) : to_scalar(a[i]);
+                    if (v.t == V_EMPTY) continue;
+                    double x = v.t == V_NUM || v.t == V_BOOL ? v.n : 0;
+                    double was = cnt ? sum / cnt : 0; /* kept as a running mean and spread */
+                    sum += x;
+                    cnt++;
+                    squares += (x - was) * (x - sum / cnt);
+                }
+        }
+        int whole = strstr(name, "PA") != NULL;
+        if (cnt < (whole ? 1 : 2)) RET(verr("#DIV/0!"));
+        double var = squares / (whole ? cnt : cnt - 1);
+        NUMRET(name[0] == 'S' ? sqrt(var) : var);
+    }
     if (IS("SUBTOTAL")) {
         WANT(2);
         static const char *const what[11] = {"AVERAGE", "COUNT", "COUNTA", "MAX",  "MIN", "PRODUCT",
@@ -1697,35 +1784,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             double swap = from;
             from = to, to = swap;
         }
-        int y1, m1, d1, y2, m2, d2;
-        serial_ymd(from, &y1, &m1, &d1);
-        serial_ymd(to, &y2, &m2, &d2);
-        if (basis == 2 || basis == 3) RET(vnum((to - from) / (basis == 2 ? 360 : 365)));
-        if (basis == 0 || basis == 4) { /* months of 30 days */
-            if (basis == 0) {
-                int feb1 = m1 == 2 && ymd_serial(y1, 3, 1) - 1 == from;
-                if (feb1 && m2 == 2 && ymd_serial(y2, 3, 1) - 1 == to) d2 = 30;
-                if (feb1) d1 = 30;
-                if (d2 == 31 && d1 >= 30) d2 = 30;
-                if (d1 == 31) d1 = 30;
-            } else {
-                if (d1 == 31) d1 = 30;
-                if (d2 == 31) d2 = 30;
-            }
-            RET(vnum(((y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1) / 360.0));
-        }
-        double year;
-        if (y1 == y2 || (y2 == y1 + 1 && (m2 < m1 || (m2 == m1 && d2 <= d1)))) {
-            year = 365; /* 366 when a 29 February falls within */
-            for (int y = y1; y <= y2; y++) {
-                if (!(y % 4 == 0 && (y % 100 || y % 400 == 0))) continue;
-                double leap = ymd_serial(y, 2, 29);
-                if (leap >= from && leap <= to) year = 366;
-            }
-            if (y1 == y2 && y1 % 4 == 0 && (y1 % 100 || y1 % 400 == 0)) year = 366;
-        } else
-            year = (ymd_serial(y2 + 1, 1, 1) - ymd_serial(y1, 1, 1)) / (y2 - y1 + 1);
-        RET(vnum((to - from) / year));
+        RET(vnum(year_frac(from, to, basis)));
     }
     if (IS("XNPV") || IS("XIRR")) {
         int npv = IS("XNPV");
