@@ -280,6 +280,8 @@ static void sl_start(void *ud, const char *el0, const char **a)
         const char *x = attr(a, "cx"), *y = attr(a, "cy");
         if (x) o->w = emu_pt(x);
         if (y) o->h = emu_pt(y);
+    } else if (!strcmp(el, "outerShdw") && p->in_spPr) {
+        o->shadow = 1;
     } else if (!strcmp(el, "prstGeom") && p->in_spPr) {
         const char *g = attr(a, "prst");
         if (g && o->type != OB_LINE && o->type != OB_PIC && !o->ph) {
@@ -1146,6 +1148,11 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         put_fill(b, o->line);
         buf_s(b, "</a:ln>");
     }
+    if (o->shadow)
+        buf_s(
+            b,
+            "<a:effectLst><a:outerShdw blurRad=\"40000\" dist=\"63500\" dir=\"2700000\" algn=\"tl\" rotWithShape=\"0\">"
+            "<a:srgbClr val=\"000000\"><a:alpha val=\"40000\"/></a:srgbClr></a:outerShdw></a:effectLst>");
     buf_s(b, "</p:spPr>");
     put_text(b, o);
     buf_s(b, "</p:sp>");

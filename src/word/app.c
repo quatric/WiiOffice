@@ -528,6 +528,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+H", "Highlight"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
+    {"Ctrl+Shift+A", "All caps"},
     {"Ctrl+Space", "Clear formatting"},
     {"Ctrl+Shift+C / V", "Copy, paint format"},
     {"Ctrl+L / E / R / J", "Align / justify"},
@@ -1525,7 +1526,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                 Fmt f = fmt_of(p->f[i]);
                 float adv = p->t[i] == '\t'   ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
                             : p->t[i] == '\n' ? 0
-                                              : gfx_adv_em(fmt_face(f), p->t[i]) * fmt_pt(f);
+                                              : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * fmt_pt(f);
                 if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
                 px += adv * zoom;
                 c += adv;
@@ -1547,12 +1548,13 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         else if (cp == '\n')
             adv = 0;
         else
-            adv = gfx_adv_em(face, cp) * pt;
+            adv = gfx_adv_em(face, shown_char(cp, f)) * pt;
         if ((f.flags & F_HL) && cp != '\n' && !has_sel)
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, RGB(255, 240, 90));
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
             u32 col = f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
-            gfx_glyph(face, (int)(pt * zoom + 0.5f), cp, (float)(int)(pen + 0.5f), (float)(int)(by + 0.5f), col);
+            gfx_glyph(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
+                      (float)(int)(by + 0.5f), col);
         }
         if ((f.flags & F_U) && cp != '\n')
             gfx_rect(pen, base + 1.5f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
@@ -2063,7 +2065,10 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_REDO, 0);
             return;
         case 'a':
-            do_cmd(CMD_SELALL, 0);
+            if (shift)
+                do_cmd(CMD_FLAG, F_CAPS);
+            else
+                do_cmd(CMD_SELALL, 0);
             return;
         case 'l':
             do_cmd(CMD_ALIGN, AL_LEFT);

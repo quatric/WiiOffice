@@ -193,6 +193,12 @@ float para_indent(const Para *p)
     return (p->list ? 36.f : 0.f) + p->indent * 36.f;
 }
 
+static u32 up(u32 c);
+u32 shown_char(u32 c, Fmt f)
+{
+    return f.flags & F_CAPS ? up(c) : c;
+}
+
 static float adv_at(const Para *p, int i, float xcur)
 {
     u32 c = p->t[i];
@@ -202,7 +208,7 @@ static float adv_at(const Para *p, int i, float xcur)
         return next - xcur;
     }
     if (c == '\n') return 0;
-    return gfx_adv_em(fmt_face(f), c) * fmt_pt(f);
+    return gfx_adv_em(fmt_face(f), shown_char(c, f)) * fmt_pt(f);
 }
 
 /* the cells of a table row side by side, each wrapping in its own width */

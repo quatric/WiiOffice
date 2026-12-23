@@ -649,6 +649,11 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     u32 fc = hasfill ? rgba(theme_color(o->fill, 1)) : 0, lc = hasline ? rgba(theme_color(o->line, 0)) : 0;
     float lw = o->linew * k;
     if (lw < 1) lw = 1;
+    if (o->shadow && hasfill && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_TABLE) {
+        Obj cast = *o; /* the same outline, dark, a little down and right */
+        cast.shadow = 0, cast.np = 0, cast.line = COLOR_NONE, cast.fill = 0x101010;
+        obj_render(&cast, ox + 9 * k, oy + 9 * k, k, flags, 0, 0, 0);
+    }
     switch (o->type) {
     case OB_RECT:
     case OB_TEXT:

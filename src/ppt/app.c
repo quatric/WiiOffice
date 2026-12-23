@@ -51,6 +51,7 @@ enum {
     CMD_LINEMENU,
     CMD_LINE,
     CMD_LINEW,
+    CMD_SHADOW,
     CMD_FRONT,
     CMD_BACK,
     CMD_NEWMENU,
@@ -1225,6 +1226,13 @@ static void do_cmd(int cmd, int arg)
             deck_modified = 1;
         }
         break;
+    case CMD_SHADOW:
+        if (o && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_TABLE) {
+            ckpt();
+            o->shadow = !o->shadow;
+            if (o->shadow && o->fill == COLOR_NONE) ui_toast("A shadow shows once the shape has a fill.");
+        }
+        break;
     case CMD_LINEW:
         if (o && o->type != OB_PIC) {
             ckpt();
@@ -1632,7 +1640,8 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 28, 24, 24, "-", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, -1);
         gfx_text(0, 10, "Weight", x + 28, y + 44, C_TEXT);
         if (ui_btn(x + 80, y + 28, 24, 24, "+", 0, 13, 0, so != NULL)) do_cmd(CMD_LINEW, 1);
-        x += 122;
+        if (ui_btn(x + 122, y, 54, 24, "Shadow", 0, 10, so && so->shadow, so != NULL)) do_cmd(CMD_SHADOW, 0);
+        x += 180;
         ui_group_label(x0, x - x0, "Drawing");
         ui_vsep(x, y, 62);
         x += 4;

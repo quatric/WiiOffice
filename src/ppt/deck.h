@@ -42,6 +42,7 @@ typedef struct {
     u8 valign;
     u8 rows, cols; /* a table: one paragraph per cell, row by row */
     u8 anim;       /* in the show it appears on a click */
+    u8 shadow;     /* a filled shape casts one */
     u16 xid;       /* its id in the file that was loaded */
     SPara *p;
     int np, pcap;

@@ -113,6 +113,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     char t[256], u[256], o[256];
 #define IS(s)     (!strcasecmp(name, s))
 #define ARG(i)    ((i) < n ? as_num(to_scalar(a[i]), &e) : 0)
+#define IARG(i)   whole(ARG(i)) /* a count or index: a huge value must not overflow the cast */
 #define RET(v)    return (*out = (v), 1)
 #define NUMRET(x) RET(e ? verr("#VALUE!") : vnum(x))
 #define WANT(k)                                                                                                        \
@@ -259,7 +260,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     }
     if (IS("CHOOSE")) {
         WANT(2);
-        int k = (int)ARG(0);
+        int k = IARG(0);
         if (k < 1 || k >= n) RET(verr("#VALUE!"));
         RET(to_scalar(a[k]));
     }
@@ -297,7 +298,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("REPT")) {
         WANT(2);
         arg_text(a[0], t, sizeof t);
-        int k = (int)ARG(1), len = 0;
+        int k = IARG(1), len = 0;
         o[0] = 0;
         for (int i = 0; i < k && len + (int)strlen(t) < (int)sizeof o - 1; i++)
             len += snprintf(o + len, sizeof o - len, "%s", t);
@@ -307,7 +308,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         WANT(2);
         arg_text(a[0], t, sizeof t);
         arg_text(a[1], u, sizeof u);
-        int from = n > 2 ? (int)ARG(2) : 1, L = strlen(u), k = strlen(t);
+        int from = n > 2 ? IARG(2) : 1, L = strlen(u), k = strlen(t);
         for (int i = from < 1 ? L : from - 1; i + k <= L; i++)
             if (IS("FIND") ? !strncmp(u + i, t, k) : !strncasecmp(u + i, t, k)) RET(vnum(i + 1));
         RET(verr("#VALUE!"));
@@ -333,7 +334,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         WANT(4);
         arg_text(a[0], t, sizeof t);
         arg_text(a[3], u, sizeof u);
-        int at = (int)ARG(1) - 1, k = (int)ARG(2), L = strlen(t);
+        int at = IARG(1) - 1, k = IARG(2), L = strlen(t);
         if (at < 0 || k < 0) RET(verr("#VALUE!"));
         if (at > L) at = L;
         if (k > L - at) k = L - at;
@@ -352,7 +353,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     /* dates */
     if (IS("DATE")) {
         WANT(3);
-        NUMRET(ymd_serial((int)ARG(0), (int)ARG(1), (int)ARG(2)));
+        NUMRET(ymd_serial(IARG(0), IARG(1), IARG(2)));
     }
     if (IS("YEAR") || IS("MONTH") || IS("DAY") || IS("WEEKDAY")) {
         WANT(1);
@@ -371,7 +372,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("DAYS")) NUMRET(floor(ARG(0)) - floor(ARG(1)));
     if (IS("EDATE") || IS("EOMONTH")) {
         WANT(2);
-        int y, m, d, add = (int)ARG(1);
+        int y, m, d, add = IARG(1);
         serial_ymd(ARG(0), &y, &m, &d);
         double last = ymd_serial(y, m + add + 1, 1) - 1, same = ymd_serial(y, m + add, d);
         NUMRET(IS("EOMONTH") || same > last ? last : same);
@@ -399,7 +400,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         WANT(2);
         if (a[0].t != V_RANGE) RET(verr("#VALUE!"));
         Rng g = rng_stack[(int)a[0].n];
-        int r = (int)ARG(1), c = n > 2 ? (int)ARG(2) : 1;
+        int r = IARG(1), c = n > 2 ? IARG(2) : 1;
         if (n < 3 && g.r1 == g.r2) c = r, r = 1;
         if (r < 1 || c < 1 || g.r1 + r - 1 > g.r2 || g.c1 + c - 1 > g.c2) RET(verr("#REF!"));
         RET(cell_val_in(B.s[g.sheet], g.r1 + r - 1, g.c1 + c - 1));
@@ -409,7 +410,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (a[1].t != V_RANGE) RET(verr("#VALUE!"));
         Rng g = rng_stack[(int)a[1].n];
         Val key = to_scalar(a[0]);
-        int type = n > 2 ? (int)ARG(2) : 1, best = 0, col = g.c1 == g.c2;
+        int type = n > 2 ? IARG(2) : 1, best = 0, col = g.c1 == g.c2;
         int len = col ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1;
         for (int i = 0; i < len; i++) {
             Val v = cell_val_in(B.s[g.sheet], g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
@@ -425,7 +426,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (a[1].t != V_RANGE) RET(verr("#VALUE!"));
         Rng g = rng_stack[(int)a[1].n];
         Val key = to_scalar(a[0]);
-        int row = (int)ARG(2) - 1, exact = n > 3 && to_scalar(a[3]).n == 0, best = -1;
+        int row = IARG(2) - 1, exact = n > 3 && to_scalar(a[3]).n == 0, best = -1;
         if (row < 0 || g.r1 + row > g.r2) RET(verr("#REF!"));
         for (int c = g.c1; c <= g.c2 && c < MAXC; c++) {
             Val v = cell_val_in(B.s[g.sheet], g.r1, c);
@@ -605,7 +606,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         WANT(2);
         static const char *const what[11] = {"AVERAGE", "COUNT", "COUNTA", "MAX",  "MIN", "PRODUCT",
                                              "STDEV",   "",      "SUM",    "",     ""};
-        int k = (int)ARG(0) % 100;
+        int k = IARG(0) % 100;
         if (k < 1 || k > 11 || !what[k - 1][0]) RET(verr("#VALUE!"));
         RET(fn_agg(what[k - 1], a + 1, n - 1));
     }
@@ -613,7 +614,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("WEEKNUM")) {
         WANT(1);
         double s = floor(ARG(0));
-        int y, m, d, monday = n > 1 && (int)ARG(1) == 2;
+        int y, m, d, monday = n > 1 && IARG(1) == 2;
         if (e || s < 0) RET(verr("#VALUE!"));
         serial_ymd(s, &y, &m, &d);
         double jan1 = ymd_serial(y, 1, 1);
@@ -631,7 +632,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             for (;; s += step) {
                 int dow = (s + 6) % 7, holiday = 0;
                 for (int i = 0; i < off.n; i++)
-                    holiday |= (long)off.v[i] == s;
+                    holiday |= floor(off.v[i]) == (double)s;
                 if (dow != 0 && dow != 6 && !holiday) days++;
                 if (s == (long)to) break;
             }
@@ -642,7 +643,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             s += step;
             int dow = (s + 6) % 7, holiday = 0;
             for (int i = 0; i < off.n; i++)
-                holiday |= (long)off.v[i] == s;
+                holiday |= floor(off.v[i]) == (double)s;
             if (dow != 0 && dow != 6 && !holiday) want--;
         }
         free(off.v);
@@ -717,7 +718,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     /* other number bases */
     if (IS("ROMAN")) {
         WANT(1);
-        int x = (int)ARG(0);
+        int x = IARG(0);
         if (e || x < 0 || x > 3999) RET(verr("#VALUE!"));
         static const int val[13] = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
         static const char *const sym[13] = {"M",  "CM", "D",  "CD", "C",  "XC", "L",
@@ -739,7 +740,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         do
             rev[k++] = "0123456789ABCDEF"[v % base];
         while ((v /= base));
-        for (int pad = n > 1 ? (int)ARG(1) : 0; pad > k && len < 32; pad--)
+        for (int pad = n > 1 ? IARG(1) : 0; pad > k && len < 32; pad--)
             t[len++] = '0';
         while (k)
             t[len++] = rev[--k];

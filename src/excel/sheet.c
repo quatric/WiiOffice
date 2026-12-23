@@ -458,6 +458,11 @@ static int rng_sp;
 
 static Val eval_expr(Parser *p);
 static Val to_scalar(Val v);
+static int whole(double d)
+{
+    return d > 1e9 ? 1000000000 : d < -1e9 ? -1000000000 : d == d ? (int)d : 0;
+}
+
 static double as_num(Val v, int *err)
 {
     v = to_scalar(v);

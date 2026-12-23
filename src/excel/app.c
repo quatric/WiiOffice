@@ -47,6 +47,7 @@ enum {
     CMD_BOLD,
     CMD_ITALIC,
     CMD_UL,
+    CMD_STRIKE,
     CMD_FILL,
     CMD_FILLMENU,
     CMD_COLOR,
@@ -1828,6 +1829,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_ITALIC:
         apply_style(st_flag, 0, S_I);
         break;
+    case CMD_STRIKE:
+        apply_style(st_flag, 0, S_STRIKE);
+        break;
     case CMD_UL:
         apply_style(st_flag, 0, S_U);
         break;
@@ -2948,6 +2952,7 @@ static void draw_grid(void)
                     } else
                         gfx_text(face, fpx, t, cx, base, col);
                     if (st.flags & S_U) gfx_rect(cx, base + 1.5f, tw, 1, col);
+                    if (st.flags & S_STRIKE) gfx_rect(cx, base - rh(r) * 0.2f, tw, 1, col);
                     gfx_clip(gx0, gy0, gw, gh);
                 }
             }
@@ -3703,6 +3708,9 @@ static void handle_key(const input_key_event *ev)
             return;
         case 'i':
             do_cmd(CMD_ITALIC, 0);
+            return;
+        case '5':
+            do_cmd(CMD_STRIKE, 0);
             return;
         case 'u':
             do_cmd(CMD_UL, 0);

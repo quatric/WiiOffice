@@ -572,6 +572,11 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->rf.flags |= F_S;
             else
                 s->rf.flags &= ~F_S;
+        } else if (!strcmp(el, "w:caps")) {
+            if (onoff(a))
+                s->rf.flags |= F_CAPS;
+            else
+                s->rf.flags &= ~F_CAPS;
         } else if (!strcmp(el, "w:highlight")) {
             const char *v = attr(a, "w:val");
             if (v && strcmp(v, "none")) s->rf.flags |= F_HL;
@@ -835,6 +840,7 @@ static void put_rpr(Buf *b, Fmt f)
     buf_s(b, t);
     if (f.flags & F_B) buf_s(b, "<w:b/>");
     if (f.flags & F_I) buf_s(b, "<w:i/>");
+    if (f.flags & F_CAPS) buf_s(b, "<w:caps/>");
     if (f.flags & F_S) buf_s(b, "<w:strike/>");
     if (f.flags & F_U) buf_s(b, "<w:u w:val=\"single\"/>");
     if (f.flags & F_HL) buf_s(b, "<w:highlight w:val=\"yellow\"/>");
