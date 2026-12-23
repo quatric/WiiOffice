@@ -646,6 +646,8 @@ static const HelpRow help_rows[] = {
     {"Tab, in a formula", "Take the function suggested"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+5", "Strikethrough"},
+    {"Ctrl+Shift+& / _", "Outline border, none"},
+    {"Alt+F1", "Chart the selection"},
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
     {"Ctrl+;", "Today's date"},
@@ -6029,6 +6031,12 @@ static void handle_key(const input_key_event *ev)
         case '"':
             do_cmd(CMD_COPYVALUP, 0);
             return;
+        case '&':
+            do_cmd(CMD_BORDERSET, 2); /* outline */
+            return;
+        case '_':
+            do_cmd(CMD_BORDERSET, 0);
+            return;
         case '*':
             do_cmd(CMD_REGION, 0);
             return;
@@ -6255,6 +6263,7 @@ static void handle_key(const input_key_event *ev)
         ui_popup_close();
         return;
     case 0x3A:
+        if (ev->mods & INPUT_MOD_ALT) break; /* Alt+F1 is the chart, below */
         do_cmd(CMD_HELP, 0);
         return;
     case 0x3E:
@@ -6269,6 +6278,10 @@ static void handle_key(const input_key_event *ev)
     }
     if (ev->ch == ' ' && shift) {
         do_cmd(CMD_SELROW, 0);
+        return;
+    }
+    if (ev->code == 0x3A && (ev->mods & INPUT_MOD_ALT)) { /* Alt+F1: a column chart of the selection */
+        do_cmd(CMD_CHART, 0);
         return;
     }
     if (ev->ch == '=' && (ev->mods & INPUT_MOD_ALT)) {
