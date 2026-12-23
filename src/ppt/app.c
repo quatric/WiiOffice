@@ -2177,6 +2177,8 @@ static void do_cmd(int cmd, int arg)
         if (grouped()) {
             ui_popup_add("Space out across", CMD_PLACE, 6, 0xFFFFFFFF, 0);
             ui_popup_add("Space out down", CMD_PLACE, 7, 0xFFFFFFFF, 0);
+            ui_popup_add("Same width", CMD_PLACE, 8, 0xFFFFFFFF, 0);
+            ui_popup_add("Same height", CMD_PLACE, 9, 0xFFFFFFFF, 0);
         }
         break;
     }
@@ -2184,7 +2186,16 @@ static void do_cmd(int cmd, int arg)
         if (o) {
             ckpt();
             o = SO();
-            if (arg >= 6) {
+            if (arg >= 8) { /* as wide or as high as the one with the handles; lines keep their direction */
+                for (int i = 0; i < CS()->n; i++) {
+                    Obj *q = &CS()->o[i];
+                    if (!chosen(i) || q == o) continue;
+                    if (arg == 8)
+                        q->w = q->w < 0 ? -fabsf(o->w) : fabsf(o->w);
+                    else
+                        q->h = q->h < 0 ? -fabsf(o->h) : fabsf(o->h);
+                }
+            } else if (arg >= 6) {
                 if (!space_out(arg == 7)) ui_toast("Select three or more objects first.");
             } else if (grouped())
                 line_up(arg);
