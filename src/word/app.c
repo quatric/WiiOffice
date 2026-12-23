@@ -491,6 +491,25 @@ static void add_picture(int i)
 /* a finished word gets tidied, as the space or full stop after it is typed */
 static void typed(u32 c)
 {
+    if (autocorrect && c == ' ' && !ed_has_sel()) { /* "- ", "* " or "1. " opening a paragraph starts a list */
+        const Para *p = &D.p[caret.p];
+        const u32 *t = p->t;
+        int kind = 0;
+        if (!p->list && !p->tbl && !p->pic) {
+            if (caret.i == 1 && (t[0] == '-' || t[0] == '*'))
+                kind = 1;
+            else if (caret.i == 2 && t[0] == '1' && (t[1] == '.' || t[1] == ')'))
+                kind = 2;
+        }
+        if (kind) {
+            ed_insert_cp(c);
+            ck(0); /* so that Undo gives back what was typed */
+            anchor = (Pos){caret.p, 0};
+            ed_delete_sel();
+            ed_list(kind);
+            return;
+        }
+    }
     if (autocorrect && (c == '"' || c == '\'')) { /* curled to open or to close, by what is before it */
         Pos a, b;
         ed_sel_range(&a, &b);
