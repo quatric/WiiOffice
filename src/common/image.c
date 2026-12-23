@@ -93,6 +93,39 @@ static u8 *decode_jpeg(const u8 *data, long n, int *w, int *h)
     return out;
 }
 
+/* which way up a camera says its photograph goes: the Exif orientation, 1 (as stored) to 8 */
+static int turn_of(const u8 *d, long n)
+{
+    if (n < 20 || d[0] != 0xFF || d[1] != 0xD8) return 1;
+    for (long at = 2; at + 10 < n && d[at] == 0xFF && d[at + 1] != 0xDA;) {
+        long len = (d[at + 2] << 8) | d[at + 3];
+        if (len < 2 || at + 2 + len > n) break;
+        if (d[at + 1] == 0xE1 && len >= 16 && !memcmp(d + at + 4, "Exif\0\0", 6)) {
+            const u8 *t = d + at + 10; /* a TIFF file of its own, in either byte order */
+            long size = len - 8;
+            int little = t[0] == 'I';
+#define TWO(i)  (little ? t[i] | (t[(i) + 1] << 8) : (t[i] << 8) | t[(i) + 1])
+#define FOUR(i) (little ? TWO(i) | ((long)TWO((i) + 2) << 16) : ((long)TWO(i) << 16) | TWO((i) + 2))
+            long ifd = FOUR(4);
+            if (ifd < 8 || ifd > size - 2) break;
+            int count = TWO(ifd);
+            for (int i = 0; i < count; i++) {
+                long e = ifd + 2 + i * 12L;
+                if (e + 12 > size) break;
+                if (TWO(e) == 0x112) {
+                    int v = TWO(e + 8);
+                    return v >= 1 && v <= 8 ? v : 1;
+                }
+            }
+#undef TWO
+#undef FOUR
+            break;
+        }
+        at += 2 + len;
+    }
+    return 1;
+}
+
 static Pic *pic_of(const u8 *data, long n)
 {
     if (!data || n < 8) return NULL;
@@ -117,18 +150,44 @@ static Pic *pic_of(const u8 *data, long n)
     int W = 0, H = 0;
     u8 *px = data[0] == 0x89 ? decode_png(data, n, &W, &H) : data[0] == 0xFF ? decode_jpeg(data, n, &W, &H) : NULL;
     if (!px) return old; /* kept with no texture, so it is not tried again every frame */
-    old->w = W;
-    old->h = H;
+    int turn = turn_of(data, n);
+    int dw = turn >= 5 ? H : W, dh = turn >= 5 ? W : H; /* the size it is shown at */
+    old->w = dw;
+    old->h = dh;
     float k = 1;
-    if (W > MAXT) k = (float)MAXT / W;
-    if (H * k > MAXT) k = (float)MAXT / H;
-    int tw = ((int)(W * k) + 3) & ~3, th = ((int)(H * k) + 3) & ~3;
+    if (dw > MAXT) k = (float)MAXT / dw;
+    if (dh * k > MAXT) k = (float)MAXT / dh;
+    int tw = ((int)(dw * k) + 3) & ~3, th = ((int)(dh * k) + 3) & ~3;
     old->tex = GRRLIB_CreateEmptyTexture(tw, th);
     if (old->tex && old->tex->data) {
         for (int y = 0; y < th; y++) {
-            const u8 *row = px + (size_t)(y * H / th) * W * 4;
+            int v = y * dh / th;
             for (int x = 0; x < tw; x++) {
-                const u8 *s = row + (x * W / tw) * 4;
+                int u = x * dw / tw, sx = u, sy = v;
+                switch (turn) { /* where that point is in the picture as stored */
+                case 2:
+                    sx = W - 1 - u;
+                    break;
+                case 3:
+                    sx = W - 1 - u, sy = H - 1 - v;
+                    break;
+                case 4:
+                    sy = H - 1 - v;
+                    break;
+                case 5:
+                    sx = v, sy = u;
+                    break;
+                case 6:
+                    sx = v, sy = H - 1 - u;
+                    break;
+                case 7:
+                    sx = W - 1 - v, sy = H - 1 - u;
+                    break;
+                case 8:
+                    sx = W - 1 - v, sy = u;
+                    break;
+                }
+                const u8 *s = px + ((size_t)sy * W + sx) * 4;
                 GRRLIB_SetPixelTotexImg(x, y, old->tex,
                                         ((u32)s[0] << 24) | ((u32)s[1] << 16) | ((u32)s[2] << 8) | s[3]);
             }
