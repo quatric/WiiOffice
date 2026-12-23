@@ -137,6 +137,7 @@ enum {
     CMD_TABLEDEL,
     CMD_PAGESIZE,
     CMD_ORIENT,
+    CMD_COLUMNS,
     CMD_ZOOM,
     CMD_FIT,
     CMD_TYPE,
@@ -466,7 +467,7 @@ static void add_picture(int i)
         set_toast("This document has all the pictures it can hold.");
         return;
     }
-    float wide = (PG.w - PG.ml - PG.mr) * 0.75f, k = w > wide ? wide / w : 1;
+    float wide = col_width() * 0.75f, k = w > wide ? wide / w : 1;
     ck(0);
     ed_insert_pic(pic, w * k, h * k);
     want_scroll = 1;
@@ -1126,6 +1127,13 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         if ((arg == 1) != (PG.w > PG.h)) ed_set_page(PG.h, PG.w);
         break;
+    case CMD_COLUMNS:
+        ck(0);
+        PG.two = !PG.two;
+        for (int k = 0; k < D.n; k++)
+            D.p[k].dirty = 1;
+        doc_modified = 1;
+        break;
     case CMD_ZOOM:
         set_zoom(arg / 100.0f * 1.3333f);
         break;
@@ -1467,6 +1475,12 @@ static void ribbon_draw(void)
         x += 84;
         group_label(x0, x - x0, "Orientation");
         vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (btn(x, y, 56, 52, "Two", 0, 11, PG.two, 1)) do_cmd(CMD_COLUMNS, 0);
+        x += 60;
+        group_label(x0, x - x0, "Columns");
+        vsep(x, y, 62);
         x += 6;
         x0 = x;
         static const char *sp[3] = {"No space", "Normal", "Open"};
@@ -1668,7 +1682,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     float xcur = 0, pen = x0;
     if (p->shade) {
         float in = p->indent * 36 * zoom;
-        gfx_rect(plx + PG.ml * zoom + in, y, (PG.w - PG.ml - PG.mr) * zoom - in, l->h * zoom + 0.5f,
+        gfx_rect(plx + (PG.ml + l->cx0) * zoom + in, y, col_width() * zoom - in, l->h * zoom + 0.5f,
                  ((p->shade & 0xFFFFFF) << 8) | 255);
     }
     /* selection background first */
@@ -1746,7 +1760,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         int face = fmt_face(f);
         float pt = f.size2 / 2.0f;
         int px = (int)(pt * zoom + 0.5f);
-        float bx = plx + (PG.ml + 18) * zoom - 0;
+        float bx = plx + (PG.ml + l->cx0 + 18) * zoom;
         bx += p->indent * 36 * zoom; /* the mark moves in with its level */
         if (p->list == 1) {
             static const u32 dot[3] = {0x2022, 0x25E6, 0x25AA};
@@ -1806,14 +1820,17 @@ static void doc_draw(void)
     ed_sel_range(&sa, &sb);
     /* first visible paragraph */
     Pos first = view_to_pos(0, (scroll_y - 10) / zoom);
-    int p0 = first.p > 0 ? first.p - 1 : 0;
+    int p0 = first.p > 0 && !PG.two ? first.p - 1 : 0; /* columns are not in order down the screen */
     for (int pi = p0; pi < D.n; pi++) {
         Para *p = &D.p[pi];
         if (!p->nln) continue;
-        if (sy(p->ln[0].absy) > vy + vh) break;
+        float on_page = PG.two ? floorf(p->ln[0].absy / (PG.h + PAGE_GAP)) * (PG.h + PAGE_GAP) : p->ln[0].absy;
+        if (sy(on_page) > vy + vh) break;
+        const Ln *end = &p->ln[p->nln - 1];
+        if (PG.two && sy(end->absy + end->h) < vy && sy(p->ln[0].absy + p->ln[0].h) < vy) continue;
         if (p->tbl) {
             float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
-            float left = pl + PG.ml * zoom, cw = (PG.w - PG.ml - PG.mr) / p->tbl * zoom;
+            float left = pl + (PG.ml + p->ln[0].cx0) * zoom, cw = col_width() / p->tbl * zoom;
             gfx_rect(left, top, cw * p->tbl, 2, RGB(110, 110, 110));
             gfx_rect(left, top + high, cw * p->tbl, 2, RGB(110, 110, 110));
             for (int k = 0; k <= p->tbl; k++)
@@ -1823,7 +1840,7 @@ static void doc_draw(void)
             draw_line(pi, p, li, pl, sa, sb, has_sel);
         if (p->hr) {
             const Ln *last = &p->ln[p->nln - 1];
-            gfx_rect(pl + PG.ml * zoom, sy(last->absy + last->h) + 2, (PG.w - PG.ml - PG.mr) * zoom, 2,
+            gfx_rect(pl + (PG.ml + last->cx0) * zoom, sy(last->absy + last->h) + 2, col_width() * zoom, 2,
                      RGB(90, 90, 90));
         }
     }

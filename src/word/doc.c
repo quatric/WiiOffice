@@ -313,7 +313,7 @@ static void table_break(Para *p, float avail)
 
 static void para_break(Para *p)
 {
-    float avail = PG.w - PG.ml - PG.mr - para_indent(p);
+    float avail = col_width() - para_indent(p);
     if (avail < 20) avail = 20;
     p->nln = 0;
     if (p->tbl) {
@@ -425,31 +425,38 @@ void doc_layout(void)
 {
     float contentH = PG.h - PG.mt - PG.mb;
     float y = 0;
-    int page = 0;
+    int page = 0, column = 0;
+    float across = col_width() + COL_GAP;
+#define NEXT_COLUMN()                                                                                                  \
+    do {                                                                                                               \
+        if (PG.two && !column)                                                                                         \
+            column = 1;                                                                                                \
+        else                                                                                                           \
+            page++, column = 0;                                                                                        \
+        y = 0;                                                                                                         \
+    } while (0)
     for (int pi = 0; pi < D.n; pi++) {
         Para *p = &D.p[pi];
         if (p->dirty || !p->nln) para_break(p);
-        if (p->pagebreak && y > 0) {
+        if (p->pagebreak && (y > 0 || column)) {
             page++;
             y = 0;
+            column = 0;
         }
         if (p->tbl) { /* a row stays on one page */
-            if (y + p->rowh > contentH + 0.01f && y > 0) {
-                page++;
-                y = 0;
-            }
-            for (int li = 0; li < p->nln; li++)
+            if (y + p->rowh > contentH + 0.01f && y > 0) NEXT_COLUMN();
+            for (int li = 0; li < p->nln; li++) {
                 p->ln[li].absy = page * (PG.h + PAGE_GAP) + PG.mt + y + p->ln[li].yoff;
+                p->ln[li].cx0 = column * across;
+            }
             y += p->rowh;
             continue;
         }
         if (y > 0) y += p->before;
         for (int li = 0; li < p->nln; li++) {
             Ln *l = &p->ln[li];
-            if (y + l->h > contentH + 0.01f && y > 0) {
-                page++;
-                y = 0;
-            }
+            if (y + l->h > contentH + 0.01f && y > 0) NEXT_COLUMN();
+            l->cx0 = column * across;
             l->absy = page * (PG.h + PAGE_GAP) + PG.mt + y;
             y += l->h;
         }
@@ -457,6 +464,7 @@ void doc_layout(void)
     }
     doc_pages = page + 1;
     doc_height = doc_pages * (PG.h + PAGE_GAP);
+#undef NEXT_COLUMN
 }
 
 float line_x_at(const Para *p, const Ln *l, int idx)
@@ -464,7 +472,7 @@ float line_x_at(const Para *p, const Ln *l, int idx)
     float x = 0;
     for (int k = l->start; k < idx && k < l->end; k++)
         x += adv_at(p, k, x);
-    return PG.ml + para_indent(p) + l->x + x;
+    return PG.ml + l->cx0 + para_indent(p) + l->x + x;
 }
 
 /* a list item's place among its neighbours on the same level; deeper ones do not count or interrupt */
@@ -503,6 +511,21 @@ int pos_to_view(Pos pos, float *x, float *absy, float *h)
     return 1;
 }
 
+/* the line under a point when the page has two columns: lines run down one, then the other */
+static int two_col_hit(float x, float absy, int *pi, int *li)
+{
+    float step = PG.h + PAGE_GAP;
+    int want = (int)floorf(absy / step) * 2 + (x > PG.ml + col_width() + COL_GAP / 2);
+    int found = 0;
+    for (int i = 0; i < D.n; i++)
+        for (int k = 0; k < D.p[i].nln; k++) {
+            const Ln *l = &D.p[i].ln[k];
+            int at = (int)floorf(l->absy / step) * 2 + (l->cx0 > 0);
+            if (at < want || (at == want && l->absy <= absy) || !found) *pi = i, *li = k, found = 1;
+        }
+    return found;
+}
+
 Pos view_to_pos(float x, float absy)
 {
     Pos r = {0, 0};
@@ -516,12 +539,14 @@ Pos view_to_pos(float x, float absy)
         else
             hi = mid - 1;
     }
+    int hit_li = 0;
+    if (PG.two && !two_col_hit(x, absy, &lo, &hit_li)) return r;
     Para *p = &D.p[lo];
     if (!p->nln) return r;
     int li = 0;
     if (p->tbl) {
-        float cw = (PG.w - PG.ml - PG.mr) / p->tbl;
-        int col = (int)((x - PG.ml) / cw);
+        float cw = col_width() / p->tbl;
+        int col = (int)((x - PG.ml - p->ln[0].cx0) / cw);
         col = col < 0 ? 0 : col >= p->tbl ? p->tbl - 1 : col;
         li = p->nln - 1;
         for (int i = 0, found = 0; i < p->nln; i++)
@@ -529,12 +554,13 @@ Pos view_to_pos(float x, float absy)
     } else
         for (int i = 0; i < p->nln; i++)
             if (p->ln[i].absy <= absy) li = i;
+    if (PG.two && !p->tbl) li = hit_li;
     Ln *l = &p->ln[li];
-    float cx = PG.ml + para_indent(p) + l->x;
+    float cx = PG.ml + l->cx0 + para_indent(p) + l->x;
     int idx = l->start;
     for (; idx < l->end; idx++) {
         if (p->t[idx] == '\n') break;
-        float a = adv_at(p, idx, cx - PG.ml - para_indent(p) - l->x);
+        float a = adv_at(p, idx, cx - PG.ml - l->cx0 - para_indent(p) - l->x);
         if (x < cx + a / 2) break;
         cx += a;
     }
@@ -990,8 +1016,8 @@ void ed_move(int dir, int extend)
     case MV_UP:
     case MV_DOWN: {
         if (!pos_to_view(caret, &x, &y, &h)) break;
-        if (goalx < 0) goalx = x;
         int li = find_ln(p, caret.i);
+        if (goalx < 0) goalx = x - p->ln[li].cx0; /* measured within the column */
         int tp = caret.p, tli = li;
         if (dir == MV_UP) {
             if (li > 0)
@@ -1016,7 +1042,7 @@ void ed_move(int dir, int extend)
         }
         if (tli >= 0 && tli < D.p[tp].nln) {
             Ln *tl = &D.p[tp].ln[tli];
-            caret = view_to_pos(goalx, tl->absy + tl->h * 0.5f);
+            caret = view_to_pos(goalx + tl->cx0, tl->absy + tl->h * 0.5f);
         }
         keepgoal = 1;
         break;

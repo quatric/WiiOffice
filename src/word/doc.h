@@ -23,6 +23,7 @@ typedef struct {
     float w, h, asc, x, absy;
     float yoff; /* in a table row, how far below the row's top */
     u8 col;     /* and which cell the line is in */
+    float cx0;  /* how far right its column of the page starts; 0 in the first */
 
 } Ln;
 
@@ -65,9 +66,11 @@ typedef struct {
     u32 bg;          /* page colour 0xRRGGBB with the top byte set; 0 is white */
     int border;      /* a box around every page */
     char footer[80]; /* text centred at the foot of every page */
+    int two;         /* the text runs in two columns */
 } Page;
 
 #define PAGE_GAP  14.0f
+#define COL_GAP   24.0f
 #define LINE_MULT 1.08f
 
 extern Doc D;
@@ -78,6 +81,12 @@ extern int doc_modified;
 extern int doc_pages;
 extern float doc_height; /* total scrollable height in points */
 
+/* the width text is set to: the page between its margins, or one of its two columns */
+static inline float col_width(void)
+{
+    float w = PG.w - PG.ml - PG.mr;
+    return PG.two ? (w - COL_GAP) / 2 : w;
+}
 Fmt fmt_default(void);
 u16 fmt_intern(Fmt f);
 Fmt fmt_of(u16 id);
