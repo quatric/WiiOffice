@@ -564,6 +564,10 @@ Pos view_to_pos(float x, float absy)
         if (x < cx + a / 2) break;
         cx += a;
     }
+    /* past the end of a wrapped line: that position is the next line's start, so stop a letter short */
+    if (li + 1 < p->nln && idx == l->end && idx > l->start && p->ln[li + 1].start == idx && p->t[idx - 1] != '\n' &&
+        (!p->tbl || p->ln[li + 1].col == l->col))
+        idx--;
     r.p = lo;
     r.i = idx;
     return r;
@@ -1102,7 +1106,10 @@ void ed_move(int dir, int extend)
             break;
         }
         caret.i = p->ln[li].end;
-        if (li < p->nln - 1 && caret.i > 0 && caret.i <= p->len && p->t[caret.i - 1] == ' ') caret.i--;
+        /* the end of a wrapped line is the next one's start, so stop a letter (usually the space) short */
+        if (li + 1 < p->nln && caret.i > p->ln[li].start && p->ln[li + 1].start == caret.i &&
+            p->t[caret.i - 1] != '\n' && (!p->tbl || p->ln[li + 1].col == p->ln[li].col))
+            caret.i--;
         if (caret.i > 0 && p->t[caret.i - 1] == '\n') caret.i--;
         break;
     }
