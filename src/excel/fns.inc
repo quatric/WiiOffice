@@ -225,6 +225,106 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             r *= i;
         NUMRET(r);
     }
+    if (IS("NORM.DIST") || IS("NORMDIST") || IS("NORM.S.DIST") || IS("NORMSDIST")) {
+        int std = IS("NORM.S.DIST") || IS("NORMSDIST");
+        WANT(IS("NORMSDIST") ? 1 : std ? 2 : 4);
+        double x = ARG(0), mean = std ? 0 : ARG(1), sd = std ? 1 : ARG(2);
+        double cum = IS("NORMSDIST") ? 1 : ARG(std ? 1 : 3);
+        if (sd <= 0) RET(verr("#NUM!"));
+        double z = (x - mean) / sd;
+        NUMRET(cum ? 0.5 * erfc(-z / sqrt(2.0)) : exp(-z * z / 2) / (sd * sqrt(2 * M_PI)));
+    }
+    if (IS("NORM.INV") || IS("NORMINV") || IS("NORM.S.INV") || IS("NORMSINV")) {
+        int std = IS("NORM.S.INV") || IS("NORMSINV");
+        WANT(std ? 1 : 3);
+        double p = ARG(0), mean = std ? 0 : ARG(1), sd = std ? 1 : ARG(2);
+        if (p <= 0 || p >= 1 || sd <= 0) RET(verr("#NUM!"));
+        double lo = -40, hi = 40; /* halve until the area to the left is p */
+        for (int i = 0; i < 80; i++) {
+            double mid = (lo + hi) / 2;
+            if (0.5 * erfc(-mid / sqrt(2.0)) < p)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        NUMRET(mean + sd * (lo + hi) / 2);
+    }
+    if (IS("STANDARDIZE")) {
+        WANT(3);
+        double sd = ARG(2);
+        if (sd <= 0) RET(verr("#NUM!"));
+        NUMRET((ARG(0) - ARG(1)) / sd);
+    }
+    if (IS("BINOM.DIST") || IS("BINOMDIST")) {
+        WANT(4);
+        double k = floor(ARG(0)), tries = floor(ARG(1)), p = ARG(2), cum = ARG(3), sum = 0;
+        if (k < 0 || k > tries || tries > 100000 || p < 0 || p > 1) RET(verr("#NUM!"));
+        for (int i = cum ? 0 : (int)k; i <= (int)k; i++) {
+            if (p == 0 || p == 1)
+                sum += i == (p ? (int)tries : 0);
+            else
+                sum += exp(lgamma(tries + 1) - lgamma(i + 1.0) - lgamma(tries - i + 1) + i * log(p) +
+                           (tries - i) * log(1 - p));
+        }
+        NUMRET(sum);
+    }
+    if (IS("POISSON.DIST") || IS("POISSON")) {
+        WANT(3);
+        double k = floor(ARG(0)), mean = ARG(1), cum = ARG(2), sum = 0;
+        if (k < 0 || k > 100000 || mean < 0) RET(verr("#NUM!"));
+        for (int i = cum ? 0 : (int)k; i <= (int)k; i++)
+            sum += mean == 0 ? i == 0 : exp(i * log(mean) - mean - lgamma(i + 1.0));
+        NUMRET(sum);
+    }
+    if (IS("ERF") || IS("ERFC")) {
+        WANT(1);
+        NUMRET(IS("ERF") ? erf(ARG(0)) : erfc(ARG(0)));
+    }
+    if (IS("GAMMA") || IS("GAMMALN")) {
+        WANT(1);
+        double x = ARG(0);
+        if (IS("GAMMALN") ? x <= 0 : (x <= 0 && x == floor(x)) || x > 171) RET(verr("#NUM!"));
+        NUMRET(IS("GAMMALN") ? lgamma(x) : tgamma(x));
+    }
+    if (IS("FISHER") || IS("FISHERINV")) {
+        WANT(1);
+        double x = ARG(0);
+        if (IS("FISHER") && (x <= -1 || x >= 1)) RET(verr("#NUM!"));
+        NUMRET(IS("FISHER") ? 0.5 * log((1 + x) / (1 - x)) : tanh(x));
+    }
+    if (IS("FACTDOUBLE")) {
+        WANT(1);
+        double x = floor(ARG(0)), r = 1;
+        if (x < -1 || x > 300) RET(verr("#NUM!"));
+        for (int i = (int)x; i > 1; i -= 2)
+            r *= i;
+        NUMRET(r);
+    }
+    if (IS("DELTA") || IS("GESTEP")) {
+        WANT(1);
+        double x = ARG(0), y = ARG(1);
+        NUMRET(IS("DELTA") ? x == y : x >= y);
+    }
+    if (IS("BITAND") || IS("BITOR") || IS("BITXOR") || IS("BITLSHIFT") || IS("BITRSHIFT")) {
+        WANT(2);
+        double x = ARG(0), y = ARG(1), most = 281474976710655.0; /* 48 bits */
+        if (x < 0 || x > most || x != floor(x) || y != floor(y)) RET(verr("#NUM!"));
+        if (IS("BITLSHIFT") || IS("BITRSHIFT")) {
+            if (fabs(y) > 53) RET(verr("#NUM!"));
+            double r = floor(ldexp(x, IS("BITLSHIFT") ? (int)y : -(int)y));
+            if (r > most) RET(verr("#NUM!"));
+            NUMRET(r);
+        }
+        if (y < 0 || y > most) RET(verr("#NUM!"));
+        unsigned long long p = (unsigned long long)x, q = (unsigned long long)y;
+        NUMRET((double)(IS("BITAND") ? p & q : IS("BITOR") ? p | q : p ^ q));
+    }
+    if (IS("SYD")) {
+        WANT(4);
+        double cost = ARG(0), left = ARG(1), life = ARG(2), per = ARG(3);
+        if (life <= 0 || per < 1 || per > life) RET(verr("#NUM!"));
+        NUMRET((cost - left) * (life - per + 1) * 2 / (life * (life + 1)));
+    }
     if (IS("COMBIN") || IS("PERMUT")) {
         double N = floor(ARG(0)), k = floor(ARG(1)), r = 1;
         if (N < 0 || k < 0 || k > N || N > 1000) RET(verr("#NUM!"));
