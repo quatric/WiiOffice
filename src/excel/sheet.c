@@ -1806,6 +1806,18 @@ static Val fn_stats_list(const char *name, Val *a, int n)
 static Val fn_matrix(const char *name, Val *a, int n)
 {
     int e = 0;
+    if (!strcasecmp(name, "RANDARRAY")) { /* rows, columns, lowest, highest, whole numbers only */
+        int rows = n > 0 ? whole(as_num(a[0], &e)) : 1, cols = n > 1 ? whole(as_num(a[1], &e)) : 1;
+        double lo = n > 2 ? as_num(a[2], &e) : 0, hi = n > 3 ? as_num(a[3], &e) : 1;
+        int round = n > 4 && as_num(a[4], &e) != 0;
+        if (e || hi < lo || !list_fits(rows, cols)) return verr("#VALUE!");
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++) {
+                double u = rand() / (RAND_MAX + 1.0);
+                list_put(r, c, round ? ceil(lo) + floor(u * (floor(hi) - ceil(lo) + 1)) : lo + u * (hi - lo), NULL);
+            }
+        return list_done(rows, cols);
+    }
     if (!strcasecmp(name, "MUNIT") || !strcasecmp(name, "SEQUENCE")) {
         int unit = !strcasecmp(name, "MUNIT");
         if (n < 1) return verr("#N/A");
@@ -2701,7 +2713,7 @@ static Val call_fn(const char *name, Val *a, int n)
         return sh->cells[best][g.c1 + col] ? cell_val_in(sh, best, g.c1 + col) : (Val){V_EMPTY};
     }
     if (!strcasecmp(name, "TRANSPOSE") || !strcasecmp(name, "MMULT") || !strcasecmp(name, "MINVERSE") ||
-        !strcasecmp(name, "MUNIT") || !strcasecmp(name, "SEQUENCE"))
+        !strcasecmp(name, "MUNIT") || !strcasecmp(name, "SEQUENCE") || !strcasecmp(name, "RANDARRAY"))
         return fn_matrix(name, a, n);
     if (!strcasecmp(name, "FILTER") || !strcasecmp(name, "SORT") || !strcasecmp(name, "UNIQUE"))
         return fn_rows(name, a, n);

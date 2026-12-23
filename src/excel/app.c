@@ -1358,6 +1358,7 @@ static const char *ac_rest(void)
 
 /* every function, the everyday ones first: the first that starts with what was typed is offered */
 static const char *const fn_names[] = {"BINOM.INV",
+                                       "CELL",
                                        "COUPDAYBS",
                                        "COUPDAYS",
                                        "COUPDAYSNC",
@@ -1377,6 +1378,8 @@ static const char *const fn_names[] = {"BINOM.INV",
                                        "PERCENTILE.EXC",
                                        "PRICE",
                                        "QUARTILE.EXC",
+                                       "RANDARRAY",
+                                       "SHEET",
                                        "SKEW.P",
                                        "SUM",
                                        "AVERAGE",

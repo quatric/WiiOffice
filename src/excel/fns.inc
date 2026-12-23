@@ -2012,27 +2012,39 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (f.n < 2 || !f.sxx) RET(verr("#DIV/0!"));
         NUMRET(f.my + f.sxy / f.sxx * (x - f.mx));
     }
-    if (IS("TREND") || IS("GROWTH")) { /* (known ys, known xs, one new x): the fitted line, or growth curve */
+    if (IS("TREND") || IS("GROWTH")) { /* (known ys, known xs, new xs): the fitted line, or growth curve */
         WANT(3);
-        double x = ARG(2);
-        if (e) RET(verr("#VALUE!"));
-        if (IS("TREND")) {
-            Fit f = fit_of(a[0], a[1]);
-            if (f.n < 2 || !f.sxx) RET(verr("#DIV/0!"));
-            NUMRET(f.my + f.sxy / f.sxx * (x - f.mx));
-        }
-        int cells = size_of(a[0]) < size_of(a[1]) ? size_of(a[0]) : size_of(a[1]), m = 0;
+        int grow = IS("GROWTH");
         double mx = 0, my = 0, sxx = 0, sxy = 0, px, py;
+        int cells = size_of(a[0]) < size_of(a[1]) ? size_of(a[0]) : size_of(a[1]), m = 0;
         for (int i = 0; i < cells; i++) {
             if (!num_at(a[1], i, &px) || !num_at(a[0], i, &py)) continue;
-            if (py <= 0) RET(verr("#NUM!"));
-            double dx = px - mx, dy = log(py) - my;
+            if (grow && py <= 0) RET(verr("#NUM!"));
+            if (grow) py = log(py);
+            double dx = px - mx, dy = py - my;
             m++;
             mx += dx / m, my += dy / m;
-            sxx += dx * (px - mx), sxy += dx * (log(py) - my);
+            sxx += dx * (px - mx), sxy += dx * (py - my);
         }
         if (m < 2 || !sxx) RET(verr("#DIV/0!"));
-        NUMRET(exp(my + sxy / sxx * (x - mx)));
+        if (a[2].t == V_RANGE && size_of(a[2]) > 1) { /* a list in the shape of the new xs */
+            Rng g = rng_stack[(int)a[2].n];
+            int rows = g.r2 - g.r1 + 1, cols = g.c2 - g.c1 + 1;
+            if (!list_fits(rows, cols)) RET(verr("#VALUE!"));
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < cols; c++) {
+                    Val v = cell_val_in(sheet_at(g.sheet), g.r1 + r, g.c1 + c);
+                    if (v.t == V_ERR) RET(v);
+                    if (v.t != V_NUM) RET(verr("#VALUE!"));
+                    double y = my + sxy / sxx * (v.n - mx);
+                    list_put(r, c, grow ? exp(y) : y, NULL);
+                }
+            RET(list_done(rows, cols));
+        }
+        double x = ARG(2);
+        if (e) RET(verr("#VALUE!"));
+        double y = my + sxy / sxx * (x - mx);
+        NUMRET(grow ? exp(y) : y);
     }
     if (IS("MDETERM")) {
         WANT(1);
@@ -2068,6 +2080,32 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         NUMRET(det);
     }
     if (IS("SHEETS")) NUMRET(B.n);
+    if (IS("SHEET")) { /* which tab a reference is on, or this formula's own */
+        const Sheet *of = working_sheet;
+        if (n && a[0].t == V_RANGE) of = sheet_at(rng_stack[(int)a[0].n].sheet);
+        for (int i = 0; i < B.n; i++)
+            if (B.s[i] == of) NUMRET(i + 1);
+        RET(verr("#N/A"));
+    }
+    if (IS("CELL")) { /* (what to say, about which cell) */
+        WANT(2);
+        Val what = to_scalar(a[0]);
+        if (what.t != V_STR || a[1].t != V_RANGE) RET(verr("#VALUE!"));
+        Rng g = rng_stack[(int)a[1].n];
+        if (!strcasecmp(what.s, "row")) NUMRET(g.r1 + 1);
+        if (!strcasecmp(what.s, "col")) NUMRET(g.c1 + 1);
+        if (!strcasecmp(what.s, "address")) {
+            if (g.c1 < 26)
+                snprintf(o, sizeof o, "$%c$%d", 'A' + g.c1, g.r1 + 1);
+            else
+                snprintf(o, sizeof o, "$%c%c$%d", 'A' + g.c1 / 26 - 1, 'A' + g.c1 % 26, g.r1 + 1);
+            RET(vstr(o));
+        }
+        Val v = cell_val_in(sheet_at(g.sheet), g.r1, g.c1);
+        if (!strcasecmp(what.s, "contents")) RET(v);
+        if (!strcasecmp(what.s, "type")) RET(vstr(v.t == V_EMPTY ? "b" : v.t == V_STR ? "l" : "v"));
+        RET(verr("#VALUE!"));
+    }
     if (IS("MAXA") || IS("MINA")) { /* TRUE counts as 1 and text as 0 */
         double best = 0;
         int any = 0;
