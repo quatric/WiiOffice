@@ -1400,7 +1400,7 @@ static Val call_fn(const char *name, Val *a, int n)
     if (!strcasecmp(name, "ROUND") || !strcasecmp(name, "ROUNDUP") || !strcasecmp(name, "ROUNDDOWN")) {
         NEED(1);
         double x = NUM(0);
-        int d = n > 1 ? (int)NUM(1) : 0;
+        int d = n > 1 ? whole(NUM(1)) : 0;
         if (e) return verr("#VALUE!");
         if (d < -30 || d > 30) return vnum(d < 0 ? 0.0 : x);
         double m = pow(10, d), y = x * m;
@@ -1450,7 +1450,7 @@ static Val call_fn(const char *name, Val *a, int n)
         char t[256];
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
-        int k = n > 1 ? (int)NUM(1) : 1, L = chars_in(t, (int)strlen(t));
+        int k = n > 1 ? whole(NUM(1)) : 1, L = chars_in(t, (int)strlen(t));
         if (e || k < 0) return verr("#VALUE!");
         if (k > L) k = L;
         return !strcasecmp(name, "LEFT") ? (t[byte_at(t, k)] = 0, vstr(t)) : vstr(t + byte_at(t, L - k));
@@ -1460,7 +1460,7 @@ static Val call_fn(const char *name, Val *a, int n)
         char t[256];
         Val v = to_scalar(a[0]);
         val_text(&v, 0, t, sizeof t);
-        int st = (int)NUM(1), k = (int)NUM(2), L = chars_in(t, (int)strlen(t));
+        int st = whole(NUM(1)), k = whole(NUM(2)), L = chars_in(t, (int)strlen(t));
         if (e || st < 1 || k < 0) return verr("#VALUE!");
         if (st > L) return vstr("");
         char o[256];
@@ -1566,7 +1566,7 @@ static Val call_fn(const char *name, Val *a, int n)
         Rng g = rng_stack[(int)a[1].n];
         Sheet *sh = B.s[g.sheet];
         Val key = to_scalar(a[0]);
-        int col = (int)NUM(2) - 1;
+        int col = whole(NUM(2)) - 1;
         int exact = n > 3 && to_scalar(a[3]).n == 0;
         if (col < 0 || g.c1 + col > g.c2) return verr("#REF!");
         int best = -1;
