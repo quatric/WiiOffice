@@ -266,9 +266,8 @@ static float rh(int r)
     return SH()->rowh[r] * zoom;
 }
 /* frozen panes: rows and columns above and left of these stay put */
-static u8 frzr[MAXSHEETS], frzc[MAXSHEETS];
-#define FR (frzr[B.active])
-#define FC (frzc[B.active])
+#define FR (SH()->frozen_r)
+#define FC (SH()->frozen_c)
 static int first_row(void)
 {
     return FR ? 0 : top_row;
@@ -396,7 +395,6 @@ static int load_from(const char *p)
         recent_add(DOC_DIR, p);
         if (p != path) snprintf(path, sizeof path, "%s", p);
         ar = ac = sr = sc = top_row = left_col = 0;
-        memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
         sel_chart = -1;
         drag = D_NONE;
         editing = 0;
@@ -1510,9 +1508,6 @@ static void move_sheet(int by)
             Chart *ch = &B.s[k]->charts[c];
             ch->sheet = ch->sheet == i ? j : ch->sheet == j ? i : ch->sheet;
         }
-    u8 r = frzr[i], c = frzc[i];
-    frzr[i] = frzr[j], frzc[i] = frzc[j];
-    frzr[j] = r, frzc[j] = c;
     B.active = j;
     sheet_gen++;
     book_touch();
@@ -1525,7 +1520,6 @@ static void perform(int act, int arg)
         book_reset();
         path[0] = 0;
         ar = ac = sr = sc = top_row = left_col = 0;
-        memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
         sel_chart = -1;
         drag = D_NONE;
         editing = 0;
@@ -2760,7 +2754,6 @@ static void do_cmd(int cmd, int arg)
             sview[B.active].ac = ac;
             B.active = B.n - 1;
             ar = ac = sr = sc = top_row = left_col = 0;
-            memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
             sel_chart = -1;
             editing = 0;
             book_touch();
@@ -2785,7 +2778,6 @@ static void do_cmd(int cmd, int arg)
             ckpt();
             /* rebuild book without this sheet via snapshot semantics */
             int dead_idx = B.active;
-            memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
             Sheet *dead = B.s[dead_idx];
             for (int i = dead_idx; i < B.n - 1; i++) {
                 B.s[i] = B.s[i + 1];
@@ -2817,7 +2809,6 @@ static void do_cmd(int cmd, int arg)
             free(dead);
             if (B.active >= B.n) B.active = B.n - 1;
             ar = ac = sr = sc = top_row = left_col = 0;
-            memset(frzr, 0, sizeof frzr), memset(frzc, 0, sizeof frzc);
             sel_chart = -1;
             drag = D_NONE;
             editing = 0;

@@ -561,6 +561,13 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "tabColor")) {
         const char *rgb = attr(a, "rgb");
         if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
+    } else if (!strcmp(l, "pane")) {
+        const char *state = attr(a, "state");
+        if (state && !strncmp(state, "frozen", 6)) {
+            int across = (v = attr(a, "xSplit")) ? atoi(v) : 0, down = (v = attr(a, "ySplit")) ? atoi(v) : 0;
+            x->sh->frozen_c = across > 0 && across < 64 ? across : 0;
+            x->sh->frozen_r = down > 0 && down < 64 ? down : 0;
+        }
     } else if (!strcmp(l, "col")) {
         int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
         double w = (v = attr(a, "width")) ? atof(v) : 0;
@@ -1476,8 +1483,19 @@ int xlsx_save(const char *path)
             if (sh->tab) buf_f(&sx, "<sheetPr><tabColor rgb=\"FF%06X\"/></sheetPr>", sh->tab & 0xFFFFFF);
             buf_f(&sx, "<dimension ref=\"A1:%s\"/>", last);
         }
-        buf_s(&sx,
-              "<sheetViews><sheetView workbookViewId=\"0\"/></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/>");
+        buf_s(&sx, "<sheetViews><sheetView workbookViewId=\"0\">");
+        if (sh->frozen_r || sh->frozen_c) {
+            char corner[16];
+            ref_str(sh->frozen_r, sh->frozen_c, corner);
+            buf_s(&sx, "<pane");
+            if (sh->frozen_c) buf_f(&sx, " xSplit=\"%d\"", sh->frozen_c);
+            if (sh->frozen_r) buf_f(&sx, " ySplit=\"%d\"", sh->frozen_r);
+            buf_f(&sx, " topLeftCell=\"%s\" activePane=\"%s\" state=\"frozen\"/>", corner,
+                  !sh->frozen_c   ? "bottomLeft"
+                  : !sh->frozen_r ? "topRight"
+                                  : "bottomRight");
+        }
+        buf_s(&sx, "</sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/>");
         int ncol = 0;
         for (int c = 0; c < MAXC; c++)
             if (fabsf(sh->colw[c] - DEF_COLW) > 0.5f) ncol++;
