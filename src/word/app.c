@@ -596,6 +596,7 @@ static void set_zoom(float z)
 
 /* ------------------------------------------------------- find and replace */
 static char find_s[64];
+static int note_at_end; /* the note about to be written goes at the end */
 static int help_open, help_page;
 static int painting; /* the format painter is loaded */
 static Fmt paint;
@@ -651,6 +652,7 @@ static const HelpRow help_rows[] = {
     {"Shift+F5", "Back to the last change"},
     {"F7", "Word count"},
     {"Ctrl+Alt+M", "Comment on a paragraph"},
+    {"Ctrl+Alt+F / D", "Footnote, endnote"},
     {"F6", "Jump to a heading"},
     {"Alt+Shift+Up / Down", "Move paragraph"},
     {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
@@ -1564,7 +1566,8 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_FOOTNOTE: {
         int id = ed_foot_here();
-        osk_open(12, id ? "The note (empty removes it)" : "Footnote", id ? doc_feet[id - 1] : "", 0);
+        note_at_end = arg;
+        osk_open(12, id ? "The note (empty removes it)" : arg ? "Endnote" : "Footnote", id ? doc_feet[id - 1] : "", 0);
         break;
     }
     case CMD_ALTTEXT:
@@ -2712,6 +2715,10 @@ static void handle_key(const input_key_event *ev)
         want_scroll = 1;
         return;
     }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT) && (ev->code == 0x09 || ev->code == 0x07)) { /* Ctrl+Alt+F, D */
+        do_cmd(CMD_FOOTNOTE, ev->code == 0x07);
+        return;
+    }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x10) { /* Ctrl+Alt+M */
         do_cmd(CMD_COMMENT, 0);
         return;
@@ -3435,8 +3442,8 @@ int main(int argc, char **argv)
                             ed_foot_set(id, buf);
                         else if (id)
                             ed_foot_remove();
-                        else if (buf[0] && !ed_foot_insert(buf, 0))
-                            set_toast("No room for another footnote.");
+                        else if (buf[0] && !ed_foot_insert(buf, note_at_end))
+                            set_toast("No room for another note.");
                     } else if (osk_purpose == 11) {
                         if (D.p[caret.p].pic) {
                             DocPic *dp = &doc_pics[D.p[caret.p].pic - 1];
