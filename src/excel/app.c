@@ -636,6 +636,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
     {"Ctrl+;", "Today's date"},
+    {"Ctrl+[", "Go to a formula's inputs"},
     {"Alt+Enter, typing", "A new line in the cell"},
     {"Ctrl+Shift+;", "The time"},
     {"Ctrl+'", "Copy the cell above"},
@@ -945,6 +946,77 @@ static void select_sheet(int i)
     ac = sc = sview[i].ac;
     sel_chart = -1;
     editing = 0;
+}
+
+/* a cell address at s: its length, or 0 */
+static int ref_at(const char *s, int *r, int *c)
+{
+    const char *p = s;
+    int col = 0, letters = 0;
+    if (*p == '$') p++;
+    for (; isalpha((unsigned char)*p); p++, letters++)
+        col = col * 26 + toupper((unsigned char)*p) - 'A' + 1;
+    if (*p == '$') p++;
+    if (letters < 1 || letters > 3 || !isdigit((unsigned char)*p)) return 0;
+    long row = 0;
+    for (; isdigit((unsigned char)*p) && row <= MAXR; p++)
+        row = row * 10 + *p - '0';
+    if (isalnum((unsigned char)*p) || *p == '_' || *p == '(' || *p == '!' || row < 1 || row > MAXR || col > MAXC)
+        return 0;
+    *r = (int)row - 1;
+    *c = col - 1;
+    return (int)(p - s);
+}
+
+/* select the first cell or range the active cell's formula reads, on its sheet */
+static void goto_precedent(void)
+{
+    char f[600];
+    cell_input_text(SH(), ar, ac, f, sizeof f);
+    const char *sheet = NULL;
+    int sheet_len = 0;
+    for (const char *p = f[0] == '=' ? f + 1 : ""; *p;) {
+        int r, c, r2, c2, n;
+        if (*p == '"') { /* text is not a reference */
+            for (p++; *p && *p != '"'; p++)
+                ;
+            if (*p) p++;
+            continue;
+        }
+        if (*p == '\'') { /* a quoted sheet name */
+            const char *e = strchr(p + 1, '\'');
+            if (!e) break;
+            sheet = p + 1, sheet_len = (int)(e - sheet);
+            p = e + 1;
+            if (*p == '!') p++;
+            continue;
+        }
+        if ((n = ref_at(p, &r, &c))) {
+            r2 = r, c2 = c;
+            if (p[n] == ':') ref_at(p + n + 1, &r2, &c2);
+            for (int i = 0; sheet && i < B.n; i++)
+                if ((int)strlen(B.s[i]->name) == sheet_len && !strncasecmp(B.s[i]->name, sheet, sheet_len)) {
+                    select_sheet(i);
+                    break;
+                }
+            sr = r2, sc = c2, ar = r, ac = c; /* the active cell at the top left */
+            want_visible = 1;
+            return;
+        }
+        if (isalnum((unsigned char)*p) || *p == '_' || *p == '$') { /* a name, a function or a sheet */
+            const char *s = p;
+            while (isalnum((unsigned char)*p) || *p == '_' || *p == '.' || *p == '$')
+                p++;
+            if (*p == '!')
+                sheet = s, sheet_len = (int)(p - s), p++;
+            else
+                sheet = NULL;
+            continue;
+        }
+        sheet = NULL;
+        p++;
+    }
+    ui_toast("This cell's formula reads no other cells.");
 }
 
 static void autorecover(void)
@@ -5236,6 +5308,9 @@ static void handle_key(const input_key_event *ev)
             return;
         case 'g':
             do_cmd(CMD_GOTO, 0);
+            return;
+        case '[':
+            goto_precedent();
             return;
         case ';':
             if ((ev->mods & INPUT_MOD_SHIFT))
