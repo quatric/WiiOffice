@@ -42,6 +42,7 @@ static const char *tab_names[NTABS] = {"File", "Home", "Insert", "Design", "Slid
 enum {
     CMD_NONE,
     CMD_BOLD,
+    CMD_CLEARFMT,
     CMD_ITALIC,
     CMD_UL,
     CMD_STRIKE,
@@ -172,6 +173,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+A", "Appear on click"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
+    {"Ctrl+Space", "Clear formatting"},
     {"Shift+F3", "Change case"},
     {"Alt+Shift+Up / Down", "Move a bullet"},
     {"Ctrl+drag", "Drag away a copy"},
@@ -1546,6 +1548,30 @@ static void f_size(SPara *p, int a)
 {
     p->size2 = a;
 }
+/* the lettering goes back to what the box starts with; the words, their bullets and alignment stay */
+static void clear_formatting(void)
+{
+    int saved = 0;
+    for (int n = 0; DK.n && n < CS()->n; n++) {
+        Obj *o = &CS()->o[n];
+        if (!chosen(n) || !text_capable(o) || !o->np) continue;
+        if (!saved) ckpt(), saved = 1;
+        SPara plain;
+        fmt_default_para(&plain, o->ph);
+        for (int i = 0; i < o->np; i++) {
+            SPara *p = &o->p[i];
+            if (edit_obj >= 0 && i != ep) continue;
+            p->flags = plain.flags;
+            p->font = plain.font;
+            p->color = plain.color;
+            p->size2 = plain.size2;
+            p->spread = plain.spread;
+        }
+        deck_modified = 1;
+        want_thumb = 1;
+    }
+}
+
 static void f_font(SPara *p, int a)
 {
     p->font = a;
@@ -2405,9 +2431,13 @@ static void do_cmd(int cmd, int arg)
             deck_modified = 1;
         }
         break;
+    case CMD_CLEARFMT:
+        clear_formatting();
+        break;
     case CMD_EDITMENU:
         ui_popup_open(px_, py_);
         if (SO()) {
+            ui_popup_add("Clear formatting", CMD_CLEARFMT, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Cut object", CMD_CUTOBJ, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Copy object", CMD_COPY, 0, 0xFFFFFFFF, 0);
         }
@@ -3798,6 +3828,9 @@ static void handle_key(const input_key_event *ev)
             return;
         case 'u':
             do_cmd(CMD_UL, 0);
+            return;
+        case ' ':
+            do_cmd(CMD_CLEARFMT, 0);
             return;
         case 'z':
             do_cmd(CMD_UNDO, 0);
