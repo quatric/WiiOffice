@@ -520,6 +520,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         WANT(1);
         double s = ARG(0);
         int y, m, d;
+        if (s < 0 || s > 2958465) RET(verr("#NUM!")); /* past 31 December 9999 */
         serial_ymd(s, &y, &m, &d);
         if (IS("WEEKDAY")) NUMRET((double)(((long)floor(s) - 1) % 7 + 1));
         NUMRET(IS("YEAR") ? y : IS("MONTH") ? m : d);
@@ -907,7 +908,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                 for (int i = 0; i < 7; i++)
                     if (w.s[i] == '1') rest |= 1 << ((i + 1) % 7);
             } else {
-                int k = w.t == V_EMPTY ? 1 : (int)w.n;
+                int k = w.t == V_EMPTY ? 1 : whole(w.n);
                 if (k >= 1 && k <= 7) /* two days together: 1 is Saturday and Sunday */
                     rest = 1 << ((k + 5) % 7) | 1 << ((k + 6) % 7);
                 else if (k >= 11 && k <= 17) /* one day: 11 is Sunday */
@@ -1154,7 +1155,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("YEARFRAC")) {
         WANT(2);
         double from = floor(ARG(0)), to = floor(ARG(1));
-        int basis = n > 2 ? (int)ARG(2) : 0;
+        int basis = n > 2 ? IARG(2) : 0;
         if (e || from < 0 || to < 0 || basis < 0 || basis > 4) RET(verr("#NUM!"));
         if (from > to) {
             double swap = from;
