@@ -3451,19 +3451,36 @@ static void current_region(int *r1, int *c1, int *r2, int *c2)
     }
 }
 
+/* the top row of a block is its headings: words throughout, and in bold or over figures */
+static int has_header(int r, int c1, int c2)
+{
+    int heads = 0, bold = 0, figures = 0;
+    for (int c = c1; c <= c2; c++) {
+        const Cell *h = sheet_cell(SH(), r, c, 0), *d = sheet_cell(SH(), r + 1, c, 0);
+        if (h && (h->isf || h->type == V_NUM)) return 0;
+        if (h && h->type == V_STR) {
+            heads++;
+            bold += (style_get(h->style).flags & S_B) && !(d && (style_get(d->style).flags & S_B));
+        }
+        figures |= d && (d->type == V_NUM || d->isf);
+    }
+    return heads && (figures || bold == heads);
+}
+
 static void do_sort(int desc)
 {
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     if (r1 == r2 && c1 == c2) {
         current_region(&r1, &c1, &r2, &c2);
-        if (r2 > r1) { /* header row: text over numbers */
-            Cell *h = sheet_cell(SH(), r1, ac, 0), *d = sheet_cell(SH(), r1 + 1, ac, 0);
-            if (h && h->type == V_STR && d && (d->type == V_NUM || d->isf)) r1++;
-        }
+        if (r2 > r1 && has_header(r1, c1, c2)) r1++;
     }
     if (ac < c1 || ac > c2) return;
     ckpt();
-    sheet_sort(SH(), r1, c1, r2, c2, ac, desc);
+    if (desc == 2) { /* by every column, the leftmost mattering most: the sort keeps ties in the order they were */
+        for (int c = c2; c >= c1; c--)
+            sheet_sort(SH(), r1, c1, r2, c2, c, 0);
+    } else
+        sheet_sort(SH(), r1, c1, r2, c2, ac, desc);
     sr = r1;
     sc = c1;
     ar = r2;
@@ -4196,6 +4213,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("Sort A to Z", CMD_SORT, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Sort Z to A", CMD_SORT, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("By columns, left first", CMD_SORT, 2, 0xFFFFFFFF, 0);
         break;
     case CMD_CLEAR:
         do_clear();
