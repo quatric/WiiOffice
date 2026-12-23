@@ -1319,12 +1319,13 @@ static Val call_fn(const char *name, Val *a, int n)
         if (n < (k)) return verr("#N/A");                                                                              \
     } while (0)
     name = older_name(name);
-    if (!strcasecmp(name, "CEILING.MATH") || !strcasecmp(name, "FLOOR.MATH")) { /* the step may be left out */
+    if (!strcasecmp(name, "CEILING.MATH") || !strcasecmp(name, "FLOOR.MATH") || !strcasecmp(name, "CEILING.PRECISE") ||
+        !strcasecmp(name, "ISO.CEILING") || !strcasecmp(name, "FLOOR.PRECISE")) { /* the step may be left out */
         NEED(1);
         double v = NUM(0), step = n > 1 ? fabs(NUM(1)) : 1;
         if (e) return verr("#VALUE!");
         if (step == 0) return vnum(0);
-        return vnum((!strcasecmp(name, "FLOOR.MATH") ? floor(v / step) : ceil(v / step)) * step);
+        return vnum((!strncasecmp(name, "FLOOR", 5) ? floor(v / step) : ceil(v / step)) * step);
     }
     for (int i = 0; i < n; i++)
         if (a[i].t == V_ERR && strcasecmp(name, "IFERROR") && strcasecmp(name, "ISERROR") && strcasecmp(name, "IFNA") &&

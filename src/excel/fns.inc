@@ -431,6 +431,13 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         NUMRET(lo * sd / sqrt(size));
     }
+    if (IS("CONFIDENCE.T")) { /* the same with Student's t, for a spread taken from the sample */
+        WANT(3);
+        double alpha = ARG(0), sd = ARG(1), size = floor(ARG(2));
+        if (alpha <= 0 || alpha >= 1 || sd <= 0 || size < 1 || size > 1e9) RET(verr("#NUM!"));
+        if (size < 2) RET(verr("#DIV/0!"));
+        NUMRET(dist_inverse(1, 1 - alpha / 2, size - 1, 0) * sd / sqrt(size));
+    }
     if (IS("NORM.INV") || IS("NORMINV") || IS("NORM.S.INV") || IS("NORMSINV")) {
         int std = IS("NORM.S.INV") || IS("NORMSINV");
         WANT(std ? 1 : 3);
@@ -1973,10 +1980,12 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         free(l.v);
         RET(v);
     }
-    if (IS("CORREL") || IS("PEARSON") || IS("RSQ") || IS("SLOPE") || IS("INTERCEPT") || IS("COVAR") || IS("STEYX")) {
+    if (IS("CORREL") || IS("PEARSON") || IS("RSQ") || IS("SLOPE") || IS("INTERCEPT") || IS("COVAR") || IS("STEYX") ||
+        IS("COVARIANCE.S")) {
         WANT(2);
         Fit f = fit_of(a[0], a[1]);
         if (IS("COVAR")) RET(f.n ? vnum(f.sxy / f.n) : verr("#DIV/0!"));
+        if (IS("COVARIANCE.S")) RET(f.n > 1 ? vnum(f.sxy / (f.n - 1)) : verr("#DIV/0!"));
         if (f.n < (IS("STEYX") ? 3 : 2) || !f.sxx) RET(verr("#DIV/0!"));
         if (IS("SLOPE")) RET(vnum(f.sxy / f.sxx));
         if (IS("INTERCEPT")) RET(vnum(f.my - f.sxy / f.sxx * f.mx));
