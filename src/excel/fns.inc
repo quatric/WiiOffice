@@ -154,6 +154,102 @@ static Fit fit_of(Val ys, Val xs)
 }
 
 /* the level payment of a loan, and what is still owed after some of them */
+/* the lower regularised incomplete gamma, P(a, x) */
+static double gamma_low(double a, double x)
+{
+    if (x <= 0) return 0;
+    double front = exp(a * log(x) - x - lgamma(a));
+    if (x < a + 1) { /* the series */
+        double term = 1 / a, sum = term;
+        for (int i = 1; i < 2000 && fabs(term) > fabs(sum) * 1e-16; i++)
+            sum += term *= x / (a + i);
+        return sum * front;
+    }
+    double b = x + 1 - a, c = 1e300, d = 1 / b, h = d; /* the continued fraction, for what is left above */
+    for (int i = 1; i < 2000; i++) {
+        double k = -i * (i - a);
+        b += 2;
+        d = k * d + b;
+        d = 1 / (fabs(d) < 1e-300 ? 1e-300 : d);
+        c = b + k / c;
+        if (fabs(c) < 1e-300) c = 1e-300;
+        h *= d * c;
+        if (fabs(d * c - 1) < 1e-16) break;
+    }
+    return 1 - h * front;
+}
+
+static double beta_frac(double x, double a, double b)
+{
+    double c = 1, d = 1 - (a + b) * x / (a + 1);
+    d = 1 / (fabs(d) < 1e-300 ? 1e-300 : d);
+    double h = d;
+    for (int m = 1; m < 500; m++) {
+        double step = 1;
+        for (int half = 0; half < 2; half++) {
+            double k = half ? -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))
+                            : m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m));
+            d = 1 + k * d;
+            d = 1 / (fabs(d) < 1e-300 ? 1e-300 : d);
+            c = 1 + k / c;
+            if (fabs(c) < 1e-300) c = 1e-300;
+            h *= step = d * c;
+        }
+        if (fabs(step - 1) < 1e-16) break;
+    }
+    return h;
+}
+
+/* the regularised incomplete beta, I_x(a, b) */
+static double beta_low(double x, double a, double b)
+{
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    double front = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * log(x) + b * log(1 - x));
+    if (x < (a + 1) / (a + b + 2)) return front * beta_frac(x, a, b) / a;
+    return 1 - front * beta_frac(1 - x, b, a) / b;
+}
+
+/* how much of each distribution lies below x; kind 0 chi-square, 1 t, 2 F, 3 gamma, 4 beta */
+static double dist_below(int kind, double x, double p, double q)
+{
+    if (kind == 0) return gamma_low(p / 2, x / 2);
+    if (kind == 1) {
+        double both = beta_low(p / (p + x * x), p / 2, 0.5);
+        return x > 0 ? 1 - both / 2 : both / 2;
+    }
+    if (kind == 2) return x <= 0 ? 0 : beta_low(p * x / (p * x + q), p / 2, q / 2);
+    if (kind == 3) return gamma_low(p, x / q);
+    return beta_low(x, p, q);
+}
+
+/* the x with that much below it */
+static double dist_inverse(int kind, double below, double p, double q)
+{
+    double lo = 0, hi = 1;
+    if (kind != 4) {
+        if (kind == 1) lo = -1;
+        while (kind == 1 && lo > -1e300 && dist_below(kind, lo, p, q) > below)
+            lo *= 2;
+        while (hi < 1e300 && dist_below(kind, hi, p, q) < below)
+            hi *= 2;
+    }
+    for (int i = 0; i < 200; i++) {
+        double mid = lo + (hi - lo) / 2;
+        if (mid <= lo || mid >= hi) break;
+        if (dist_below(kind, mid, p, q) < below)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return lo + (hi - lo) / 2;
+}
+
+static double log_choose(double n, double k)
+{
+    return lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1);
+}
+
 static double payment(double r, double n, double pv, double fv)
 {
     double g = pow(1 + r, n);
@@ -344,6 +440,112 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (f < 1) RET(verr(f < 0 ? "#NUM!" : "#DIV/0!"));
         double whole = trunc(x), part = x - whole, digits = pow(10, ceil(log10(f)));
         NUMRET(IS("DOLLARDE") ? whole + part * digits / f : whole + part * f / digits);
+    }
+    if (IS("CHISQ.DIST") || IS("CHISQ.DIST.RT") || IS("CHIDIST")) {
+        int left = IS("CHISQ.DIST");
+        WANT(left ? 3 : 2);
+        double x = ARG(0), df = floor(ARG(1));
+        if (x < 0 || df < 1 || df > 1e7) RET(verr("#NUM!"));
+        if (!left) NUMRET(1 - dist_below(0, x, df, 0));
+        if (ARG(2) != 0) NUMRET(dist_below(0, x, df, 0));
+        NUMRET(x == 0 && df < 2 ? 0 : x == 0 ? (df == 2 ? 0.5 : 0)
+                                             : exp((df / 2 - 1) * log(x) - x / 2 - df / 2 * log(2) - lgamma(df / 2)));
+    }
+    if (IS("CHISQ.INV") || IS("CHISQ.INV.RT") || IS("CHIINV")) {
+        WANT(2);
+        double pr = ARG(0), df = floor(ARG(1));
+        if (!IS("CHISQ.INV")) pr = 1 - pr;
+        if (pr < 0 || pr >= 1 || df < 1 || df > 1e7) RET(verr("#NUM!"));
+        NUMRET(pr == 0 ? 0 : dist_inverse(0, pr, df, 0));
+    }
+    if (IS("T.DIST") || IS("T.DIST.RT") || IS("T.DIST.2T") || IS("TDIST")) {
+        WANT(IS("T.DIST") || IS("TDIST") ? 3 : 2);
+        double x = ARG(0), df = floor(ARG(1));
+        if (df < 1 || df > 1e9) RET(verr("#NUM!"));
+        if (IS("T.DIST")) {
+            if (ARG(2) != 0) NUMRET(dist_below(1, x, df, 0));
+            NUMRET(exp(lgamma((df + 1) / 2) - lgamma(df / 2) - (df + 1) / 2 * log(1 + x * x / df)) / sqrt(df * M_PI));
+        }
+        if (IS("T.DIST.RT")) NUMRET(dist_below(1, -x, df, 0));
+        int tails = IS("TDIST") ? (int)floor(ARG(2)) : 2;
+        if (x < 0 || tails < 1 || tails > 2) RET(verr("#NUM!"));
+        NUMRET(tails * dist_below(1, -x, df, 0));
+    }
+    if (IS("T.INV") || IS("T.INV.2T") || IS("TINV")) {
+        WANT(2);
+        double pr = ARG(0), df = floor(ARG(1));
+        int both = !IS("T.INV");
+        if (pr <= 0 || pr > 1 || (!both && pr == 1) || df < 1 || df > 1e9) RET(verr("#NUM!"));
+        NUMRET(dist_inverse(1, both ? 1 - pr / 2 : pr, df, 0));
+    }
+    if (IS("F.DIST") || IS("F.DIST.RT") || IS("FDIST")) {
+        int left = IS("F.DIST");
+        WANT(left ? 4 : 3);
+        double x = ARG(0), d1 = floor(ARG(1)), d2 = floor(ARG(2));
+        if (x < 0 || d1 < 1 || d2 < 1 || d1 > 1e9 || d2 > 1e9) RET(verr("#NUM!"));
+        if (!left) NUMRET(x == 0 ? 1 : beta_low(d2 / (d2 + d1 * x), d2 / 2, d1 / 2));
+        if (ARG(3) != 0) NUMRET(dist_below(2, x, d1, d2));
+        if (x == 0) NUMRET(d1 == 2 ? 1 : 0);
+        NUMRET(exp(d1 / 2 * log(d1 / d2) + (d1 / 2 - 1) * log(x) - (d1 + d2) / 2 * log(1 + d1 * x / d2) +
+                   lgamma((d1 + d2) / 2) - lgamma(d1 / 2) - lgamma(d2 / 2)));
+    }
+    if (IS("F.INV") || IS("F.INV.RT") || IS("FINV")) {
+        WANT(3);
+        double pr = ARG(0), d1 = floor(ARG(1)), d2 = floor(ARG(2));
+        if (!IS("F.INV")) pr = 1 - pr;
+        if (pr < 0 || pr >= 1 || d1 < 1 || d2 < 1 || d1 > 1e9 || d2 > 1e9) RET(verr("#NUM!"));
+        NUMRET(pr == 0 ? 0 : dist_inverse(2, pr, d1, d2));
+    }
+    if (IS("GAMMA.DIST") || IS("GAMMADIST")) {
+        WANT(4);
+        double x = ARG(0), al = ARG(1), be = ARG(2);
+        if (x < 0 || al <= 0 || be <= 0) RET(verr("#NUM!"));
+        if (ARG(3) != 0) NUMRET(dist_below(3, x, al, be));
+        if (x == 0) NUMRET(al == 1 ? 1 / be : 0);
+        NUMRET(exp((al - 1) * log(x) - x / be - al * log(be) - lgamma(al)));
+    }
+    if (IS("GAMMA.INV") || IS("GAMMAINV")) {
+        WANT(3);
+        double pr = ARG(0), al = ARG(1), be = ARG(2);
+        if (pr < 0 || pr >= 1 || al <= 0 || be <= 0) RET(verr("#NUM!"));
+        NUMRET(pr == 0 ? 0 : dist_inverse(3, pr, al, be));
+    }
+    if (IS("BETA.DIST") || IS("BETADIST")) {
+        int old = IS("BETADIST"), at = old ? 3 : 4; /* where the bounds start */
+        WANT(at);
+        double al = ARG(1), be = ARG(2), from = n > at ? ARG(at) : 0, to = n > at + 1 ? ARG(at + 1) : 1;
+        double x = ARG(0);
+        if (al <= 0 || be <= 0 || to <= from || x < from || x > to) RET(verr("#NUM!"));
+        x = (x - from) / (to - from);
+        if (old || ARG(3) != 0) NUMRET(beta_low(x, al, be));
+        if ((x == 0 && al < 1) || (x == 1 && be < 1)) RET(verr("#NUM!"));
+        NUMRET(pow(x, al - 1) * pow(1 - x, be - 1) * exp(lgamma(al + be) - lgamma(al) - lgamma(be)) / (to - from));
+    }
+    if (IS("BETA.INV") || IS("BETAINV")) {
+        WANT(3);
+        double pr = ARG(0), al = ARG(1), be = ARG(2), from = n > 3 ? ARG(3) : 0, to = n > 4 ? ARG(4) : 1;
+        if (pr <= 0 || pr > 1 || al <= 0 || be <= 0 || to <= from) RET(verr("#NUM!"));
+        NUMRET(from + (to - from) * (pr == 1 ? 1 : dist_inverse(4, pr, al, be)));
+    }
+    if (IS("HYPGEOM.DIST") || IS("HYPGEOMDIST")) {
+        int old = IS("HYPGEOMDIST");
+        WANT(old ? 4 : 5);
+        double s = floor(ARG(0)), sample = floor(ARG(1)), good = floor(ARG(2)), pop = floor(ARG(3));
+        double low = fmax(0, sample - (pop - good));
+        if (s < 0 || s > fmin(sample, good) || s < low || sample <= 0 || sample > pop || good < 0 || good > pop || pop > 1e7)
+            RET(verr("#NUM!"));
+        double sum = 0;
+        for (double k = !old && ARG(4) != 0 ? low : s; k <= s; k++)
+            sum += exp(log_choose(good, k) + log_choose(pop - good, sample - k) - log_choose(pop, sample));
+        NUMRET(sum);
+    }
+    if (IS("NEGBINOM.DIST") || IS("NEGBINOMDIST")) {
+        int old = IS("NEGBINOMDIST");
+        WANT(old ? 3 : 4);
+        double fails = floor(ARG(0)), wins = floor(ARG(1)), pr = ARG(2);
+        if (fails < 0 || wins < 1 || pr <= 0 || pr >= 1 || fails > 1e7 || wins > 1e7) RET(verr("#NUM!"));
+        if (!old && ARG(3) != 0) NUMRET(beta_low(pr, wins, fails + 1));
+        NUMRET(exp(log_choose(fails + wins - 1, fails) + wins * log(pr) + fails * log(1 - pr)));
     }
     if (IS("STANDARDIZE")) {
         WANT(3);
