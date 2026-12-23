@@ -3,6 +3,7 @@
 #include <strings.h>
 #include <math.h>
 #include "doc.h"
+#include "autofix.h"
 #include "gfx.h"
 
 Doc D;
@@ -1545,49 +1546,6 @@ void ed_pic_scale(float k)
 
 void ed_autocorrect(void)
 {
-    static const char *fix[][2] = {{"(c)", "\u00a9"},
-                                   {"(r)", "\u00ae"},
-                                   {"(tm)", "\u2122"},
-                                   {"->", "\u2192"},
-                                   {"<-", "\u2190"},
-                                   {"--", "\u2014"},
-                                   {"1/2", "\u00bd"},
-                                   {"1/4", "\u00bc"},
-                                   {"3/4", "\u00be"},
-                                   {"teh", "the"},
-                                   {"adn", "and"},
-                                   {"recieve", "receive"},
-                                   {"seperate", "separate"},
-                                   {"dont", "don't"},
-                                   {"cant", "can't"},
-                                   {"wont", "won't"},
-                                   {"didnt", "didn't"},
-                                   {"isnt", "isn't"},
-                                   {"doesnt", "doesn't"},
-                                   {"thier", "their"},
-                                   {"wich", "which"},
-                                   {"definately", "definitely"},
-                                   {"occured", "occurred"},
-                                   {"untill", "until"},
-                                   {"i", "I"},
-                                   {"im", "I'm"},
-                                   {"!=", "\u2260"},
-                                   {"+-", "\u00b1"},
-                                   {"alot", "a lot"},
-                                   {"becuase", "because"},
-                                   {"wierd", "weird"},
-                                   {"beleive", "believe"},
-                                   {"freind", "friend"},
-                                   {"tommorow", "tomorrow"},
-                                   {"accross", "across"},
-                                   {"neccessary", "necessary"},
-                                   {"truely", "truly"},
-                                   {"publically", "publicly"},
-                                   {"arent", "aren't"},
-                                   {"wasnt", "wasn't"},
-                                   {"couldnt", "couldn't"},
-                                   {"shouldnt", "shouldn't"},
-                                   {"youre", "you're"}};
     Para *p = &D.p[caret.p];
     int end = caret.i - 1, start; /* the character just typed ended the word */
     if (ed_has_sel() || p->pic || end < 1) return;
@@ -1607,9 +1565,9 @@ void ed_autocorrect(void)
     u16 f = p->f[start];
     u32 last = p->t[end];
     int upper = w[0] >= 'A' && w[0] <= 'Z';
-    for (int k = 0; k < (int)(sizeof fix / sizeof fix[0]); k++) {
-        if (strcasecmp(w, fix[k][0])) continue;
-        const char *r = fix[k][1];
+    for (int k = 0; k < (int)(sizeof autofix / sizeof autofix[0]); k++) {
+        if (strcasecmp(w, autofix[k][0])) continue;
+        const char *r = autofix[k][1];
         Pos a = {caret.p, start}, b = {caret.p, end};
         if (!raw_delete_range(a, b)) return;
         u32 c;

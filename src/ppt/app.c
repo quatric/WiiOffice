@@ -1,4 +1,5 @@
 /* WiiPoint - an Office-style presentation app for the Wii. */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <dirent.h>
@@ -14,6 +15,7 @@
 #include <wiiosk.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "autofix.h"
 #include "filesave.h"
 #include "help.h"
 #include "symbols.h"
@@ -108,6 +110,7 @@ enum {
     CMD_GOTOSLIDE,
     CMD_FINDTEXT,
     CMD_FINDCASE,
+    CMD_AUTOFIX,
     CMD_REPLTEXT,
     CMD_REPLMENU,
     CMD_REPLONE,
@@ -1245,6 +1248,38 @@ static void ins_str(const char *t)
     eidx += m;
     deck_modified = 1;
 }
+static int autocorrect = 1;
+
+/* a space or mark has just been typed: mend the word before it, if it is one of the usual slips */
+static void auto_fix(void)
+{
+    SPara *p = epara();
+    int end = eidx - 1, start = end, len = strlen(p->s);
+    while (start > 0 && p->s[start - 1] != ' ' && p->s[start - 1] != '\n' && p->s[start - 1] != '\t')
+        start--;
+    for (int k = 0; k < (int)(sizeof autofix / sizeof autofix[0]); k++) {
+        const char *from = autofix[k][0], *to = autofix[k][1];
+        if ((int)strlen(from) != end - start || strncasecmp(p->s + start, from, end - start)) continue;
+        char fixed[48];
+        int m = 0, capital = isupper((unsigned char)p->s[start]);
+        for (; *to && m < (int)sizeof fixed - 4; to++) {
+            if (*to == '\'') { /* curled, like a typed one */
+                memcpy(fixed + m, "\xe2\x80\x99", 3);
+                m += 3;
+            } else
+                fixed[m++] = *to;
+        }
+        if (capital) fixed[0] = toupper((unsigned char)fixed[0]);
+        char *ns = realloc(p->s, len - (end - start) + m + 1);
+        if (!ns) return;
+        memmove(ns + start + m, ns + end, len - end + 1);
+        memcpy(ns + start, fixed, m);
+        p->s = ns;
+        eidx += m - (end - start);
+        return;
+    }
+}
+
 static void split_para(void)
 {
     Obj *o = &CS()->o[edit_obj];
@@ -1422,6 +1457,7 @@ static void edit_key(const input_key_event *ev)
     if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
         char s[2] = {ev->ch, 0};
         ins_str(s);
+        if (autocorrect && strchr(" .,!?:;", ev->ch)) auto_fix();
     }
 }
 
@@ -2488,6 +2524,7 @@ static void do_cmd(int cmd, int arg)
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Find...", CMD_FINDTEXT, 0, 0xFFFFFFFF, 0);
         ui_popup_add(find_case ? "Match case: on" : "Match case: off", CMD_FINDCASE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add(autocorrect ? "AutoCorrect: on" : "AutoCorrect: off", CMD_AUTOFIX, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Replace...", CMD_REPLMENU, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Slide sorter", CMD_SORTER, 0, 0xFFFFFFFF, 0);
         break;
@@ -2503,6 +2540,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_SORTER:
         stop_edit();
         sorter = !sorter;
+        break;
+    case CMD_AUTOFIX:
+        autocorrect = !autocorrect;
         break;
     case CMD_FINDCASE:
         find_case = !find_case;
