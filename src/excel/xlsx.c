@@ -1789,6 +1789,36 @@ int xlsx_save(const char *path)
 }
 
 /* ================================================================ CSV */
+/* comma, semicolon or tab: whichever the first few lines use most, outside quotes */
+static int csv_separator(const u8 *d, long n)
+{
+    long commas = 0, semis = 0, tabs = 0;
+    for (long i = 0, q = 0, lines = 0; i < n && lines < 5; i++) {
+        if (d[i] == '"')
+            q = !q;
+        else if (!q) {
+            commas += d[i] == ',';
+            semis += d[i] == ';';
+            tabs += d[i] == '\t';
+            lines += d[i] == '\n';
+        }
+    }
+    return tabs > commas && tabs >= semis ? '\t' : semis > commas ? ';' : ',';
+}
+
+/* where ';' separates, a comma marks the decimals: 1.234,5 becomes 1234.5 */
+static void decimal_comma(char *t)
+{
+    char *p = t + (*t == '-'), *comma = strchr(p, ',');
+    if (!comma || p == comma) return;
+    size_t after = strspn(comma + 1, "0123456789");
+    if (!after || after > 2 || comma[1 + after] || strspn(p, "0123456789.") != (size_t)(comma - p)) return;
+    char *w = p;
+    for (const char *r = p; *r; r++)
+        if (*r != '.') *w++ = *r == ',' ? '.' : *r;
+    *w = 0;
+}
+
 int csv_load(const char *path)
 {
     long n;
@@ -1800,6 +1830,7 @@ int csv_load(const char *path)
     Buf f = {0};
     int q = 0;
     long i0 = (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) ? 3 : 0; /* skip UTF-8 BOM */
+    int sep = csv_separator(d + i0, n - i0);
     for (long i = i0; i <= n; i++) {
         int ch = i < n ? d[i] : -1;
         int end_field = 0, end_row = 0;
@@ -1816,16 +1847,17 @@ int csv_load(const char *path)
                 end_row = 1;
         } else if (ch == '"')
             q = 1;
-        else if (ch == ',')
+        else if (ch == sep)
             end_field = 1;
         else if (ch == '\n' || ch == -1)
             end_row = 1;
         else if (ch != '\r')
             buf_put(&f, &d[i], 1);
         if (end_field || end_row) {
-            if (f.n > 0 && r < MAXR && c < MAXC)
+            if (f.n > 0 && r < MAXR && c < MAXC) {
+                if (sep == ';') decimal_comma((char *)f.b);
                 sheet_set_input(sh, r, c, (char *)f.b);
-            else if (f.n > 0)
+            } else if (f.n > 0)
                 book_dropped++;
             f.n = 0;
             if (f.b) f.b[0] = 0;
