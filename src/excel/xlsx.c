@@ -494,6 +494,7 @@ typedef struct {
     int rule; /* the conditional format being read, or -1 */
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
+    int in_band;    /* 1 reading the page header, 2 the footer */
     int in_list;    /* the choices of a drop-down list */
     int limits;     /* the validation being read holds numbers between two */
     PickList list;
@@ -621,6 +622,9 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "tabColor")) {
         const char *rgb = attr(a, "rgb");
         if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
+    } else if (!strcmp(l, "oddHeader") || !strcmp(l, "oddFooter")) {
+        x->in_band = l[3] == 'H' ? 1 : 2;
+        buf_clear(&x->cf);
     } else if (!strcmp(l, "pageMargins")) {
         static const char *const side[4] = {"left", "right", "top", "bottom"};
         float *m = x->sh->marg;
@@ -753,6 +757,10 @@ static void sx_end(void *ud, const char *el)
             snprintf(x->list.items, sizeof x->list.items, "=%s", f);
         if (x->list.items[0] && x->sh->nlists < MAXLISTS) x->sh->lists[x->sh->nlists++] = x->list;
         x->list.r1 = -1;
+    } else if (x->in_band && (!strcmp(l, "oddHeader") || !strcmp(l, "oddFooter"))) {
+        char *to = x->in_band == 1 ? x->sh->head : x->sh->foot;
+        snprintf(to, sizeof x->sh->head, "%.*s", (int)x->cf.n, x->cf.b ? (char *)x->cf.b : "");
+        x->in_band = 0;
     } else if (!strcmp(l, "formula") && x->in_formula) {
         x->in_formula = 0;
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
@@ -827,7 +835,7 @@ static void sx_end(void *ud, const char *el)
 static void sx_chars(void *ud, const char *t, int n)
 {
     SX *x = ud;
-    if (x->in_formula || x->in_list)
+    if (x->in_formula || x->in_list || x->in_band)
         buf_put(&x->cf, t, n);
     else if (x->in_v)
         buf_put(&x->v, t, n);
@@ -2155,6 +2163,20 @@ int xlsx_save(const char *path)
             if (sh->turned) buf_f(&sx, " orientation=\"%s\"", sh->turned == 1 ? "portrait" : "landscape");
             if (sh->fit) buf_s(&sx, " fitToWidth=\"1\" fitToHeight=\"0\"");
             buf_s(&sx, "/>");
+        }
+        if (sh->head[0] || sh->foot[0]) {
+            buf_s(&sx, "<headerFooter>");
+            if (sh->head[0]) {
+                buf_s(&sx, "<oddHeader>");
+                buf_esc(&sx, sh->head, strlen(sh->head));
+                buf_s(&sx, "</oddHeader>");
+            }
+            if (sh->foot[0]) {
+                buf_s(&sx, "<oddFooter>");
+                buf_esc(&sx, sh->foot, strlen(sh->foot));
+                buf_s(&sx, "</oddFooter>");
+            }
+            buf_s(&sx, "</headerFooter>");
         }
         if (sh->nchart) {
             ndrawings++;

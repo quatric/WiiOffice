@@ -1982,6 +1982,8 @@ static void duplicate_sheet(void)
     to->head_print = from->head_print;
     to->centred = from->centred;
     memcpy(to->marg, from->marg, sizeof to->marg);
+    memcpy(to->head, from->head, sizeof to->head);
+    memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
     to->nlinks = from->nlinks;

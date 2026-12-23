@@ -1,6 +1,7 @@
 /* File > Export PDF for a sheet: the cells in use and what floats over them, as many columns and rows to a page as
    fit, landscape when they are wider than the page. A chart or picture that crosses a page edge is carried on over it.
  */
+#include <time.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -334,6 +335,54 @@ static int note_pages(const Job *j, PdfOut *o, int want)
     return before < 0 ? 0 : page + 1;
 }
 
+/* A header or footer as a file writes it: &L, &C and &R start the three parts, &P is the page, &N the
+ * number of pages, &A the sheet, &D the date, && an ampersand. The codes for looks are passed over. */
+static void band_out(PdfOut *o, const Job *j, const char *s, float y, int page)
+{
+    char part[3][256] = {{0}};
+    int at = 1;
+    while (*s) {
+        char add[64] = {0};
+        if (*s != '&') {
+            add[0] = *s++;
+        } else {
+            int code = s[1];
+            s += code ? 2 : 1;
+            if (code == 'L' || code == 'C' || code == 'R') {
+                at = code == 'L' ? 0 : code == 'C' ? 1 : 2;
+                continue;
+            }
+            if (code == 'P')
+                snprintf(add, sizeof add, "%d", page);
+            else if (code == 'N')
+                snprintf(add, sizeof add, "%d", j->nused);
+            else if (code == 'A')
+                snprintf(add, sizeof add, "%s", j->sh->name);
+            else if (code == 'D') {
+                time_t now = time(NULL);
+                strftime(add, sizeof add, "%Y-%m-%d", localtime(&now));
+            } else if (code == '&')
+                add[0] = '&';
+            else if (code == '"') { /* a font's name */
+                while (*s && *s++ != '"') {
+                }
+            } else if (code >= '0' && code <= '9') { /* a size */
+                while (*s >= '0' && *s <= '9')
+                    s++;
+            } else if (code == 'K') { /* a colour */
+                for (int i = 0; i < 6 && *s; i++)
+                    s++;
+            }
+        }
+        size_t have = strlen(part[at]);
+        snprintf(part[at] + have, sizeof part[at] - have, "%s", add);
+    }
+    const float right = j->w * j->scale - j->pr;
+    for (int i = 0; i < 3; i++)
+        if (part[i][0])
+            pdfw_label(o, part[i], 8, i == 0 ? j->pl : i == 1 ? (j->pl + right) / 2 : right, y, i, 0, 0x404040);
+}
+
 static void draw_page(PdfOut *o, int k, void *ud)
 {
     const Job *j = ud;
@@ -404,6 +453,11 @@ static void draw_page(PdfOut *o, int k, void *ud)
         PDFW_PUT(o, "Q\n");
         o->high = paper;
         o->zoom = 0;
+    }
+    if (sh->head[0]) band_out(o, j, sh->head, 20, k + 1);
+    if (sh->foot[0]) {
+        band_out(o, j, sh->foot, paper - 18, k + 1);
+        return;
     }
     char num[24];
     snprintf(num, sizeof num, "%d / %d", k + 1, j->nused);

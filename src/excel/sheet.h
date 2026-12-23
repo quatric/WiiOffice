@@ -128,15 +128,16 @@ typedef struct {
     int nmerge;
     Merge parea[1]; /* the part that Export PDF prints, when there is one */
     int nparea;
-    int trow, ntrows; /* rows repeated at the top of every page it prints */
-    int tcol, ntcols; /* columns repeated at the left of them */
-    u8 turned;        /* how its pages stand: 0 as they best fit, 1 upright, 2 on their side */
-    u8 fit;           /* shrunk until every column is on one page */
-    u8 grid_print;    /* the lines between cells are printed too */
-    u8 note_print;    /* the comments are listed after the last page */
-    u8 head_print;    /* row numbers and column letters are printed */
-    u8 centred;       /* each page's cells sit in the middle of its width */
-    float marg[4];    /* page margins in inches: left, right, top, bottom; all 0 is the usual */
+    int trow, ntrows;          /* rows repeated at the top of every page it prints */
+    int tcol, ntcols;          /* columns repeated at the left of them */
+    u8 turned;                 /* how its pages stand: 0 as they best fit, 1 upright, 2 on their side */
+    u8 fit;                    /* shrunk until every column is on one page */
+    u8 grid_print;             /* the lines between cells are printed too */
+    u8 note_print;             /* the comments are listed after the last page */
+    u8 head_print;             /* row numbers and column letters are printed */
+    u8 centred;                /* each page's cells sit in the middle of its width */
+    float marg[4];             /* page margins in inches: left, right, top, bottom; all 0 is the usual */
+    char head[256], foot[256]; /* what a file puts over and under its pages, with its & codes */
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;

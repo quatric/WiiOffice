@@ -3958,6 +3958,7 @@ typedef struct {
     int trow, ntrows, tcol, ntcols;
     u8 turned, fit, grid_print, note_print, head_print, centred;
     float marg[4];
+    char head[256], foot[256];
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4009,6 +4010,8 @@ BookSnap *book_snap(void)
         d->head_print = sh->head_print;
         d->centred = sh->centred;
         memcpy(d->marg, sh->marg, sizeof d->marg);
+        memcpy(d->head, sh->head, sizeof d->head);
+        memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
         memcpy(d->links, sh->links, sizeof d->links);
@@ -4070,6 +4073,8 @@ void book_snap_restore(BookSnap *b)
         sh->head_print = d->head_print;
         sh->centred = d->centred;
         memcpy(sh->marg, d->marg, sizeof sh->marg);
+        memcpy(sh->head, d->head, sizeof sh->head);
+        memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;
         memcpy(sh->links, d->links, sizeof sh->links);
