@@ -717,30 +717,43 @@ static void table_fit(Obj *o)
     if (need > o->h / o->rows) o->h = need * o->rows;
 }
 
-/* a table of another size, keeping what still fits */
-static void table_resize(Obj *o, int rows, int cols)
+/* a table with a row or a column more or less at `ar` or `ac`; the others keep what they hold */
+static void table_change(Obj *o, int rows, int cols, int ar, int ac)
 {
     if (rows < 1 || cols < 1 || rows > 30 || cols > 12) return;
     SPara *np = calloc(rows * cols, sizeof *np);
     if (!np) return;
-    SPara model = o->p[0];
+    int here = tcell < o->rows * o->cols ? tcell : 0;
+    SPara model = o->p[here]; /* a new cell is lettered like the one you were in */
+    int cur_r = here / o->cols, cur_c = here % o->cols;
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++) {
-            int old = r * o->cols + c;
-            if (r < o->rows && c < o->cols)
-                np[r * cols + c] = o->p[old], o->p[old].s = NULL;
-            else
-                np[r * cols + c] = model, np[r * cols + c].s = strdup("");
+            int fr = r, fc = c; /* where this cell's words were */
+            if (rows > o->rows && r >= ar) fr = r == ar ? -1 : r - 1;
+            if (rows < o->rows && r >= ar) fr = r + 1;
+            if (cols > o->cols && c >= ac) fc = c == ac ? -1 : c - 1;
+            if (cols < o->cols && c >= ac) fc = c + 1;
+            SPara *to = &np[r * cols + c];
+            if (fr >= 0 && fc >= 0 && fr < o->rows && fc < o->cols) {
+                *to = o->p[fr * o->cols + fc];
+                o->p[fr * o->cols + fc].s = NULL;
+            } else {
+                *to = model;
+                to->s = strdup("");
+            }
         }
     for (int i = 0; i < o->np; i++)
         free(o->p[i].s);
     free(o->p);
     o->h = o->h / o->rows * rows;
+    if (rows != o->rows) cur_r = ar < rows ? ar : rows - 1;
+    if (cols != o->cols) cur_c = ac < cols ? ac : cols - 1;
     o->p = np;
     o->np = o->pcap = rows * cols;
     o->rows = rows;
     o->cols = cols;
-    tcell = 0;
+    tcell = cur_r * cols + cur_c;
+    tcaret_key = -1;
     deck_modified = 1;
     want_thumb = 1;
 }
@@ -2299,10 +2312,11 @@ static void do_cmd(int cmd, int arg)
     case CMD_TABLEMENU: {
         static const char *sizes[4] = {"2 x 2", "3 columns, 4 rows", "4 columns, 5 rows", "6 columns, 6 rows"};
         static const int code[4] = {202, 403, 504, 606};
-        static const char *ops[4] = {"Add row", "Delete row", "Add column", "Delete column"};
+        static const char *ops[6] = {"Insert row above",   "Insert row below",    "Delete row",
+                                     "Insert column left", "Insert column right", "Delete column"};
         ui_popup_open(px_, py_);
         if (table_sel())
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 6; i++)
                 ui_popup_add(ops[i], CMD_TABLEOP, i, 0xFFFFFFFF, 0);
         else
             for (int i = 0; i < 4; i++)
@@ -2331,7 +2345,9 @@ static void do_cmd(int cmd, int arg)
         if (table_sel()) {
             ckpt();
             Obj *t = table_sel();
-            table_resize(t, t->rows + (arg == 0) - (arg == 1), t->cols + (arg == 2) - (arg == 3));
+            int r = tcell / t->cols, c = tcell % t->cols;
+            table_change(t, t->rows + (arg < 2) - (arg == 2), t->cols + (arg == 3 || arg == 4) - (arg == 5),
+                         r + (arg == 1), c + (arg == 4));
         }
         break;
     case CMD_ALIGNMENU: {
@@ -3586,7 +3602,7 @@ static void handle_key(const input_key_event *ev)
             if (tcell == cells - 1 && !(ev->mods & INPUT_MOD_SHIFT) && t->rows < 30) { /* past the end: a new row */
                 ckpt();
                 t = table_sel();
-                table_resize(t, t->rows + 1, t->cols);
+                table_change(t, t->rows + 1, t->cols, t->rows, 0);
                 if (t->rows * t->cols > cells) tcell = cells;
                 return;
             }
