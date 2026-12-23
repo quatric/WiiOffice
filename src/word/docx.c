@@ -11,6 +11,8 @@
 #include "filesave.h"
 #include "gfx.h"
 
+void text_copy(char *to, int cap, const char *s); /* zipio.c; its header would clash with the Buf here */
+
 const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 
 /* a number from a file, kept small enough that sums with it cannot overflow */
@@ -299,8 +301,9 @@ static void zip_finish(Buf *out, ZEnt *ents, int ne)
 /* ================================================================= reader */
 typedef struct {
     int in_body, in_ppr, in_rpr, in_r, in_t, in_tbl;
-    int cropping; /* 1 + the picture just read, for the crop that follows it */
-    int in_tabs;  /* inside a paragraph's list of tab stops */
+    int cropping;  /* 1 + the picture just read, for the crop that follows it */
+    char alt[200]; /* the description met ahead of the picture it belongs to */
+    int in_tabs;   /* inside a paragraph's list of tab stops */
     TabSet stops;
     int first_para, cell_idx;
     int row_new, cell_pars;
@@ -576,10 +579,16 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->ext_cy = y ? atol(y) : 0;
         return;
     }
+    if (!strcmp(el, "wp:docPr")) {
+        text_copy(s->alt, sizeof s->alt, attr(a, "descr"));
+        return;
+    }
     if (!strcmp(el, "a:blip")) {
         int had = doc_npics;
         load_pic(s, attr(a, "r:embed"));
         s->cropping = doc_npics > had ? doc_npics : 0;
+        if (s->cropping) memcpy(doc_pics[s->cropping - 1].alt, s->alt, sizeof s->alt);
+        s->alt[0] = 0;
         return;
     }
     if (!strcmp(el, "a:srcRect") && s->cropping) {
@@ -1243,7 +1252,17 @@ static void write_pic(Buf *b, const Para *p)
     char t[1400];
     long cx = (long)(p->pw * 12700), cy = (long)(p->ph * 12700);
     snprintf(t, sizeof t,
-             "<w:r><w:drawing><wp:inline><wp:extent cx=\"%ld\" cy=\"%ld\"/><wp:docPr id=\"%d\" name=\"Picture %d\"/>"
+             "<w:r><w:drawing><wp:inline><wp:extent cx=\"%ld\" cy=\"%ld\"/><wp:docPr id=\"%d\" name=\"Picture %d\"", cx,
+             cy, p->pic, p->pic);
+    buf_s(b, t);
+    const char *alt = doc_pics[p->pic - 1].alt;
+    if (alt[0]) {
+        buf_s(b, " descr=\"");
+        buf_esc(b, alt, strlen(alt));
+        buf_s(b, "\"");
+    }
+    snprintf(t, sizeof t,
+             "/>"
              "<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">"
              "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
              "<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
@@ -1252,7 +1271,7 @@ static void write_pic(Buf *b, const Para *p)
              "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>"
              "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
              "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-             cx, cy, p->pic, p->pic, p->pic, p->pic, p->pic, cut, cx, cy);
+             p->pic, p->pic, p->pic, cut, cx, cy);
     buf_s(b, t);
 }
 

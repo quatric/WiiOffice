@@ -275,6 +275,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
             p->sl->o[p->cur].link = (u8)deck_url_add(to->target);
     }
     if (!strcmp(el, "cNvPr") && !p->skip && p->sl && p->cur >= 0 && p->cur < p->sl->n && !p->sl->o[p->cur].xid) {
+        text_copy(p->sl->o[p->cur].alt, sizeof p->sl->o[p->cur].alt, attr(a, "descr"));
         const char *id = attr(a, "id");
         if (id) p->sl->o[p->cur].xid = (u16)atoi(id);
     }
@@ -1323,10 +1324,13 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         "chevron", "parallelogram", "wedgeRectCallout", "plus",    "heart"};
     if (o->type == OB_PIC) {
         if (!o->img) return;
-        buf_f(
-            b,
-            "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"%s<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>",
-            id, id, tail);
+        buf_f(b, "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"", id, id);
+        if (o->alt[0]) {
+            buf_s(b, " descr=\"");
+            buf_esc(b, o->alt, strlen(o->alt));
+            buf_s(b, "\"");
+        }
+        buf_f(b, "%s<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>", tail);
         buf_f(b, "<p:blipFill><a:blip r:embed=\"rId%d\"/>", rid);
         if (o->crop[0] || o->crop[1] || o->crop[2] || o->crop[3])
             buf_f(b, "<a:srcRect l=\"%d\" t=\"%d\" r=\"%d\" b=\"%d\"/>", o->crop[0], o->crop[1], o->crop[2],

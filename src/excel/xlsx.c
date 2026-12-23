@@ -1054,6 +1054,7 @@ typedef struct {
     char rid[16];
     int in_from, in_to, in_col, in_row, pic;
     int crop[4];
+    char alt[200];
     Buf t;
 } DX;
 typedef struct {
@@ -1086,6 +1087,8 @@ static void dr_start(void *ud, const char *el, const char **a)
         x->d[x->cur].in_col = 1;
     else if (!strcmp(l, "row"))
         x->d[x->cur].in_row = 1;
+    else if (!strcmp(l, "cNvPr"))
+        text_copy(x->d[x->cur].alt, sizeof x->d[x->cur].alt, attr(a, "descr"));
     else if (!strcmp(l, "srcRect")) {
         static const char *const side[4] = {"l", "t", "r", "b"};
         for (int i = 0; i < 4; i++) {
@@ -1218,6 +1221,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
             ch->type = CHART_PICTURE;
             ch->sheet = -1;
             memcpy(ch->crop, dw->d[i].crop, sizeof ch->crop);
+            memcpy(ch->alt, dw->d[i].alt, sizeof ch->alt);
             ch->r1 = at;
             float left = col_x(sh, dw->d[i].fc) + dw->d[i].fco / 9525.0f,
                   top = row_y(sh, dw->d[i].fr) + dw->d[i].fro / 9525.0f;
@@ -2403,13 +2407,19 @@ int xlsx_save(const char *path)
                     if (ch->crop[0] || ch->crop[1] || ch->crop[2] || ch->crop[3])
                         snprintf(cut, sizeof cut, "<a:srcRect l=\"%d\" t=\"%d\" r=\"%d\" b=\"%d\"/>", ch->crop[0],
                                  ch->crop[1], ch->crop[2], ch->crop[3]);
+                    buf_f(&dx, "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"%d\" name=\"Picture %d\"", k + 2, k + 1);
+                    if (ch->alt[0]) {
+                        buf_s(&dx, " descr=\"");
+                        buf_esc(&dx, ch->alt, strlen(ch->alt));
+                        buf_s(&dx, "\"");
+                    }
                     buf_f(
                         &dx,
-                        "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"%d\" name=\"Picture %d\"/><xdr:cNvPicPr/></xdr:nvPicPr>"
+                        "/><xdr:cNvPicPr/></xdr:nvPicPr>"
                         "<xdr:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
                         "r:embed=\"rId%d\"/>%s<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom "
                         "prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>",
-                        k + 2, k + 1, k + 1, cut);
+                        k + 1, cut);
                     buf_f(&drel,
                           "<Relationship Id=\"rId%d\" "
                           "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "

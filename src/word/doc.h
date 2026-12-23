@@ -216,7 +216,8 @@ int ed_set_note(const char *s);                   /* the caret paragraph's comme
 typedef struct {
     u8 *data; /* the PNG or JPEG file as it was read */
     long n;
-    int crop[4]; /* cut off its left, top, right and bottom, in 100000ths */
+    int crop[4];   /* cut off its left, top, right and bottom, in 100000ths */
+    char alt[200]; /* its description, for those who cannot see it */
 } DocPic;
 extern DocPic doc_pics[MAXPICS];
 extern int doc_npics;

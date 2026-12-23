@@ -83,6 +83,18 @@ void buf_esc(Buf *b, const char *s, int n)
         }
     }
 }
+void text_copy(char *to, int cap, const char *s)
+{
+    int n = s ? (int)strlen(s) : 0;
+    if (n >= cap) {
+        n = cap - 1;
+        while (n && (s[n] & 0xC0) == 0x80)
+            n--;
+    }
+    if (n) memcpy(to, s, n);
+    to[n] = 0;
+}
+
 void buf_u8(Buf *b, u32 cp)
 {
     char t[4];

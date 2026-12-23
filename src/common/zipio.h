@@ -9,7 +9,9 @@ typedef struct {
 int buf_put(Buf *b, const void *d, long n);
 int buf_s(Buf *b, const char *s);
 void buf_esc(Buf *b, const char *s, int n); /* XML-escape */
-void buf_u8(Buf *b, u32 cp);                /* append a code point as UTF-8 */
+/* as much of s as fits, not splitting a UTF-8 character; s may be NULL */
+void text_copy(char *to, int cap, const char *s);
+void buf_u8(Buf *b, u32 cp); /* append a code point as UTF-8 */
 void buf_f(Buf *b, const char *fmt, ...);
 
 u8 *zip_file_read(const char *path, long *n);

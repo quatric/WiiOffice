@@ -61,10 +61,11 @@ typedef struct {
     long imgn;
     char imgext[8];
     char label[32];
-    u8 link;     /* what a click on it does in the show: 0 nothing, 1 next, 2 back, 3 first, 4 last slide, 5 ends it,
-                    LINK_WEB and up: a web address, see deck_url */
-    u8 turn;     /* quarter turns clockwise a picture is shown at; x, y, w, h is the box it fills */
-    int crop[4]; /* what is cut off a picture: left, top, right, bottom before turning, in 100000ths */
+    u8 link;       /* what a click on it does in the show: 0 nothing, 1 next, 2 back, 3 first, 4 last slide, 5 ends it,
+                      LINK_WEB and up: a web address, see deck_url */
+    u8 turn;       /* quarter turns clockwise a picture is shown at; x, y, w, h is the box it fills */
+    char alt[200]; /* a picture's description, for those who cannot see it */
+    int crop[4];   /* what is cut off a picture: left, top, right, bottom before turning, in 100000ths */
 } Obj;
 
 typedef struct {
