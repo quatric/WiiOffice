@@ -57,6 +57,8 @@ typedef struct {
 } PdfMark;
 /* the bookmarks of the next pdfw_save, which forgets them again; they are read, not copied */
 void pdfw_outline(const PdfMark *marks, int n);
+/* for the next pdfw_save only: gives each page its own size, before it is drawn */
+void pdfw_sizes(void (*size)(int page, float *w, float *h, void *ud));
 /* writes pages of one size, drawn by draw(); picture i is shown with "/Ii Do". 0 when it could not be written */
 int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *o, int page, void *ud), void *ud,
               const PdfPic *pics, int npics);

@@ -30,6 +30,8 @@ typedef struct {
     float th;              /* how tall the repeated rows are, 0 for none */
     int used[1024], nused; /* the pages with something on them */
     void (*chart)(PdfOut *o, Chart *ch, float w, float h); /* draws one at the origin, as on screen */
+    int before, of;                                        /* pages of other sheets ahead of it, and in all */
+    RuleSeen seen[MAXRULES];                               /* what each rule found in its range */
 } Job;
 
 static float col_pt(const Sheet *sh, int c)
@@ -42,7 +44,7 @@ static float row_pt(const Sheet *sh, int r)
     return sh->rowh[r] * SCALE;
 }
 
-static RuleSeen seen_by[MAXRULES]; /* what each rule found in its range, for the pages being made */
+static const RuleSeen *seen_by; /* those of the sheet whose page is being made */
 
 static float text_wide(const char *s, int n, int face, float pt)
 {
@@ -355,7 +357,7 @@ static void band_out(PdfOut *o, const Job *j, const char *s, float y, int page)
             if (code == 'P')
                 snprintf(add, sizeof add, "%d", page);
             else if (code == 'N')
-                snprintf(add, sizeof add, "%d", j->nused);
+                snprintf(add, sizeof add, "%d", j->of);
             else if (code == 'A')
                 snprintf(add, sizeof add, "%s", j->sh->name);
             else if (code == 'D') {
@@ -383,9 +385,9 @@ static void band_out(PdfOut *o, const Job *j, const char *s, float y, int page)
             pdfw_label(o, part[i], 8, i == 0 ? j->pl : i == 1 ? (j->pl + right) / 2 : right, y, i, 0, 0x404040);
 }
 
-static void draw_page(PdfOut *o, int k, void *ud)
+static void draw_job(PdfOut *o, int k, const Job *j)
 {
-    const Job *j = ud;
+    seen_by = j->seen;
     if (k >= j->nused) {
         note_pages(j, o, k - j->nused);
         return;
@@ -454,19 +456,19 @@ static void draw_page(PdfOut *o, int k, void *ud)
         o->high = paper;
         o->zoom = 0;
     }
-    if (sh->head[0]) band_out(o, j, sh->head, 20, k + 1);
+    if (sh->head[0]) band_out(o, j, sh->head, 20, j->before + k + 1);
     if (sh->foot[0]) {
-        band_out(o, j, sh->foot, paper - 18, k + 1);
+        band_out(o, j, sh->foot, paper - 18, j->before + k + 1);
         return;
     }
     char num[24];
-    snprintf(num, sizeof num, "%d / %d", k + 1, j->nused);
+    snprintf(num, sizeof num, "%d / %d", j->before + k + 1, j->of);
     pdfw_label(o, sh->name, 8, j->pl, paper - 18, 0, 0, 0x808080);
     pdfw_label(o, num, 8, j->w * j->scale - j->pr, paper - 18, 2, 0, 0x808080);
 }
 
-int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *, float, float), const PdfPic *pics,
-                   int npics)
+/* works out where one sheet's pages fall, and how many there are, comments and all */
+static int prepare(Job *out, Sheet *sh, void (*chart)(PdfOut *, Chart *, float, float))
 {
     static Job j;
     memset(&j, 0, sizeof j);
@@ -537,10 +539,92 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
         if (has_something(&j, k / j.nrows, k % j.nrows)) j.used[j.nused++] = k;
     if (!j.nused) j.used[j.nused++] = 0; /* an empty sheet still makes a page */
     for (int k = 0; k < sh->nrule; k++)
-        rule_look(sh, &sh->rules[k], &seen_by[k]);
+        rule_look(sh, &sh->rules[k], &j.seen[k]);
     j.paper_w = paper_w, j.paper_h = paper_h;
-    int ok = pdfw_save(path, j.nused + note_pages(&j, NULL, 0), paper_w, paper_h, draw_page, &j, pics, npics);
-    for (int k = 0; k < sh->nrule; k++)
-        rule_done(&seen_by[k]);
+    *out = j;
+    return j.nused + note_pages(out, NULL, 0);
+}
+
+/* the sheets going into one file */
+typedef struct {
+    Job job[MAXSHEETS];
+    int n, first[MAXSHEETS + 1];
+} Pages;
+
+static const Job *job_of(const Pages *p, int *k)
+{
+    int i = 0;
+    while (i + 1 < p->n && *k >= p->first[i + 1])
+        i++;
+    *k -= p->first[i];
+    return &p->job[i];
+}
+
+static void page_size(int k, float *w, float *h, void *ud)
+{
+    const Job *j = job_of(ud, &k);
+    *w = j->paper_w, *h = j->paper_h;
+}
+
+static void draw_page(PdfOut *o, int k, void *ud)
+{
+    const Job *j = job_of(ud, &k);
+    int was = B.active; /* charts and pictures are drawn from the sheet in front */
+    for (int i = 0; i < B.n; i++)
+        if (B.s[i] == j->sh) B.active = i;
+    draw_job(o, k, j);
+    B.active = was;
+}
+
+static int pages_save(Sheet *const *sheets, int count, const char *path, void (*chart)(PdfOut *, Chart *, float, float),
+                      const PdfPic *pics, int npics)
+{
+    static Pages p;
+    static PdfMark marks[MAXSHEETS];
+    static u32 names[MAXSHEETS][40];
+    int total = 0;
+    p.n = 0;
+    for (int i = 0; i < count && i < MAXSHEETS; i++) {
+        p.first[p.n] = total;
+        total += prepare(&p.job[p.n], sheets[i], chart);
+        p.n++;
+    }
+    for (int i = 0, ahead = 0, of = 0; i < 2; i++) { /* the cell pages are numbered right through */
+        for (int s = 0; s < p.n; s++) {
+            if (!i)
+                of += p.job[s].nused;
+            else
+                p.job[s].before = ahead, p.job[s].of = of, ahead += p.job[s].nused;
+        }
+    }
+    if (p.n > 1) {
+        for (int s = 0; s < p.n; s++) {
+            int len = 0;
+            for (const char *t = p.job[s].sh->name; *t && len < 40;)
+                names[s][len++] = gfx_utf8_next(&t);
+            marks[s] = (PdfMark){names[s], len, 0, p.first[s], p.job[s].paper_h};
+        }
+        pdfw_outline(marks, p.n);
+    }
+    pdfw_sizes(page_size);
+    int ok = pdfw_save(path, total, p.job[0].paper_w, p.job[0].paper_h, draw_page, &p, pics, npics);
+    for (int s = 0; s < p.n; s++)
+        for (int k = 0; k < p.job[s].sh->nrule; k++)
+            rule_done(&p.job[s].seen[k]);
     return ok;
+}
+
+int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *, float, float), const PdfPic *pics,
+                   int npics)
+{
+    return pages_save(&sh, 1, path, chart, pics, npics);
+}
+
+int book_pdf_save(const char *path, void (*chart)(PdfOut *, Chart *, float, float), const PdfPic *pics, int npics)
+{
+    Sheet *shown[MAXSHEETS];
+    int n = 0;
+    for (int i = 0; i < B.n && n < MAXSHEETS; i++)
+        if (!B.s[i]->hidden) shown[n++] = B.s[i];
+    return pages_save(shown, n, path, chart, pics, npics);
 }

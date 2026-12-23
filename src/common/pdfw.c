@@ -253,6 +253,13 @@ void pdfw_outline(const PdfMark *m, int n)
     nmarks = n;
 }
 
+static void (*sizer)(int, float *, float *, void *);
+
+void pdfw_sizes(void (*size)(int, float *, float *, void *))
+{
+    sizer = size;
+}
+
 /* the bookmark that m[i] sits under, or -1 */
 static int mark_parent(int i)
 {
@@ -319,6 +326,7 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     page.npics = npics;
     if (!at) {
         nmarks = 0;
+        sizer = NULL;
         return 0;
     }
     PUT(&f, "%%PDF-1.4\n%%\xe2\xe3\xcf\xd3\n");
@@ -365,10 +373,13 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
         page.zoom = 0;
         page.shift = 0;
         links.n = 0;
+        float pw = w, ph = h;
+        if (sizer) sizer(k, &pw, &ph, ud);
+        page.high = ph;
         draw(&page, k, ud);
         pdfw_unclip(&page);
         BEGIN(first_page + 2 * k);
-        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R", w, h,
+        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R", pw, ph,
             first_page + 2 * k + 1);
         if (links.n) {
             PUT(&f, " /Annots [\n");
@@ -400,5 +411,6 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     free(page.s);
     free(links.s);
     nmarks = 0;
+    sizer = NULL;
     return ok;
 }

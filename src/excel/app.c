@@ -196,6 +196,7 @@ enum {
 static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1;
 static char path[256];
 static int pdf_export(const char *file);
+static int whole_book;     /* the next export takes every sheet */
 static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
 static float zoom = 1.0f;
@@ -4042,10 +4043,17 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(paper_name(SH()->paper), CMD_AREA, 16, 0xFFFFFFFF, 0);
         ui_popup_add("Page header...", CMD_AREA, 13, 0xFFFFFFFF, 0);
         ui_popup_add("Page footer...", CMD_AREA, 14, 0xFFFFFFFF, 0);
+        if (B.n > 1) ui_popup_add("Export all sheets as PDF", CMD_AREA, 17, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->rbreak[ar] || SH()->cbreak[ac] ? "Remove page break" : "Insert page break", CMD_AREA, 15,
                      0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
+        if (arg == 17) { /* the same export, taking every sheet; nothing in the book changes */
+            whole_book = 1;
+            do_cmd(CMD_PDF, 0);
+            whole_book = 0;
+            break;
+        }
         if (arg == 16) { /* A4, Letter, Legal, A3 */
             ckpt();
             u8 *pa = &SH()->paper;
@@ -5201,6 +5209,7 @@ static int pdf_export(const char *file)
         const u8 *data = book_pic(i, &len);
         if (data) pics[n++] = (PdfPic){data, len};
     }
+    if (whole_book) return book_pdf_save(file, pdf_chart_on, pics, n);
     return sheet_pdf_save(SH(), file, pdf_chart_on, pics, n);
 }
 
