@@ -893,19 +893,38 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         int lead = ((long)jan1 + (monday ? 5 : 6)) % 7;
         RET(vnum(floor((s - jan1 + lead) / 7) + 1));
     }
-    if (IS("NETWORKDAYS") || IS("WORKDAY")) {
+    if (IS("NETWORKDAYS") || IS("WORKDAY") || IS("NETWORKDAYS.INTL") || IS("WORKDAY.INTL")) {
         WANT(2);
         double from = floor(ARG(0)), to = floor(ARG(1));
         if (e || from < 0 || fabs(to) > 200000 || from > 200000) RET(verr("#VALUE!"));
-        Nums off = nums_of(a, 2, n);
-        int count = IS("NETWORKDAYS"), step = (count ? to >= from : to >= 0) ? 1 : -1, days = 0;
+        int intl = IS("NETWORKDAYS.INTL") || IS("WORKDAY.INTL");
+        unsigned rest = 1 << 0 | 1 << 6; /* the days off, bit 0 for Sunday */
+        if (intl && n > 2) {
+            Val w = to_scalar(a[2]);
+            if (w.t == V_STR) { /* seven marks, Monday first; 1 is a day off */
+                if (strlen(w.s) != 7 || strspn(w.s, "01") != 7 || !strchr(w.s, '0')) RET(verr("#VALUE!"));
+                rest = 0;
+                for (int i = 0; i < 7; i++)
+                    if (w.s[i] == '1') rest |= 1 << ((i + 1) % 7);
+            } else {
+                int k = w.t == V_EMPTY ? 1 : (int)w.n;
+                if (k >= 1 && k <= 7) /* two days together: 1 is Saturday and Sunday */
+                    rest = 1 << ((k + 5) % 7) | 1 << ((k + 6) % 7);
+                else if (k >= 11 && k <= 17) /* one day: 11 is Sunday */
+                    rest = 1 << (k - 11);
+                else
+                    RET(verr("#NUM!"));
+            }
+        }
+        Nums off = nums_of(a, intl ? 3 : 2, n);
+        int count = IS("NETWORKDAYS") || IS("NETWORKDAYS.INTL"), step = (count ? to >= from : to >= 0) ? 1 : -1, days = 0;
         long want = count ? 0 : labs((long)to), s = (long)from;
         if (count) {
             for (;; s += step) {
                 int dow = (s + 6) % 7, holiday = 0;
                 for (int i = 0; i < off.n; i++)
                     holiday |= floor(off.v[i]) == (double)s;
-                if (dow != 0 && dow != 6 && !holiday) days++;
+                if (!(rest >> dow & 1) && !holiday) days++;
                 if (s == (long)to) break;
             }
             free(off.v);
@@ -916,7 +935,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             int dow = (s + 6) % 7, holiday = 0;
             for (int i = 0; i < off.n; i++)
                 holiday |= floor(off.v[i]) == (double)s;
-            if (dow != 0 && dow != 6 && !holiday) want--;
+            if (!(rest >> dow & 1) && !holiday) want--;
         }
         free(off.v);
         RET(vnum(s));
@@ -1170,6 +1189,56 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         } else
             year = (ymd_serial(y2 + 1, 1, 1) - ymd_serial(y1, 1, 1)) / (y2 - y1 + 1);
         RET(vnum((to - from) / year));
+    }
+    if (IS("XNPV") || IS("XIRR")) {
+        int npv = IS("XNPV");
+        WANT(npv ? 3 : 2);
+        Nums flow = nums_of(a, npv ? 1 : 0, npv ? 2 : 1), when = nums_of(a, npv ? 2 : 1, npv ? 3 : 2);
+        double rate = npv ? ARG(0) : n > 2 ? ARG(2) : 0.1;
+        Val v = verr("#NUM!");
+        int up = 0, down = 0;
+        for (int i = 0; i < flow.n; i++)
+            up |= flow.v[i] > 0, down |= flow.v[i] < 0;
+        if (flow.n == when.n && flow.n && rate > -1 && (npv || (up && down))) {
+            for (int step = 0; step < 100; step++) { /* Newton's method for the rate that gives nothing */
+                double sum = 0, slope = 0;
+                for (int i = 0; i < flow.n; i++) {
+                    double years = (floor(when.v[i]) - floor(when.v[0])) / 365;
+                    double now = flow.v[i] / pow(1 + rate, years);
+                    sum += now;
+                    slope -= years * now / (1 + rate);
+                }
+                if (npv) {
+                    v = vnum(sum);
+                    break;
+                }
+                if (!slope) break;
+                double next = rate - sum / slope;
+                if (next <= -1) next = (rate - 1) / 2;
+                if (fabs(next - rate) < 1e-10) {
+                    v = vnum(next);
+                    break;
+                }
+                rate = next;
+            }
+        }
+        free(flow.v);
+        free(when.v);
+        RET(v);
+    }
+    if (IS("MIRR")) {
+        WANT(3);
+        Nums flow = nums_of(a, 0, 1);
+        double borrow = ARG(1), earn = ARG(2), paid = 0, got = 0;
+        for (int i = 0; i < flow.n; i++)
+            if (flow.v[i] < 0)
+                paid += flow.v[i] / pow(1 + borrow, i);
+            else
+                got += flow.v[i] * pow(1 + earn, flow.n - 1 - i);
+        int periods = flow.n - 1;
+        free(flow.v);
+        if (!paid || !got || periods < 1) RET(verr("#DIV/0!"));
+        NUMRET(pow(got / -paid, 1.0 / periods) - 1);
     }
     if (IS("MULTINOMIAL")) {
         Nums l = nums_of(a, 0, n);

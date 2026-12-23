@@ -1336,13 +1336,16 @@ static void write_chart(Buf *b, Chart *ch)
 static void write_formula(Buf *b, const char *f)
 {
     static const char *const newer[] = {
-        "IFS",          "SWITCH",       "MAXIFS",       "MINIFS",          "CONCAT",       "TEXTJOIN",    "XLOOKUP",
-        "XOR",          "IFNA",         "DAYS",         "ISOWEEKNUM",      "UNICHAR",      "UNICODE",     "ARABIC",
-        "BASE",         "DECIMAL",      "ISFORMULA",    "FORMULATEXT",     "TEXTBEFORE",   "TEXTAFTER",   "STDEV.S",
-        "STDEV.P",      "VAR.S",        "VAR.P",        "PERCENTILE.INC",  "QUARTILE.INC", "RANK.EQ",     "MODE.SNGL",
-        "COVARIANCE.P", "CEILING.MATH", "FLOOR.MATH",   "FORECAST.LINEAR", "NORM.DIST",    "NORM.S.DIST", "NORM.INV",
-        "NORM.S.INV",   "BINOM.DIST",   "POISSON.DIST", "GAMMA",           "BITAND",       "BITOR",       "BITXOR",
-        "BITLSHIFT",    "BITRSHIFT"};
+        "IFS",          "SWITCH",          "MAXIFS",       "MINIFS",       "CONCAT",
+        "TEXTJOIN",     "XLOOKUP",         "XOR",          "IFNA",         "DAYS",
+        "ISOWEEKNUM",   "UNICHAR",         "UNICODE",      "ARABIC",       "BASE",
+        "DECIMAL",      "ISFORMULA",       "FORMULATEXT",  "TEXTBEFORE",   "TEXTAFTER",
+        "STDEV.S",      "STDEV.P",         "VAR.S",        "VAR.P",        "PERCENTILE.INC",
+        "QUARTILE.INC", "RANK.EQ",         "MODE.SNGL",    "COVARIANCE.P", "CEILING.MATH",
+        "FLOOR.MATH",   "FORECAST.LINEAR", "NORM.DIST",    "NORM.S.DIST",  "NORM.INV",
+        "NORM.S.INV",   "BINOM.DIST",      "POISSON.DIST", "GAMMA",        "BITAND",
+        "BITOR",        "BITXOR",          "BITLSHIFT",    "BITRSHIFT",    "NETWORKDAYS.INTL",
+        "WORKDAY.INTL"};
     char quote = 0;
     const char *done = f;
     for (const char *p = f; *p; p++) {
