@@ -1120,7 +1120,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_SORT:
         ck(0);
-        if (!ed_sort_paras()) set_toast("Tables, pictures and page breaks cannot be sorted.");
+        if (!ed_sort_paras(arg)) set_toast("Tables, pictures and page breaks cannot be sorted.");
         want_scroll = 1;
         break;
     case CMD_COMMENT: {
@@ -1820,7 +1820,8 @@ static void ribbon_draw(void)
         group_label(x0, x - x0, "Editing");
         vsep(x, y, 62);
         x += 6;
-        if (btn(x + 74, y, 70, 56, "Sort A-Z", 0, 11, 0, 1)) do_cmd(CMD_SORT, 0);
+        if (btn(x + 74, y, 70, 26, "Sort A-Z", 0, 11, 0, 1)) do_cmd(CMD_SORT, 0);
+        if (btn(x + 74, y + 28, 70, 26, "Sort Z-A", 0, 11, 0, 1)) do_cmd(CMD_SORT, 1);
         if (btn(x, y, 70, 56, "Headings", 0, 11, 0, 1)) {
             do_cmd(CMD_HEADINGS, 0);
             px_ = x;

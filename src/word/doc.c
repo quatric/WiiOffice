@@ -2208,7 +2208,12 @@ static int para_cmp(const void *a, const void *b)
     return x->len - y->len;
 }
 
-int ed_sort_paras(void)
+static int para_cmp_down(const void *a, const void *b)
+{
+    return para_cmp(b, a);
+}
+
+int ed_sort_paras(int desc)
 {
     int from = 0, to = D.n - 1;
     if (ed_has_sel()) {
@@ -2221,7 +2226,7 @@ int ed_sort_paras(void)
         to--; /* empty lines at the end stay there */
     for (int i = from; i <= to; i++)
         if (D.p[i].tbl || D.p[i].pic || D.p[i].pagebreak) return 0;
-    qsort(D.p + from, to - from + 1, sizeof(Para), para_cmp);
+    qsort(D.p + from, to - from + 1, sizeof(Para), desc ? para_cmp_down : para_cmp);
     for (int i = from; i <= to; i++)
         D.p[i].dirty = 1;
     caret.p = from, caret.i = 0;

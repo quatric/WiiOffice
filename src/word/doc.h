@@ -209,12 +209,13 @@ Pos view_to_pos(float x, float absy);
 int doc_word_count(void);
 int doc_sel_words(void);
 int ed_insert_contents(void); /* 0 when there are no headings */
-int ed_sort_paras(void);      /* the selected paragraphs A to Z, or all; 0 if a table or picture is in the way */
-int ed_first_line(int on);    /* 0 when the caret is not at the start of a paragraph that can take it */
-void ed_shade(u32 rgb);       /* the selected paragraphs' background; 0 removes it */
-void ed_toggle_line(void);    /* a line under the caret's paragraph */
-void ed_toggle_box(void);     /* a box round the selected paragraphs, or off again */
-void ed_move_para(int by);    /* the caret's paragraph up or down */
+int ed_sort_paras(
+    int desc); /* the selected paragraphs A to Z, or Z to A, or all; 0 if a table or picture is in the way */
+int ed_first_line(int on); /* 0 when the caret is not at the start of a paragraph that can take it */
+void ed_shade(u32 rgb);    /* the selected paragraphs' background; 0 removes it */
+void ed_toggle_line(void); /* a line under the caret's paragraph */
+void ed_toggle_box(void);  /* a box round the selected paragraphs, or off again */
+void ed_move_para(int by); /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */
 float para_indent(const Para *p);
