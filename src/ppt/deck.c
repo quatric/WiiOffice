@@ -310,6 +310,29 @@ Slide *slide_new_layout(int at, int layout)
             }
         }
         break;
+    case 6: /* comparison: two columns, each with a heading of its own */
+        o = slide_add(s, OB_TEXT, 66, 28, 828, 100);
+        if (o) {
+            o->ph = PH_TITLE;
+            o->valign = VA_MID;
+            obj_add_para(o, "");
+        }
+        for (int k = 0; k < 2; k++) {
+            o = slide_add(s, OB_TEXT, 66 + k * 422, 134, 406, 56);
+            if (o) {
+                o->ph = PH_BODY;
+                o->valign = VA_BOT;
+                SPara *p = obj_add_para(o, "");
+                if (p) p->bullet = 0, p->flags |= F_B;
+            }
+            o = slide_add(s, OB_TEXT, 66 + k * 422, 198, 406, 300);
+            if (o) {
+                o->ph = PH_BODY;
+                o->valign = VA_TOP;
+                obj_add_para(o, "");
+            }
+        }
+        break;
     case 5: { /* section header: a heading low on the slide with a line under it */
         SPara *p;
         o = slide_add(s, OB_TEXT, 66, 134, 828, 224);

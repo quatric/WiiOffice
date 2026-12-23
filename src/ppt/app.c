@@ -1309,8 +1309,8 @@ static const u32 palette[10] = {0xFFC000, 0xED7D31, 0xFF0000, 0x70AD47, 0x4472C4
 static const char *palette_names[10] = {"Gold",   "Orange", "Red",        "Green", "Blue",
                                         "Purple", "Gray",   "Light Gray", "Black", "White"};
 static const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
-static const char *layout_names[6] = {"Title Slide", "Title and Content", "Title Only",
-                                      "Blank",       "Two Content",       "Section Header"};
+static const char *layout_names[7] = {"Title Slide", "Title and Content", "Title Only", "Blank",
+                                      "Two Content", "Section Header",    "Comparison"};
 static const char *shape_names[] = {"Text Box", "Rectangle",   "Rounded Rectangle", "Oval",          "Triangle",
                                     "Line",     "Arrow",       "Diamond",           "Pentagon",      "Hexagon",
                                     "Star",     "Block Arrow", "Chevron",           "Parallelogram", "Callout"};
@@ -1562,7 +1562,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_NEWMENU:
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 7; i++)
             ui_popup_add(layout_names[i], CMD_NEWSLIDE, i, 0xFFFFFFFF, 0);
         break;
     case CMD_NEWSLIDE:
