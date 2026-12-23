@@ -154,6 +154,7 @@ enum {
     CMD_PRESET,
     CMD_SHRINK,
     CMD_NOTE,
+    CMD_NEXTNOTE,
     CMD_LIST,
     CMD_PICK,
     CMD_FREEZE,
@@ -3417,6 +3418,25 @@ static void do_cmd(int cmd, int arg)
             sheet_set_input(SH(), ar, ac, pick_items[arg]);
         }
         break;
+    case CMD_NEXTNOTE: { /* the next commented cell along the rows, then on through the other sheets */
+        for (int k = 0; k <= B.n; k++) {
+            int i = (B.active + k) % B.n;
+            const Sheet *s = B.s[i];
+            long here = k ? -1 : (long)ar * MAXC + ac, best = -1;
+            for (int j = 0; j < s->nnotes; j++) {
+                long at = (long)s->notes[j].r * MAXC + s->notes[j].c;
+                if (at > here && (best < 0 || at < best)) best = at;
+            }
+            if (best < 0 || s->hidden) continue;
+            select_sheet(i);
+            ar = sr = (int)(best / MAXC), ac = sc = (int)(best % MAXC);
+            want_visible = 1;
+            goto found_note;
+        }
+        ui_toast("There are no comments.");
+    found_note:
+        break;
+    }
     case CMD_NOTE: {
         Note *q = note_at(ar, ac);
         ui_osk("Comment (empty to delete)", q ? q->text : "", 0, 126, on_osk_note);
@@ -3879,8 +3899,9 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Conditional");
         ui_vsep(x, y, 62);
         x += 4;
-        if (ui_btn(x, y, 66, 25, "Comment", 0, 11, note_at(ar, ac) != NULL, 1)) do_cmd(CMD_NOTE, 0);
-        if (ui_btn(x, y + 27, 66, 25, "Import CSV", 0, 10, 0, 1)) {
+        if (ui_btn(x, y, 66, 18, "Comment", 0, 10, note_at(ar, ac) != NULL, 1)) do_cmd(CMD_NOTE, 0);
+        if (ui_btn(x, y + 19, 66, 18, "Next note", 0, 10, 0, 1)) do_cmd(CMD_NEXTNOTE, 0);
+        if (ui_btn(x, y + 38, 66, 18, "Import CSV", 0, 10, 0, 1)) {
             px_ = x;
             py_ = y + 52;
             do_cmd(CMD_CSVMENU, 0);
