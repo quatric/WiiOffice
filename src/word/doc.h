@@ -74,15 +74,15 @@ typedef struct {
 typedef struct {
     float w, h, mt, mb, ml, mr;
     int pagenum;
-    char header[80]; /* text centred at the top of every page */
-                     /* a number centred at the foot of every page */
-    u32 bg;          /* page colour 0xRRGGBB with the top byte set; 0 is white */
-    int border;      /* a box around every page */
-    int linenums;    /* every line numbered in the margin, on through the document */
-    char footer[80]; /* text centred at the foot of every page */
-    int two;         /* the text runs in two columns */
-    int mark;        /* a faint word across every page: 0 none, else an entry of WATERMARKS */
-    int titlepg;     /* the first page is a title page: no header, footer or number on it */
+    char header[256]; /* text centred at the top of every page */
+                      /* a number centred at the foot of every page */
+    u32 bg;           /* page colour 0xRRGGBB with the top byte set; 0 is white */
+    int border;       /* a box around every page */
+    int linenums;     /* every line numbered in the margin, on through the document */
+    char footer[256]; /* text centred at the foot of every page */
+    int two;          /* the text runs in two columns */
+    int mark;         /* a faint word across every page: 0 none, else an entry of WATERMARKS */
+    int titlepg;      /* the first page is a title page: no header, footer or number on it */
 } Page;
 #define NWATERMARKS 4
 extern const char *const WATERMARKS[NWATERMARKS];

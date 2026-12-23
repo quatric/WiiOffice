@@ -90,7 +90,7 @@ typedef struct {
     int numbers; /* slide numbers in the corner */
     int date;    /* today's date along the foot */
     int loop;    /* the show starts again after the last slide, until Esc */
-    char footer[80];
+    char footer[256];
 } Deck;
 extern Deck DK;
 extern const Theme THEMES[];

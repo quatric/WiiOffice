@@ -418,7 +418,10 @@ static void osk_open(int purpose, const char *title, const char *initial, unsign
     OSK_DefaultConfig(&cfg);
     cfg.title = title;
     cfg.initial = initial;
-    cfg.max_chars = purpose == 2 ? 80 : purpose == 8 ? NOTELEN - 20 : 1024;
+    cfg.max_chars = purpose == 2                   ? 80
+                    : purpose == 8                 ? NOTELEN - 20
+                    : purpose == 7 || purpose == 9 ? sizeof PG.header - 1
+                                                   : 1024;
     cfg.layout = OSK_SystemLayout();
     cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF | (gfx_w() > 640 ? OSK_FLAG_WIDESCREEN : 0);
     cfg.screen_width = gfx_w();
@@ -2131,6 +2134,15 @@ static void ruler_draw(float pl, float y)
     }
 }
 
+/* a header or footer on the page at pl, centred, made smaller when it would not fit between the edges */
+static void running_text(const char *text, float pl, float base)
+{
+    int px = (int)(11 * zoom + 0.5f);
+    float wide = gfx_text_w(0, px, text), most = (PG.w - 72) * zoom;
+    if (wide > most && px > 1) px = (int)(px * most / wide), wide = gfx_text_w(0, px, text);
+    if (px > 0) gfx_text(0, px, text, pl + PG.w * zoom / 2 - wide / 2, base, RGB(89, 89, 89));
+}
+
 static void doc_draw(void)
 {
     if (edit_due) edited = caret, edit_due = 0;
@@ -2157,16 +2169,8 @@ static void doc_draw(void)
             gfx_text(0, px, word, pl + (PG.w * zoom - wide) / 2, top + PG.h * zoom / 2, COL(128, 128, 128, 60));
         }
         int bare = PG.titlepg && !k;
-        if (PG.header[0] && !bare) {
-            int px = (int)(11 * zoom + 0.5f);
-            gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,
-                     RGB(89, 89, 89));
-        }
-        if (PG.footer[0] && !bare) {
-            int px = (int)(11 * zoom + 0.5f);
-            gfx_text(0, px, PG.footer, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.footer) / 2,
-                     top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom, RGB(89, 89, 89));
-        }
+        if (PG.header[0] && !bare) running_text(PG.header, pl, top + 34 * zoom);
+        if (PG.footer[0] && !bare) running_text(PG.footer, pl, top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom);
         if (PG.pagenum && !bare) {
             char num[32];
             if (PG.pagenum == 2)

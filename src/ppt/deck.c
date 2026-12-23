@@ -1237,8 +1237,12 @@ void slide_render(const Slide *s, float ox, float oy, float k, int flags, const 
         obj_render(&s->o[i], ox + dx, oy, k, flags, &s->o[i] == editing, cp, ci);
     }
     int px = (int)(DK.h * k / 30);
-    if (DK.footer[0] && px >= 7)
-        gfx_text(0, px, DK.footer, ox + px, oy + DK.h * k - px * 0.8f, rgba(THEMES[DK.theme].text));
+    if (DK.footer[0] && px >= 7) { /* made smaller when it would run into the date and the slide number */
+        int fp = px;
+        float wide = gfx_text_w(0, fp, DK.footer), most = DK.w * k * 0.64f;
+        if (wide > most) fp = (int)(fp * most / wide);
+        if (fp > 0) gfx_text(0, fp, DK.footer, ox + px, oy + DK.h * k - px * 0.8f, rgba(THEMES[DK.theme].text));
+    }
     if (DK.date && px >= 7) {
         char d[24];
         deck_today(d, sizeof d);

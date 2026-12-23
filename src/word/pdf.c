@@ -88,6 +88,16 @@ static int page_of(float absy)
     return (int)(absy / (PG.h + PAGE_GAP));
 }
 
+/* a header or footer, centred, made smaller when it would not fit between the edges */
+static void running_text(PdfOut *o, const char *text, float base)
+{
+    float pt = 11, wide = 0, most = PG.w - 72;
+    for (const char *p = text; *p;)
+        wide += gfx_adv_em(FACE(0, 0, 0), gfx_utf8_next(&p)) * pt;
+    if (wide > most) pt *= most / wide;
+    pdfw_label(o, text, pt, PG.w / 2, base, 1, 0, 0x595959);
+}
+
 static void page_out(PdfOut *o, int k)
 {
     if (PG.bg) pdfw_box(o, 0, 0, PG.w, PG.h, PG.bg & 0xFFFFFF);
@@ -106,9 +116,8 @@ static void page_out(PdfOut *o, int k)
         PUT(o, "1 w 24 24 %.2f %.2f re S\n", PG.w - 48, PG.h - 48);
     }
     int bare = PG.titlepg && !k;
-    if (PG.header[0] && !bare) pdfw_label(o, PG.header, 11, PG.w / 2, 34, 1 ? 1 : 2, 0, 0x595959);
-    if (PG.footer[0] && !bare)
-        pdfw_label(o, PG.footer, 11, PG.w / 2, PG.h - (PG.pagenum ? 46 : 30), 1 ? 1 : 2, 0, 0x595959);
+    if (PG.header[0] && !bare) running_text(o, PG.header, 34);
+    if (PG.footer[0] && !bare) running_text(o, PG.footer, PG.h - (PG.pagenum ? 46 : 30));
     if (PG.pagenum && !bare) {
         char num[32];
         if (PG.pagenum == 2)
