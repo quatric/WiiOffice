@@ -50,9 +50,9 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
     float wide = 0;
     for (const u8 *p = (const u8 *)t; *p; p++)
         if ((*p & 0xC0) != 0x80) wide += gfx_adv_em(FACE(0, st.flags & S_B, st.flags & S_I), *p < 128 ? *p : 'x') * pt;
-    int how = st.align == AL_CENTER || st.align == AL_ACROSS ? 1
+    int how = st.align == AL_CENTER || st.align == AL_ACROSS                  ? 1
               : st.align == AL_RIGHT || (st.align != AL_LEFT && v.t == V_NUM) ? 2
-                                                                           : 0;
+                                                                              : 0;
     float at = how == 1 ? x + w / 2 : how == 2 ? x + w - 2 : x + 2;
     float base = y + h - (h - pt * 0.72f) / 2;
     PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h,

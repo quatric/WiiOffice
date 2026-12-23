@@ -20,6 +20,7 @@
 #include "help.h"
 #include "symbols.h"
 #include "image.h"
+#include "pdfw.h"
 #include "recent.h"
 #include <strings.h>
 #include "deck.h"
@@ -132,6 +133,7 @@ enum {
     CMD_REDO,
     CMD_SAVE,
     CMD_SAVEAS,
+    CMD_PDF,
     CMD_NEW,
     CMD_OPEN,
     CMD_UPDATE,
@@ -158,6 +160,7 @@ enum {
 static int snap_grid; /* a grid is drawn, and moved objects keep to it */
 static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1, last_tab_frame;
 static char path[256];
+static int pdf_export(const char *file);
 static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
 static int showing, show_idx;
 static int show_prev, show_t = 1000; /* the slide leaving, and frames into the transition */
@@ -2092,6 +2095,35 @@ static int follow_link(float mx, float my)
     return 0;
 }
 
+/* File > Export PDF: a page for every slide that is in the show, drawn by the same code as the show */
+static void pdf_slide(PdfOut *o, int page, void *ud)
+{
+    const int *which = ud;
+    gfx_to_pdf(o);
+    slide_render(DK.s[which[page]], 0, 0, 1, 0, NULL, 0, 0);
+    gfx_to_pdf(NULL);
+}
+
+static int pdf_export(const char *file)
+{
+    static int which[500];
+    static PdfPic pics[200];
+    int pages = 0, npics = 0;
+    for (int i = 0; i < DK.n && pages < 500; i++) {
+        if (DK.s[i]->hidden) continue;
+        which[pages++] = i;
+        for (int k = 0; k < DK.s[i]->n && npics < 200; k++) {
+            const Obj *o = &DK.s[i]->o[k];
+            if (o->type == OB_PIC && o->img) pics[npics++] = (PdfPic){o->img, o->imgn};
+        }
+    }
+    int reveal = deck_reveal;
+    deck_reveal = -1; /* with everything that would appear on a click */
+    int ok = pages && pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics);
+    deck_reveal = reveal;
+    return ok;
+}
+
 static void start_show(int from_start)
 {
     showing = 1;
@@ -3001,6 +3033,18 @@ static void do_cmd(int cmd, int arg)
         else
             ui_osk("File name", "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
         break;
+    case CMD_PDF: { /* beside the presentation, under its name */
+        static char out[320], msg[96];
+        snprintf(out, sizeof out, "%s", path[0] ? path : DOC_DIR "/Presentation.pptx");
+        char *dot = strrchr(out, '.');
+        if (dot && !strchr(dot, '/')) *dot = 0;
+        strncat(out, ".pdf", sizeof out - strlen(out) - 1);
+        mkdir(DOC_DIR, 0777);
+        const char *name = strrchr(out, '/');
+        snprintf(msg, sizeof msg, "%s %.60s", pdf_export(out) ? "Saved" : "Could not save", name ? name + 1 : out);
+        ui_toast(msg);
+        break;
+    }
     case CMD_SAVEAS:
         ui_osk("File name", path[0] ? ui_base(path) : "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
         break;
@@ -4846,10 +4890,11 @@ static int words_in(const char *s)
 
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Export Outline", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT,  CMD_NEW,           CMD_OPEN,   CMD_SAVE,
-                               CMD_SAVEAS, CMD_EXPORTOUTLINE, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
+    static const char *items[] = {"Info",           "New",        "Open",   "Save", "Save As",
+                                  "Export Outline", "Export PDF", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT,         CMD_NEW, CMD_OPEN,   CMD_SAVE, CMD_SAVEAS,
+                               CMD_EXPORTOUTLINE, CMD_PDF, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 9, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -4858,7 +4903,7 @@ static void backstage_draw(void)
             bs_page = 2;
             return;
         }
-        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE) backstage = 0;
+        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE || c == CMD_PDF) backstage = 0;
         do_cmd(c, 0);
     }
     float W = gfx_w();

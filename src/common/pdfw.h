@@ -6,14 +6,16 @@
 #include <gccore.h>
 #include <stddef.h>
 
-typedef struct {
+typedef struct PdfOut {
     char *s;
     size_t n, cap;
     int bad;
-    float high; /* the page's height, to measure from its top */
+    float high;                /* the page's height, to measure from its top */
+    const struct PdfPic *pics; /* the pictures the file holds */
+    int npics, clipped;
 } PdfOut;
 
-typedef struct {
+typedef struct PdfPic {
     const u8 *data; /* a JPEG or PNG file */
     long n;
 } PdfPic;
@@ -32,6 +34,16 @@ int pdfw_western(u32 c);
 /* faces: 0 plain, +1 bold, +2 italic, +4 Times instead of Helvetica */
 void pdfw_words(PdfOut *o, const u8 *s, int n, int face, float pt, float x, float y, u32 rgb);
 void pdfw_label(PdfOut *o, const char *utf, float pt, float x, float y, int how, int face, u32 rgb);
+/* the screen's drawing calls, as a page; colours here are RGBA */
+void pdfw_rect(PdfOut *o, float x, float y, float w, float h, u32 rgba);
+void pdfw_frame(PdfOut *o, float x, float y, float w, float h, u32 rgba);
+void pdfw_line(PdfOut *o, float x1, float y1, float x2, float y2, u32 rgba);
+void pdfw_poly(PdfOut *o, const float *xy, int n, u32 rgba);
+void pdfw_glyph(PdfOut *o, int face, float pt, u32 cp, float x, float y, u32 rgba);
+void pdfw_clip(PdfOut *o, float x, float y, float w, float h);
+void pdfw_unclip(PdfOut *o);
+/* picture "data" in the box, turned so many quarter turns clockwise */
+void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn);
 /* writes pages of one size, drawn by draw(); picture i is shown with "/Ii Do". 0 when it could not be written */
 int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *o, int page, void *ud), void *ud,
               const PdfPic *pics, int npics);

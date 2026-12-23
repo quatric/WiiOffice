@@ -7,6 +7,8 @@
 #include <string.h>
 #include <jpeglib.h>
 #include "image.h"
+#include "gfx.h"
+#include "pdfw.h"
 
 #define SLOTS 8
 #define MAXT  640 /* larger pictures are shrunk to fit a texture of this size */
@@ -199,6 +201,11 @@ static Pic *pic_of(const u8 *data, long n)
 
 int image_draw_turned(const u8 *data, long n, float x, float y, float w, float h, int turn)
 {
+    if (gfx_pdf()) {
+        int e = image_turn(data, n); /* the camera's turn comes first */
+        pdfw_picture(gfx_pdf(), data, x, y, w, h, turn + (e == 3 ? 2 : e == 6 ? 1 : e == 8 ? 3 : 0));
+        return 1;
+    }
     Pic *p = pic_of(data, n);
     if (!p || !p->tex || !p->tex->data) return 0;
     turn &= 3;

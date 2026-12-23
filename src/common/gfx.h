@@ -8,6 +8,11 @@
 /* faces: family*4 + (bold?1:0) + (italic?2:0); family 0 = sans, 1 = serif */
 #define FACE(fam, b, i) ((fam) * 4 + ((b) ? 1 : 0) + ((i) ? 2 : 0))
 
+/* while set, everything drawn goes onto this PDF page and not the screen */
+struct PdfOut;
+void gfx_to_pdf(struct PdfOut *o);
+struct PdfOut *gfx_pdf(void);
+
 int gfx_init(const char *fontdir); /* 0 on success */
 void gfx_begin(void);
 void gfx_end(void);

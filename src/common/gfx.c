@@ -6,6 +6,19 @@
 #include <grrlib.h>
 #include <gccore.h>
 #include "gfx.h"
+#include "pdfw.h"
+
+static PdfOut *to_pdf;
+
+void gfx_to_pdf(struct PdfOut *o)
+{
+    to_pdf = o;
+}
+
+struct PdfOut *gfx_pdf(void)
+{
+    return to_pdf;
+}
 
 #define NFACES 8
 static FT_Library ft;
@@ -128,6 +141,10 @@ static GCell *gc_get(int face, int px, u32 cp)
 
 float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color)
 {
+    if (to_pdf) {
+        pdfw_glyph(to_pdf, face, px, cp, x, baseline, color);
+        return gfx_adv_em(face, cp) * px;
+    }
     if (px < 2) px = 2;
     if (px > 250) px = 250;
     GCell *c = gc_get(face, px, cp);
@@ -181,14 +198,26 @@ float gfx_text_w(int face, int px, const char *s)
 /* ---- primitives ---- */
 void gfx_rect(float x, float y, float w, float h, u32 c)
 {
+    if (to_pdf) {
+        pdfw_rect(to_pdf, x, y, w, h, c);
+        return;
+    }
     GRRLIB_Rectangle(x, y, w, h, c, true);
 }
 void gfx_frame(float x, float y, float w, float h, u32 c)
 {
+    if (to_pdf) {
+        pdfw_frame(to_pdf, x, y, w, h, c);
+        return;
+    }
     GRRLIB_Rectangle(x, y, w, h, c, false);
 }
 void gfx_line(float x1, float y1, float x2, float y2, u32 c)
 {
+    if (to_pdf) {
+        pdfw_line(to_pdf, x1, y1, x2, y2, c);
+        return;
+    }
     GRRLIB_Line(x1, y1, x2, y2, c);
 }
 static int bound[4], bounded; /* left, top, right, bottom that no clip may widen past */
@@ -208,6 +237,10 @@ void gfx_unbound(void)
 
 void gfx_clip(int x, int y, int w, int h)
 {
+    if (to_pdf) {
+        pdfw_clip(to_pdf, x, y, w, h);
+        return;
+    }
     if (bounded) {
         int r = x + w < bound[2] ? x + w : bound[2], b = y + h < bound[3] ? y + h : bound[3];
         if (x < bound[0]) x = bound[0];
@@ -236,6 +269,10 @@ void gfx_clip(int x, int y, int w, int h)
 }
 void gfx_unclip(void)
 {
+    if (to_pdf) {
+        pdfw_unclip(to_pdf);
+        return;
+    }
     gfx_clip(0, 0, sw, sh);
 }
 void gfx_unclip_screen(void)
@@ -319,6 +356,10 @@ void gfx_end(void)
 
 void gfx_poly(const float *xy, int n, u32 c)
 {
+    if (to_pdf) {
+        pdfw_poly(to_pdf, xy, n, c);
+        return;
+    }
     guVector v[64];
     u32 cols[64];
     if (n > 64) n = 64;

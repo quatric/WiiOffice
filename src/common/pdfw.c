@@ -85,6 +85,100 @@ void pdfw_label(PdfOut *o, const char *utf, float pt, float x, float y, int how,
     pdfw_words(o, s, n, face, pt, how == 1 ? x - wide / 2 : how == 2 ? x - wide : x, y, rgb);
 }
 
+/* see-through colours come in quarters */
+static int alpha_on(PdfOut *o, u32 rgba)
+{
+    int q = ((rgba & 255) + 32) / 64;
+    if (q >= 4) return 1;
+    if (q < 1) return 0;
+    PDFW_PUT(o, "q /A%d gs\n", q);
+    return 2;
+}
+
+static void alpha_off(PdfOut *o, int was)
+{
+    if (was == 2) PDFW_PUT(o, "Q\n");
+}
+
+void pdfw_rect(PdfOut *o, float x, float y, float w, float h, u32 rgba)
+{
+    int a = alpha_on(o, rgba);
+    if (a) pdfw_box(o, x, y, w, h, rgba >> 8);
+    alpha_off(o, a);
+}
+
+void pdfw_frame(PdfOut *o, float x, float y, float w, float h, u32 rgba)
+{
+    int a = alpha_on(o, rgba);
+    if (!a) return;
+    pdfw_colour(o, rgba >> 8, "RG");
+    PDFW_PUT(o, "1 w %.2f %.2f %.2f %.2f re S\n", x, o->high - y - h, w, h);
+    alpha_off(o, a);
+}
+
+void pdfw_line(PdfOut *o, float x1, float y1, float x2, float y2, u32 rgba)
+{
+    int a = alpha_on(o, rgba);
+    if (!a) return;
+    pdfw_colour(o, rgba >> 8, "RG");
+    PDFW_PUT(o, "1 w %.2f %.2f m %.2f %.2f l S\n", x1, o->high - y1, x2, o->high - y2);
+    alpha_off(o, a);
+}
+
+void pdfw_poly(PdfOut *o, const float *xy, int n, u32 rgba)
+{
+    int a = n > 2 ? alpha_on(o, rgba) : 0;
+    if (!a) return;
+    pdfw_colour(o, rgba >> 8, "rg");
+    for (int i = 0; i < n; i++)
+        PDFW_PUT(o, "%.2f %.2f %s\n", xy[i * 2], o->high - xy[i * 2 + 1], i ? "l" : "m");
+    PDFW_PUT(o, "f\n");
+    alpha_off(o, a);
+}
+
+void pdfw_glyph(PdfOut *o, int face, float pt, u32 cp, float x, float y, u32 rgba)
+{
+    if (cp == ' ') return;
+    u8 c = pdfw_western(cp);
+    int a = alpha_on(o, rgba);
+    if (a) pdfw_words(o, &c, 1, face & 7, pt, x, y, rgba >> 8);
+    alpha_off(o, a);
+}
+
+void pdfw_unclip(PdfOut *o)
+{
+    if (o->clipped) PDFW_PUT(o, "Q\n");
+    o->clipped = 0;
+}
+
+void pdfw_clip(PdfOut *o, float x, float y, float w, float h)
+{
+    pdfw_unclip(o); /* one clip at a time, as on screen */
+    PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h, w, h);
+    o->clipped = 1;
+}
+
+void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn)
+{
+    int i = 0;
+    while (i < o->npics && o->pics[i].data != data)
+        i++;
+    if (i >= o->npics) return;
+    float low = o->high - y - h, m[6] = {w, 0, 0, h, x, low};
+    switch (turn & 3) {
+    case 1:
+        m[0] = 0, m[1] = -h, m[2] = w, m[3] = 0, m[5] = low + h;
+        break;
+    case 2:
+        m[0] = -w, m[3] = -h, m[4] = x + w, m[5] = low + h;
+        break;
+    case 3:
+        m[0] = 0, m[1] = h, m[2] = -w, m[3] = 0, m[4] = x + w;
+        break;
+    }
+    PDFW_PUT(o, "q %.2f %.2f %.2f %.2f %.2f %.2f cm /I%d Do Q\n", m[0], m[1], m[2], m[3], m[4], m[5], i);
+}
+
 /* the object a picture is, or 0 when it is a kind that cannot be put in; an empty square stands in then */
 static int picture_out(PdfOut *f, const u8 *d, long n)
 {
@@ -145,6 +239,8 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     long *at = calloc(total, sizeof *at);
     PdfOut f = {0}, page = {0};
     page.high = h;
+    page.pics = pics;
+    page.npics = npics;
     if (!at) return 0;
     PUT(&f, "%%PDF-1.4\n%%\xe2\xe3\xcf\xd3\n");
 #define BEGIN(id)                                                                                                      \
@@ -169,7 +265,7 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     PUT(&f, " >> /XObject <<");
     for (int i = 0; i < npics; i++)
         PUT(&f, " /I%d %d 0 R", i, first_pic + i);
-    PUT(&f, " >> >>");
+    PUT(&f, " >> /ExtGState << /A1 << /ca .25 /CA .25 >> /A2 << /ca .5 /CA .5 >> /A3 << /ca .75 /CA .75 >> >> >>");
     END();
     for (int i = 0; i < 8; i++) {
         BEGIN(4 + i);
@@ -184,11 +280,13 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     }
     for (int k = 0; k < pages; k++) {
         BEGIN(first_page + 2 * k);
-        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R >>", w,
-            h, first_page + 2 * k + 1);
+        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R >>", w, h,
+            first_page + 2 * k + 1);
         END();
         page.n = 0;
+        page.clipped = 0;
         draw(&page, k, ud);
+        pdfw_unclip(&page);
         BEGIN(first_page + 2 * k + 1);
         PUT(&f, "<< /Length %lu >>\nstream\n", (unsigned long)page.n);
         pdfw_add(&f, page.s, page.n);
