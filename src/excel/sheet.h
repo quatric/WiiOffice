@@ -29,6 +29,7 @@ enum {
     NF_SCI,
     NF_LONGDATE,
     NF_FRACTION,
+    NF_NEGRED, /* thousands, with a loss in red and brackets */
     NF_COUNT
 };
 enum { S_B = 1, S_I = 2, S_U = 4, S_WRAP = 8, S_STRIKE = 16, S_SHRINK = 32, S_DBLU = 64 /* two lines under it */ };

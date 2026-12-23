@@ -416,6 +416,10 @@ static int map_numfmt(Styles *s, int id)
         return NF_THOUSANDS;
     case 4:
         return NF_THOUSANDS2;
+    case 38:
+    case 39:
+    case 40:
+        return NF_NEGRED;
     case 9:
         return NF_PERCENT0;
     case 10:
@@ -460,6 +464,7 @@ static int map_numfmt(Styles *s, int id)
             if (strstr(c, "E+")) return NF_SCI;
             if (strstr(c, "?/")) return NF_FRACTION;
             if (strchr(c, '$')) return NF_CURRENCY;
+            if (strstr(c, "[Red]") && strstr(c, "#,##0")) return NF_NEGRED;
             if (strstr(c, "#,##0.00")) return NF_THOUSANDS2;
             if (strstr(c, "#,##0")) return NF_THOUSANDS;
             if (strstr(c, "0.00")) return NF_2DEC;
@@ -1295,7 +1300,7 @@ int xlsx_load(const char *path)
 /* ================================================================ save */
 static int nf_to_id(int nf)
 {
-    static const int m[NF_COUNT] = {0, 2, 3, 9, 164, 10, 14, 1, 4, 20, 11, 165, 12};
+    static const int m[NF_COUNT] = {0, 2, 3, 9, 164, 10, 14, 1, 4, 20, 11, 165, 12, 40};
     return m[nf];
 }
 

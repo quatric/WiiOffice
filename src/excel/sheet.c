@@ -414,6 +414,15 @@ static void fmt_num(double v, int nf, char *out, int n)
         snprintf(t, sizeof t, "%.2f", v);
         group_thousands(t, sizeof t);
         break;
+    case NF_NEGRED:
+        snprintf(t, sizeof t, "%.2f", fabs(v));
+        group_thousands(t, sizeof t);
+        if (v < 0 && strpbrk(t, "123456789")) { /* not for something that rounds to nothing */
+            char u[136];
+            snprintf(u, sizeof u, "(%s)", t);
+            snprintf(t, sizeof t, "%s", u);
+        }
+        break;
     case NF_CURRENCY:
         snprintf(t, sizeof t, "%.2f", fabs(v));
         group_thousands(t, sizeof t);
