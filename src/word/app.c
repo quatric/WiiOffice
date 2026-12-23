@@ -549,6 +549,7 @@ static const HelpRow help_rows[] = {
     {"Click in the left margin", "Select the line"},
     {"Double-click there", "Select the paragraph"},
     {"Ctrl+click", "Select the sentence"},
+    {"Double-click top or bottom", "Edit header, footer"},
     {"Ctrl+Alt+C R T E", "Type \u00a9 \u00ae \u2122 \u20ac"},
     {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
@@ -2659,6 +2660,24 @@ static void click_in_doc(void)
                 scroll_y -= 8;
             else if (my > view_y() + view_h() - 6)
                 scroll_y += 8;
+        }
+    }
+    if (ui_click && in && mx >= page_left() && mx < page_left() + PG.w * zoom) {
+        /* twice in the top or bottom margin of a page: its header or footer */
+        static unsigned edge_frame;
+        static int edge_was;
+        float on = fmodf((my - view_y() - 10 + scroll_y) / zoom, PG.h + PAGE_GAP);
+        int edge = on >= 0 && on < PG.mt * 0.8f ? 1 : on > PG.h - PG.mb * 0.8f && on <= PG.h ? 2 : 0;
+        if (edge) {
+            if (edge == edge_was && frame - edge_frame < 25) {
+                edge_was = 0;
+                ui_click = 0;
+                click_raw = 0;
+                do_cmd(edge == 1 ? CMD_HEADER : CMD_FOOTER, 0);
+                return;
+            }
+            edge_was = edge;
+            edge_frame = frame;
         }
     }
     if (ui_click && in) {
