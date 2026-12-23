@@ -297,6 +297,7 @@ typedef struct {
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
     int style, align, list, pbbefore, pbdr, hr;
+    u32 shade;
     int depth_skip;     /* inside w:instrText / drawing etc. */
     const char *numxml; /* word/numbering.xml, for bullet vs. numbered lists */
     Buf text;
@@ -482,6 +483,11 @@ static void take_note(int id)
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (!strcmp(el, "w:shd") && s->in_ppr && !s->in_rpr) {
+        const char *f = attr(a, "w:fill");
+        if (f && strlen(f) == 6 && strcmp(f, "auto")) s->shade = (u32)strtoul(f, NULL, 16) | 0x1000000;
+        return;
+    }
     if (!strcmp(el, "w:commentReference")) {
         const char *id = attr(a, "w:id");
         if (id) take_note(atoi(id));
@@ -556,6 +562,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->list = 0;
         s->pbbefore = 0;
         s->pbdr = s->hr = 0;
+        s->shade = 0;
         s->base = fmt_default();
         curfmt = s->base;
         return;
@@ -737,6 +744,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->list = s->list;
         p->pagebreak = s->pbbefore;
         p->hr = s->hr;
+        p->shade = s->shade;
         return;
     }
     if (!strcmp(el, "w:t")) {
@@ -978,6 +986,10 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(b, t);
     }
     if (p->hr) buf_s(b, "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/></w:pBdr>");
+    if (p->shade) {
+        snprintf(t, sizeof t, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"%06X\"/>", p->shade & 0xFFFFFF);
+        buf_s(b, t);
+    }
     snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);
     if (p->spread) {

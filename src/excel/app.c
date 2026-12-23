@@ -48,6 +48,8 @@ enum {
     CMD_ITALIC,
     CMD_UL,
     CMD_STRIKE,
+    CMD_TEXTSIZE,
+    CMD_VALIGN,
     CMD_ASTABLE,
     CMD_FILL,
     CMD_FILLMENU,
@@ -512,6 +514,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / H", "Find, replace all"},
     {"Ctrl+G / F5", "Go to cell"},
+    {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
@@ -1445,6 +1448,14 @@ static void format_table(int which)
     book_touch();
 }
 
+static void st_size(CStyle *s, int a)
+{
+    s->size = (u8)a;
+}
+static void st_valign(CStyle *s, int a)
+{
+    s->valign = (u8)a;
+}
 static void st_flag(CStyle *s, int a)
 {
     if (a > 0)
@@ -1470,6 +1481,34 @@ static void st_border(CStyle *s, int a)
 {
     s->border = a ? BD_ALL : 0;
 }
+/* the text size of a cell on screen */
+static int cell_px(const CStyle *s, int usual)
+{
+    return s->size ? (usual * s->size + 5) / 11 : usual;
+}
+
+/* one step through the usual sizes, making the rows tall enough to hold it */
+static void grow_text(int dir)
+{
+    static const int sizes[] = {8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36};
+    Sheet *sh = SH();
+    Cell *x = sheet_cell(sh, ar, ac, 0);
+    int now = style_get(x ? x->style : 0).size;
+    if (!now) now = 11;
+    int i = 0, n = (int)(sizeof sizes / sizeof sizes[0]);
+    while (i < n - 1 && sizes[i] < now)
+        i++;
+    i += dir;
+    int to = sizes[i < 0 ? 0 : i >= n ? n - 1 : i];
+    apply_style(st_size, to == 11 ? 0 : to, 0); /* takes the undo step, rows included */
+    int r1 = rmin(), r2 = rmax();
+    if (r2 - r1 > 500) r2 = r1 + 500;
+    for (int r = r1; r <= r2 && r < MAXR; r++) {
+        float need = DEF_ROWH * (to > 11 ? to : 11) / 11.f;
+        if (sh->rowh[r] < need) sh->rowh[r] = need;
+    }
+}
+
 static void st_align(CStyle *s, int a)
 {
     s->align = a;
@@ -1873,6 +1912,14 @@ static void do_cmd(int cmd, int arg)
     case CMD_ITALIC:
         apply_style(st_flag, 0, S_I);
         break;
+    case CMD_TEXTSIZE:
+        grow_text(arg);
+        break;
+    case CMD_VALIGN: {
+        Cell *x = sheet_cell(SH(), ar, ac, 0);
+        apply_style(st_valign, (style_get(x ? x->style : 0).valign + 1) % 3, 0);
+        break;
+    }
     case CMD_STRIKE:
         apply_style(st_flag, 0, S_STRIKE);
         break;
@@ -2409,7 +2456,9 @@ static void ribbon_draw(void)
         gfx_text(0, 14, "A", x + 60, y2 + 15, C_TEXT);
         gfx_rect(x + 58, y2 + 18, 14, 3, cs.color ? ((cs.color << 8) | 255) : RGB(255, 0, 0));
         gfx_text(0, 10, "Color", x + 74, y2 + 16, C_TEXT);
-        x += 106;
+        if (ui_btn(x + 104, y, 28, 24, "A+", 0, 12, 0, 1)) do_cmd(CMD_TEXTSIZE, 1);
+        if (ui_btn(x + 104, y2, 28, 24, "A-", 0, 12, 0, 1)) do_cmd(CMD_TEXTSIZE, -1);
+        x += 136;
         ui_group_label(x0, x - x0, "Font");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2429,7 +2478,13 @@ static void ribbon_draw(void)
         (void)al;
         if (ui_btn(x, y + 28, 40, 24, "Wrap", 0, 10, cs.flags & S_WRAP, 1)) do_cmd(CMD_WRAP, 0);
         if (ui_btn(x + 41, y + 28, 40, 24, "Merge", 0, 10, merge_at(ar, ac) != NULL, 1)) do_cmd(CMD_MERGE, 0);
-        x += 84;
+        if (ui_btn(x + 84, y, 46, 52,
+                   cs.valign == 1   ? "Top"
+                   : cs.valign == 2 ? "Middle"
+                                    : "Bottom",
+                   0, 10, cs.valign != 0, 1))
+            do_cmd(CMD_VALIGN, 0);
+        x += 132;
         ui_group_label(x0, x - x0, "Alignment");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2952,20 +3007,21 @@ static void draw_grid(void)
                     v.t = V_STR;
                 }
                 if (t[0]) {
+                    const int spx = cell_px(&st, fpx);
                     int face = FACE(0, st.flags & S_B, st.flags & S_I);
-                    float tw = gfx_text_w(face, fpx, t);
+                    float tw = gfx_text_w(face, spx, t);
                     int num = v.t == V_NUM, err = v.t == V_ERR;
                     int al = st.align ? st.align : (num ? AL_RIGHT : (err || v.t == V_BOOL) ? AL_CENTER : AL_LEFT);
                     float cx = x + 3, clipw = w;
                     if (num && tw > w - 4 && st.numfmt == NF_GENERAL) {
                         for (int digits = 9; digits >= 1 && tw > w - 4; digits--) {
                             snprintf(t, sizeof t, "%.*g", digits, v.n);
-                            tw = gfx_text_w(face, fpx, t);
+                            tw = gfx_text_w(face, spx, t);
                         }
                     }
                     if (num && tw > w - 4) {
                         strcpy(t, "###");
-                        tw = gfx_text_w(face, fpx, t);
+                        tw = gfx_text_w(face, spx, t);
                     }
                     if (al == AL_RIGHT)
                         cx = x + w - 3 - tw;
@@ -2980,27 +3036,31 @@ static void draw_grid(void)
                     }
                     u32 col = st.color ? ((st.color << 8) | 255) : (err ? RGB(192, 0, 0) : RGB(0, 0, 0));
                     gfx_clip(fmaxf(x, gx0), y, fminf(clipw, gx0 + gw - x), h);
-                    float base = y + h - (h - fpx * 0.72f) / 2 - 1;
+                    float base = y + h - (h - spx * 0.72f) / 2 - 1;
+                    if (st.valign == 1)
+                        base = y + spx * 0.85f + 1;
+                    else if (st.valign == 0 && st.size)
+                        base = y + h - spx * 0.25f - 1;
                     if (st.flags & S_WRAP) { /* simple wrap */
                         char *p = t;
-                        float ly = y + fpx;
-                        while (*p && ly < y + h + fpx) {
+                        float ly = y + spx;
+                        while (*p && ly < y + h + spx) {
                             char line[128];
                             int n = 0;
                             float lw = 0;
                             while (*p && n < 120) {
-                                float cwid = gfx_adv_em(face, (u8)*p) * fpx;
+                                float cwid = gfx_adv_em(face, (u8)*p) * spx;
                                 if (lw + cwid > w - 6 && n > 0) break;
                                 line[n++] = *p;
                                 lw += cwid;
                                 p++;
                             }
                             line[n] = 0;
-                            gfx_text(face, fpx, line, x + 3, ly, col);
-                            ly += fpx + 2;
+                            gfx_text(face, spx, line, x + 3, ly, col);
+                            ly += spx + 2;
                         }
                     } else
-                        gfx_text(face, fpx, t, cx, base, col);
+                        gfx_text(face, spx, t, cx, base, col);
                     if (st.flags & S_U) gfx_rect(cx, base + 1.5f, tw, 1, col);
                     if (st.flags & S_STRIKE) gfx_rect(cx, base - rh(r) * 0.2f, tw, 1, col);
                     gfx_clip(gx0, gy0, gw, gh);
@@ -3025,11 +3085,13 @@ static void draw_grid(void)
         char t[128];
         Val v = cell_value(sh, m->r1, m->c1);
         val_text(&v, st.numfmt, t, sizeof t);
+        const int spx = cell_px(&st, fpx);
         int face = FACE(0, st.flags & S_B, st.flags & S_I);
-        float tw = gfx_text_w(face, fpx, t);
+        float tw = gfx_text_w(face, spx, t);
         float tx = st.align == AL_CENTER ? mx0 + (mw - tw) / 2 : st.align == AL_RIGHT ? mx0 + mw - 3 - tw : mx0 + 3;
         gfx_clip(fmaxf(mx0, gx0), my0, fminf(mw, gx0 + gw - mx0), mh);
-        gfx_text(face, fpx, t, tx, my0 + mh / 2 + fpx * 0.36f, st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
+        gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f,
+                 st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
         gfx_clip(gx0, gy0, gw, gh);
     }
     if (!editing && list_at(sh, ar, ac) && row_shown(ar) && col_shown(ac)) { /* the arrow beside a list cell */
@@ -3764,6 +3826,12 @@ static void handle_key(const input_key_event *ev)
             return;
         case 'i':
             do_cmd(CMD_ITALIC, 0);
+            return;
+        case '>':
+            do_cmd(CMD_TEXTSIZE, 1);
+            return;
+        case '<':
+            do_cmd(CMD_TEXTSIZE, -1);
             return;
         case '5':
             do_cmd(CMD_STRIKE, 0);

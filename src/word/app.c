@@ -95,6 +95,8 @@ enum {
     CMD_SELALL,
     CMD_SORT,
     CMD_HLINE,
+    CMD_SHADEMENU,
+    CMD_SHADE,
     CMD_MARKS,
     CMD_PAGEBG,
     CMD_PAGEBORDER,
@@ -865,6 +867,18 @@ static void do_cmd(int cmd, int arg)
     case CMD_MARKS:
         show_marks = !show_marks;
         break;
+    case CMD_SHADEMENU: {
+        static const char *const names[6] = {"No shading", "Grey", "Light Blue", "Light Green", "Cream", "Pink"};
+        static const u32 rgb[6] = {0xFFFFFF, 0xD9D9D9, 0xDEEBF7, 0xE2EFDA, 0xFFF2CC, 0xFCE4EC};
+        popup_close();
+        for (int i = 0; i < 6; i++)
+            popup_add(names[i], CMD_SHADE, i ? (int)rgb[i] : 0, (rgb[i] << 8) | 255, 0);
+        break;
+    }
+    case CMD_SHADE:
+        ck(0);
+        ed_shade((u32)arg);
+        break;
     case CMD_HLINE:
         ck(0);
         ed_toggle_line();
@@ -1320,7 +1334,12 @@ static void ribbon_draw(void)
         }
         if (btn(x + 186, y, 60, 56, "Contents", 0, 11, 0, 1)) do_cmd(CMD_CONTENTS, 0);
         if (btn(x + 250, y, 44, 56, "Line", 0, 11, 0, 1)) do_cmd(CMD_HLINE, 0);
-        x += 298;
+        if (btn(x + 298, y, 62, 56, "Shade v", 0, 11, D.p[caret.p].shade != 0, 1)) {
+            px_ = x + 298;
+            py_ = TITLE_H + TAB_H + 2;
+            do_cmd(CMD_SHADEMENU, 0);
+        }
+        x += 364;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
@@ -1547,6 +1566,11 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     float x0 = plx + line_x_at(p, l, l->start) * zoom;
     float base = y + l->asc * zoom;
     float xcur = 0, pen = x0;
+    if (p->shade) {
+        float in = p->indent * 36 * zoom;
+        gfx_rect(plx + PG.ml * zoom + in, y, (PG.w - PG.ml - PG.mr) * zoom - in, l->h * zoom + 0.5f,
+                 ((p->shade & 0xFFFFFF) << 8) | 255);
+    }
     /* selection background first */
     if (has_sel) {
         int s = l->start, e = l->end;

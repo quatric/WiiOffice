@@ -32,7 +32,9 @@ typedef struct {
     u8 flags, align, numfmt, hasfill;
     u32 fill, color;
     u8 border;
-    u8 pad[3];
+    u8 size;   /* points; 0 is the usual 11 */
+    u8 valign; /* 0 bottom, 1 top, 2 middle */
+    u8 pad;
 } CStyle; /* colors 0xRRGGBB; color 0 = auto */
 enum { BD_ALL = 1 };
 

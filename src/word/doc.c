@@ -752,6 +752,7 @@ static int raw_split(Pos at)
     /* cut in two, the line stays under the lower half; Enter at the end leaves it where it is */
     b->hr = rest ? a->hr : 0;
     if (rest) a->hr = 0;
+    b->shade = a->shade;
     /* split at its very start, the comment goes with the text */
     b->note = !a->len && rest ? a->note : 0;
     if (b->note) a->note = 0;
@@ -1343,6 +1344,15 @@ int ed_first_line(int on)
     p->first = on;
     touch(caret.p);
     return 1;
+}
+
+void ed_shade(u32 rgb)
+{
+    Pos a = caret, b = anchor;
+    int from = a.p < b.p ? a.p : b.p, to = a.p < b.p ? b.p : a.p;
+    for (int i = from; i <= to && i < D.n; i++)
+        if (!D.p[i].tbl) D.p[i].shade = rgb ? rgb | 0x1000000 : 0;
+    doc_modified = 1;
 }
 
 void ed_toggle_line(void)

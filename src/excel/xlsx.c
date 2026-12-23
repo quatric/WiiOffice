@@ -227,12 +227,12 @@ static void ss_chars(void *ud, const char *t, int n)
 
 /* ================================================================ styles */
 typedef struct {
-    u8 flags;
+    u8 flags, size;
     u32 color;
 } XFont;
 typedef struct {
     int numfmt, font, fill, border;
-    u8 align, wrap;
+    u8 align, wrap, valign;
 } XXf;
 typedef struct {
     XFont fonts[128];
@@ -290,6 +290,10 @@ static void st_start(void *ud, const char *el, const char **a)
         XFont *f = &s->fonts[s->nfonts];
         const char *v = attr(a, "val");
         int off = v && (!strcmp(v, "0") || !strcmp(v, "false"));
+        if (!strcmp(l, "sz") && v) {
+            int n = (int)(atof(v) + 0.5);
+            f->size = n >= 4 && n <= 96 && n != 11 ? (u8)n : 0;
+        }
         if (!strcmp(l, "b") && !off)
             f->flags |= S_B;
         else if (!strcmp(l, "i") && !off)
@@ -333,6 +337,8 @@ static void st_start(void *ud, const char *el, const char **a)
                        : !strcmp(h, "right")  ? AL_RIGHT
                                               : 0;
         if (w && (!strcmp(w, "1") || !strcmp(w, "true"))) x->wrap = 1;
+        const char *vt = attr(a, "vertical");
+        if (vt) x->valign = !strcmp(vt, "top") ? 1 : !strcmp(vt, "center") ? 2 : 0;
     }
 }
 static void st_end(void *ud, const char *el)
@@ -1084,6 +1090,7 @@ int xlsx_load(const char *path)
             if (x->font >= 0 && x->font < st->nfonts) {
                 cs.flags = st->fonts[x->font].flags;
                 cs.color = st->fonts[x->font].color;
+                cs.size = st->fonts[x->font].size;
             }
             if (x->fill >= 0 && x->fill < st->nfills && st->fills[x->fill].has) {
                 cs.hasfill = 1;
@@ -1092,6 +1099,7 @@ int xlsx_load(const char *path)
             if (x->border >= 0 && x->border < st->nborders && st->borders[x->border]) cs.border = BD_ALL;
             if (x->wrap) cs.flags |= S_WRAP;
             cs.align = x->align;
+            cs.valign = x->valign;
             cs.numfmt = map_numfmt(st, x->numfmt);
             xf2style[i] = style_intern(cs);
         }
@@ -1289,7 +1297,7 @@ int xlsx_save(const char *path)
         if (s.flags & S_I) buf_s(&stx, "<i/>");
         if (s.flags & S_STRIKE) buf_s(&stx, "<strike/>");
         if (s.flags & S_U) buf_s(&stx, "<u/>");
-        buf_s(&stx, "<sz val=\"11\"/>");
+        buf_f(&stx, "<sz val=\"%d\"/>", s.size ? s.size : 11);
         if (s.color)
             buf_f(&stx, "<color rgb=\"FF%06X\"/>", s.color & 0xFFFFFF);
         else
@@ -1327,10 +1335,11 @@ int xlsx_save(const char *path)
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
             nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, s.border && any_border ? 1 : 0);
-        if (s.align || (s.flags & S_WRAP)) {
+        if (s.align || s.valign || (s.flags & S_WRAP)) {
             buf_s(&stx, "<alignment");
             if (s.align) buf_f(&stx, " horizontal=\"%s\"", al[s.align & 3]);
             if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
+            if (s.valign) buf_s(&stx, s.valign == 1 ? " vertical=\"top\"" : " vertical=\"center\"");
             buf_s(&stx, "/>");
         }
         buf_s(&stx, "</xf>");
