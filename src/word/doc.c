@@ -199,6 +199,8 @@ int link_count(void)
 TabSet doc_tabs[MAXTABSETS];
 static int ntabsets;
 
+static int doc_generation; /* goes up with every new or opened document */
+
 void doc_reset(void)
 {
     ntabsets = 0;
@@ -211,8 +213,11 @@ void doc_reset(void)
         free(doc_pics[i].data);
     doc_npics = 0;
     nnotes = 0;
-    while (nfeet)
+    while (nfeet) {
         free(doc_feet[--nfeet]);
+        doc_feet[nfeet] = NULL;
+    }
+    doc_generation++;
     PG = (Page){595.f, 842.f, 72.f, 72.f, 72.f, 72.f};
     doc_ins_para(0);
     caret.p = caret.i = anchor.p = anchor.i = 0;
@@ -2285,9 +2290,60 @@ static u32 *clip_t[64];
 static u16 *clip_f[64];
 static int clip_len[64];
 static int clip_n;
+/* the notes and addresses the copied text refers to, so that it can be pasted into another document */
+static int clip_from;
+static char *clip_note[MAXFEET], *clip_url[256];
+static u8 clip_note_end[MAXFEET];
+
+static void clip_keep(void)
+{
+    clip_from = doc_generation;
+    for (int k = 0; k < clip_n; k++)
+        for (int i = 0; i < clip_len[k]; i++) {
+            Fmt f = fmt_of(clip_f[k][i]);
+            if (f.foot && !clip_note[f.foot - 1] && doc_feet[f.foot - 1]) {
+                clip_note[f.foot - 1] = strdup(doc_feet[f.foot - 1]);
+                clip_note_end[f.foot - 1] = doc_feet_end[f.foot - 1];
+            }
+            if (f.link && !clip_url[f.link] && link_url(f.link)) clip_url[f.link] = strdup(link_url(f.link));
+        }
+}
+
+/* copied text that came from another document brings its notes and addresses with it */
+static void clip_bring(void)
+{
+    if (clip_from == doc_generation) return;
+    u8 note_now[MAXFEET + 1] = {0}, link_now[256] = {0};
+    for (int k = 0; k < clip_n; k++)
+        for (int i = 0; i < clip_len[k]; i++) {
+            Fmt f = fmt_of(clip_f[k][i]);
+            if (!f.foot && !f.link) continue;
+            if (f.foot) {
+                if (!note_now[f.foot] && clip_note[f.foot - 1])
+                    note_now[f.foot] = doc_foot_add(clip_note[f.foot - 1], clip_note_end[f.foot - 1]);
+                if (!note_now[f.foot]) f.flags &= ~F_SUP;
+                f.foot = note_now[f.foot];
+            }
+            if (f.link) {
+                if (!link_now[f.link] && clip_url[f.link]) link_now[f.link] = link_add(clip_url[f.link]);
+                f.link = link_now[f.link];
+            }
+            clip_f[k][i] = fmt_intern(f);
+        }
+    /* what is on the clipboard now speaks of this document */
+    for (int i = 0; i < MAXFEET; i++)
+        free(clip_note[i]), clip_note[i] = NULL;
+    for (int i = 0; i < 256; i++)
+        free(clip_url[i]), clip_url[i] = NULL;
+    clip_keep();
+}
 
 static void clip_clear(void)
 {
+    for (int i = 0; i < MAXFEET; i++)
+        free(clip_note[i]), clip_note[i] = NULL;
+    for (int i = 0; i < 256; i++)
+        free(clip_url[i]), clip_url[i] = NULL;
     for (int i = 0; i < clip_n; i++) {
         free(clip_t[i]);
         free(clip_f[i]);
@@ -2320,6 +2376,7 @@ void ed_copy(void)
         }
         clip_n++;
     }
+    clip_keep();
 }
 
 void ed_cut(void)
@@ -2331,6 +2388,7 @@ void ed_cut(void)
 static void paste(int plain)
 {
     if (!clip_n) return;
+    clip_bring();
     ed_delete_sel();
     for (int k = 0; k < clip_n; k++) {
         int cell = D.p[caret.p].tbl;
