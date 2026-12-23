@@ -607,6 +607,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+K", "Small caps"},
     {"Ctrl+Shift+D", "Double underline"},
     {"Ctrl+Space", "Clear formatting"},
+    {"Ctrl+Shift+Space", "Non-breaking space"},
+    {"Ctrl+Alt+. / -", "Ellipsis, em dash"},
     {"Ctrl+Shift+C / V", "Copy, paint format"},
     {"Ctrl+L / E / R / J", "Align / justify"},
     {"Ctrl+1 / 2 / 3", "Heading 1, 2, 3"},
@@ -1957,6 +1959,13 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         if (show_marks) {
             u32 grey = RGB(70, 110, 190);
             if (cp == ' ') gfx_rect(pen + adv * zoom / 2 - 1, base - pt * zoom * 0.28f, 2, 2, grey);
+            if (cp == 0xA0) { /* a little ring, as Word shows a non-breaking space */
+                float mx = pen + adv * zoom / 2 - 2, my = base - pt * zoom * 0.34f;
+                gfx_rect(mx, my, 4, 1, grey);
+                gfx_rect(mx, my + 3, 4, 1, grey);
+                gfx_rect(mx, my, 1, 4, grey);
+                gfx_rect(mx + 3, my, 1, 4, grey);
+            }
             if (cp == '\t') gfx_glyph(face, (int)(pt * zoom + 0.5f), 0x2192, pen + 2, by, grey);
             if (cp == '\n') { /* a bent arrow: the font has none */
                 float ax = pen + 3, ay = base - pt * zoom * 0.25f;
@@ -2440,6 +2449,8 @@ static void handle_key(const input_key_event *ev)
                    : ev->code == 0x15 ? 0xAE
                    : ev->code == 0x17 ? 0x2122
                    : ev->code == 0x08 ? 0x20AC
+                   : ev->code == 0x37 ? 0x2026 /* . an ellipsis */
+                   : ev->code == 0x2D ? 0x2014 /* - an em dash */
                                       : 0;
         if (sign) {
             do_cmd(CMD_SYMBOL, sign);
@@ -2536,7 +2547,10 @@ static void handle_key(const input_key_event *ev)
         }
         switch (c) {
         case ' ':
-            do_cmd(CMD_CLEARFMT, 0);
+            if (ev->mods & INPUT_MOD_SHIFT)
+                do_cmd(CMD_SYMBOL, 0xA0); /* a space the line won't break at */
+            else
+                do_cmd(CMD_CLEARFMT, 0);
             return;
         case 'j':
             do_cmd(CMD_ALIGN, AL_JUSTIFY);
