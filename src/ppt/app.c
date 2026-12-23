@@ -94,6 +94,7 @@ enum {
     CMD_CENTERV,
     CMD_CUTOBJ,
     CMD_SORTER,
+    CMD_GOTOSLIDE,
     CMD_FINDTEXT,
     CMD_REPLTEXT,
     CMD_REPLMENU,
@@ -149,6 +150,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+A / Shift+click", "Select all, or several"},
     {"Drag a box", "Select what is inside"},
     {"Ctrl+M", "New slide"},
+    {"Ctrl+G", "Go to a slide"},
     {"Ctrl+Shift+D", "Duplicate slide"},
     {"Ctrl+drag a thumbnail", "Copy the slide there"},
     {"Ctrl+Shift+C / V", "Copy, paste formatting"},
@@ -896,6 +898,14 @@ static void group_move(float dx, float dy)
     if (!grouped()) return;
     for (int i = 0; i < CS()->n; i++)
         if (i != sel && CS()->o[i].marked) CS()->o[i].x += dx, CS()->o[i].y += dy;
+}
+static void on_osk_gotoslide(const char *t)
+{
+    int n = atoi(t);
+    if (n < 1) return;
+    cur = (n > DK.n ? DK.n : n) - 1; /* past the end goes to the last */
+    sel = edit_obj = -1;
+    want_thumb = 1;
 }
 static void on_osk_name(const char *t);
 static void on_modal(int res)
@@ -2057,6 +2067,9 @@ static void do_cmd(int cmd, int arg)
             do_cmd(CMD_COPY, 0);
             do_cmd(CMD_DELOBJ, 0);
         }
+        break;
+    case CMD_GOTOSLIDE:
+        ui_osk("Go to slide number", "", 0, 4, on_osk_gotoslide);
         break;
     case CMD_SORTER:
         stop_edit();
@@ -3358,6 +3371,9 @@ static void handle_key(const input_key_event *ev)
         case 'v':
             do_cmd(CMD_PASTE, 0);
             return;
+        case 'g':
+            do_cmd(CMD_GOTOSLIDE, 0);
+            return;
         case 'q':
             do_cmd(CMD_EXIT, 0);
             return;
@@ -3695,6 +3711,10 @@ static void status_draw(void)
     char t[96];
     snprintf(t, sizeof t, "Slide %d of %d", cur + 1, DK.n);
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+    if (ui.click && ui_hover(0, y, 16 + gfx_text_w(0, 11, t), STATUS_H)) {
+        ui_consume();
+        do_cmd(CMD_GOTOSLIDE, 0);
+    }
     const char *ts = ui_toast_get();
     if (ts)
         gfx_text(0, 11, ts, 110, y + 14, RGB(255, 235, 150));
