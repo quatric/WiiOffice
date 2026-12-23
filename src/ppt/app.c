@@ -1486,6 +1486,7 @@ static void fix_text(char *s, int cap, int *at)
     for (int k = 0; k < (int)(sizeof autofix / sizeof autofix[0]); k++) {
         const char *from = autofix[k][0], *to = autofix[k][1];
         if ((int)strlen(from) != end - start || strncasecmp(s + start, from, end - start)) continue;
+        if (isupper((unsigned char)s[start]) && !strcasecmp(from, to)) continue; /* MONDAY stays */
         char fixed[48];
         int m = 0, capital = isupper((unsigned char)s[start]);
         for (; *to && m < (int)sizeof fixed - 4; to++) {

@@ -1915,7 +1915,7 @@ void ed_autocorrect(void)
     u32 last = p->t[end];
     int upper = w[0] >= 'A' && w[0] <= 'Z';
     for (int k = 0; k < (int)(sizeof autofix / sizeof autofix[0]); k++) {
-        if (strcasecmp(w, autofix[k][0])) continue;
+        if (strcasecmp(w, autofix[k][0]) || (upper && !strcasecmp(w, autofix[k][1]))) continue;
         const char *r = autofix[k][1];
         Pos a = {caret.p, start}, b = {caret.p, end};
         if (!raw_delete_range(a, b)) return;

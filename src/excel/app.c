@@ -2552,6 +2552,7 @@ static int corrected(const char *txt, char *out, size_t size)
             if (strlen(from) == core && !strncasecmp(p, from, core) && ((from[0] | 32) - 'a') >= 0 &&
                 ((from[0] | 32) - 'a') < 26)
                 to = autofix[k][1];
+            if (to && p[0] >= 'A' && p[0] <= 'Z' && !strcasecmp(from, to)) to = NULL; /* MONDAY stays */
         }
         size_t add = to ? strlen(to) : core;
         if (used + add + (n - core) + 2 >= size) return 0;

@@ -127,4 +127,11 @@ static const char *const autofix[][2] = {{"(c)", "\u00a9"},
                                          {"agressively", "aggressively"},
                                          {"independantly", "independently"},
                                          {"sucessful", "successful"},
-                                         {"sucess", "success"}};
+                                         {"sucess", "success"},
+                                         {"monday", "Monday"},
+                                         {"tuesday", "Tuesday"},
+                                         {"wednesday", "Wednesday"},
+                                         {"thursday", "Thursday"},
+                                         {"friday", "Friday"},
+                                         {"saturday", "Saturday"},
+                                         {"sunday", "Sunday"}};
