@@ -30,3 +30,7 @@ Copy a folder from `dist/apps/` to `/apps/` on the SD card.
 - Not yet tested on hardware or in Dolphin; not checked against real Office.
 - PowerPoint: one text format per paragraph; tables, charts and animations are dropped; pictures are kept but drawn as placeholders.
 - Excel: about 60 functions; others evaluate to an error.
+
+---
+
+More open-source projects from [quatric software](https://quatricsoftware.com/).
