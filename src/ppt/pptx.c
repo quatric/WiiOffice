@@ -615,7 +615,7 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
 /* background color needs the bg element handled: parse separately */
 typedef struct {
     u32 bg;
-    int in_bg, found;
+    int in_bg, found, grad;
 } BgP;
 static void bg_start(void *ud, const char *el0, const char **a)
 {
@@ -623,6 +623,10 @@ static void bg_start(void *ud, const char *el0, const char **a)
     const char *el = local(el0);
     if (!strcmp(el, "bg"))
         b->in_bg = 1;
+    else if (b->in_bg && !strcmp(el, "gradFill"))
+        b->grad = 1;
+    else if (b->in_bg && !b->found && b->grad && !strcmp(el, "schemeClr"))
+        b->found = 2; /* starts from the theme's own background */
     else if (b->in_bg && !b->found && (!strcmp(el, "srgbClr"))) {
         const char *v = attr(a, "val");
         if (v) {
@@ -976,7 +980,8 @@ int pptx_load(const char *path)
                     XML_Parse(xp, (const char *)sx, bn, 1);
                     XML_ParserFree(xp);
                 }
-                if (b.found) s->bg = b.bg;
+                if (b.found == 1) s->bg = b.bg;
+                s->fade = b.grad;
                 /* the transition is a short element of its own: look for it in the text */
                 static const char *const tr[6] = {"<p:fade", "<p:push", "<p:wipe", "<p:cover", "<p:zoom", "<p:split"};
                 for (long at = 0; at + 14 < bn; at++)
@@ -1561,7 +1566,18 @@ int pptx_save(const char *path)
             &rl, XMLHDR
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>");
         buf_f(&b, XMLHDR "<p:sld %s%s><p:cSld>", NS, s->hidden ? " show=\"0\"" : "");
-        if (s->bg != COLOR_NONE)
+        if (s->fade) {
+            u32 from = s->bg != COLOR_NONE ? s->bg : THEMES[DK.theme].bg;
+            buf_s(&b, "<p:bg><p:bgPr><a:gradFill rotWithShape=\"1\"><a:gsLst><a:gs pos=\"0\">");
+            if (s->bg != COLOR_NONE)
+                buf_f(&b, "<a:srgbClr val=\"%06X\"/>", from & 0xFFFFFF);
+            else
+                buf_s(&b, "<a:schemeClr val=\"bg1\"/>");
+            buf_f(&b,
+                  "</a:gs><a:gs pos=\"100000\"><a:srgbClr val=\"%06X\"/></a:gs></a:gsLst>"
+                  "<a:lin ang=\"5400000\" scaled=\"0\"/></a:gradFill><a:effectLst/></p:bgPr></p:bg>",
+                  fade_colour(from) & 0xFFFFFF);
+        } else if (s->bg != COLOR_NONE)
             buf_f(&b,
                   "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"%06X\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>",
                   s->bg & 0xFFFFFF);

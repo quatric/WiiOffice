@@ -82,6 +82,7 @@ enum {
     CMD_SLIDESIZE,
     CMD_LOOP,
     CMD_BGMENU,
+    CMD_BGFADE,
     CMD_BG,
     CMD_NUMBERS,
     CMD_DATE,
@@ -2310,11 +2311,18 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Theme Default", CMD_BG, COLOR_NONE, THEMES[DK.theme].bg, 0);
         for (int i = 0; i < 10; i++)
             ui_popup_add(palette_names[i], CMD_BG, palette[i], palette[i], 0);
+        ui_popup_add(CS()->fade ? "Gradient fade: on" : "Gradient fade: off", CMD_BGFADE, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_BG:
         ckpt();
         CS()->bg = arg;
         deck_modified = 1;
+        break;
+    case CMD_BGFADE:
+        ckpt();
+        CS()->fade = !CS()->fade;
+        deck_modified = 1;
+        want_thumb = 1;
         break;
     case CMD_TRANS:
         ckpt();

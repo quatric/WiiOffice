@@ -431,6 +431,7 @@ Slide *slide_dup(int at)
     Slide *src = DK.s[at], *d = slide_alloc();
     if (!d) return NULL;
     d->bg = src->bg;
+    d->fade = src->fade;
     d->trans = src->trans;
     d->hidden = src->hidden;
     d->notes = src->notes ? strdup(src->notes) : NULL;
@@ -500,6 +501,7 @@ static Slide *slide_clone(const Slide *src)
     Slide *d = slide_alloc();
     if (!d) return NULL;
     d->bg = src->bg;
+    d->fade = src->fade;
     d->trans = src->trans;
     d->hidden = src->hidden;
     d->notes = src->notes ? strdup(src->notes) : NULL;
@@ -1092,10 +1094,28 @@ void deck_today(char *out, int n)
     snprintf(out, n, "%d/%d/%d", t->tm_mon + 1, t->tm_mday, t->tm_year + 1900);
 }
 
+u32 fade_colour(u32 bg) /* a third of the way to the theme's first accent */
+{
+    u32 to = THEMES[DK.theme].accent[0], mix = 0;
+    for (int sh = 0; sh < 24; sh += 8)
+        mix |= ((((bg >> sh) & 255) * 3 + ((to >> sh) & 255) * 2) / 5) << sh;
+    return mix;
+}
+
 void slide_render(const Slide *s, float ox, float oy, float k, int flags, const Obj *editing, int cp, int ci)
 {
     u32 bg = s->bg != COLOR_NONE ? s->bg : THEMES[DK.theme].bg;
     gfx_rect(ox, oy, DK.w * k, DK.h * k, rgba(bg));
+    if (s->fade) { /* thin strips, each a little further toward the foot's colour */
+        u32 to = fade_colour(bg);
+        float h = DK.h * k / 32;
+        for (int i = 1; i < 32; i++) {
+            u32 mix = 0;
+            for (int sh = 0; sh < 24; sh += 8)
+                mix |= ((((bg >> sh) & 255) * (31 - i) + ((to >> sh) & 255) * i) / 31) << sh;
+            gfx_rect(ox, oy + i * h, DK.w * k, h + 0.5f, rgba(mix));
+        }
+    }
     for (int i = 0, shown = 0; i < s->n; i++) {
         float dx = 0;
         if (s->o[i].anim && deck_reveal >= 0) {

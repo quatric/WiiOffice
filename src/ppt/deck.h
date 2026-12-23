@@ -65,6 +65,7 @@ typedef struct {
     Obj *o;
     int n, cap;
     u32 bg;
+    u8 fade;   /* the background shades downwards into fade_colour() */
     u8 trans;  /* slide show transition into this slide: TR_* */
     u8 hidden; /* left out of the show */
     char *notes;
@@ -142,4 +143,5 @@ float font_adv(int face, u32 cp, float pt);
 
 int pptx_load(const char *path);
 int pptx_save(const char *path);
+u32 fade_colour(u32 bg); /* 0xRRGGBB at the foot of a faded background */
 #endif
