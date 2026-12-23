@@ -94,7 +94,8 @@ extern int deck_dropped; /* unsupported objects dropped on load */
 
 void deck_reset(void);
 Slide *slide_new(int at);                    /* empty slide */
-Slide *slide_new_layout(int at, int layout); /* 0 title slide, 1 title+content, 2 title only, 3 blank */
+Slide *slide_new_layout(int at, int layout); /* 0 title slide, 1 title+content, 2 title only, 3 blank,
+                                                4 two content, 5 section header */
 Slide *slide_dup(int at);
 void slide_delete(int at);
 void slide_move(int from, int to);

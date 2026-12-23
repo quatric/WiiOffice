@@ -1309,7 +1309,8 @@ static const u32 palette[10] = {0xFFC000, 0xED7D31, 0xFF0000, 0x70AD47, 0x4472C4
 static const char *palette_names[10] = {"Gold",   "Orange", "Red",        "Green", "Blue",
                                         "Purple", "Gray",   "Light Gray", "Black", "White"};
 static const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
-static const char *layout_names[4] = {"Title Slide", "Title and Content", "Title Only", "Blank"};
+static const char *layout_names[6] = {"Title Slide", "Title and Content", "Title Only",
+                                      "Blank",       "Two Content",       "Section Header"};
 static const char *shape_names[] = {"Text Box", "Rectangle",   "Rounded Rectangle", "Oval",          "Triangle",
                                     "Line",     "Arrow",       "Diamond",           "Pentagon",      "Hexagon",
                                     "Star",     "Block Arrow", "Chevron",           "Parallelogram", "Callout"};
@@ -1561,7 +1562,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_NEWMENU:
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 6; i++)
             ui_popup_add(layout_names[i], CMD_NEWSLIDE, i, 0xFFFFFFFF, 0);
         break;
     case CMD_NEWSLIDE:
@@ -2367,9 +2368,8 @@ static void canvas_draw_and_point(void)
             float tw = gfx_text_w(0, px, t);
             float tx = o->ph == PH_BODY ? x + 7.2f * k : x + (w - tw) / 2,
                   ty = o->ph == PH_BODY ? y + 3.6f * k + px : y + h / 2 + px * 0.35f;
-            if (o->ph == PH_TITLE || o->ph == PH_SUBTITLE) {
-                tx = x + (w - tw) / 2;
-            }
+            if (o->ph == PH_TITLE || o->ph == PH_SUBTITLE) /* where the typed text will go */
+                tx = o->np && o->p[0].align == AL_L ? x + 7.2f * k : x + (w - tw) / 2;
             gfx_text(0, px, t, tx, ty, RGB(140, 140, 140));
         }
     }

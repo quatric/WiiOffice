@@ -294,6 +294,40 @@ Slide *slide_new_layout(int at, int layout)
             obj_add_para(o, "");
         }
         break;
+    case 4: /* two content boxes side by side */
+        o = slide_add(s, OB_TEXT, 66, 28, 828, 100);
+        if (o) {
+            o->ph = PH_TITLE;
+            o->valign = VA_MID;
+            obj_add_para(o, "");
+        }
+        for (int k = 0; k < 2; k++) {
+            o = slide_add(s, OB_TEXT, 66 + k * 422, 138, 406, 360);
+            if (o) {
+                o->ph = PH_BODY;
+                o->valign = VA_TOP;
+                obj_add_para(o, "");
+            }
+        }
+        break;
+    case 5: { /* section header: a heading low on the slide with a line under it */
+        SPara *p;
+        o = slide_add(s, OB_TEXT, 66, 134, 828, 224);
+        if (o) {
+            o->ph = PH_TITLE;
+            o->valign = VA_BOT;
+            p = obj_add_para(o, "");
+            if (p) p->align = AL_L;
+        }
+        o = slide_add(s, OB_TEXT, 66, 362, 828, 110);
+        if (o) {
+            o->ph = PH_SUBTITLE;
+            o->valign = VA_TOP;
+            p = obj_add_para(o, "");
+            if (p) p->align = AL_L;
+        }
+        break;
+    }
     }
     for (int i = 0; i < s->n; i++) { /* placed above for a 960 x 540 slide; fit the deck's own */
         s->o[i].x *= DK.w / 960.f;

@@ -1211,6 +1211,7 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     if (o->ph) {
         const char *t = o->ph == PH_TITLE      ? "type=\"title\""
                         : o->ph == PH_SUBTITLE ? "type=\"subTitle\" idx=\"1\""
+                        : o->x > DK.w * 0.45f  ? "idx=\"2\"" /* the right-hand of two */
                                                : "idx=\"1\"";
         buf_f(b, "<p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph %s/></p:nvPr></p:nvSpPr><p:spPr>", t);
     } else
