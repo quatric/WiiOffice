@@ -317,7 +317,7 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
                                          "Times-Roman", "Times-Bold",     "Times-Italic",      "Times-BoldItalic"};
     /* 1 catalog, 2 page list, 3 resources, 4..11 faces, then pictures, then a page and its drawing for each */
     int first_pic = 12, first_page = first_pic + npics, root = first_page + 2 * pages;
-    int total = root + (nmarks ? nmarks + 1 : 0);
+    int info = root + (nmarks ? nmarks + 1 : 0), total = info + 1;
     long *at = calloc(total, sizeof *at);
     PdfOut f = {0}, page = {0}, links = {0};
     page.high = h;
@@ -395,11 +395,26 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
         END();
     }
     if (nmarks) outline_out(&f, at, root, first_page);
+    /* named for the file, so that a reader's title bar says what it is */
+    const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    const char *end = strrchr(name, '.') ? strrchr(name, '.') : name + strlen(name);
+    BEGIN(info);
+    PUT(&f, "<< /Producer (WiiOffice) /Title <FEFF");
+    for (const char *t = name; t < end;) {
+        u32 c = gfx_utf8_next(&t);
+        if (c >= 0x10000)
+            PUT(&f, "%04X%04X", (unsigned)(0xD800 + ((c - 0x10000) >> 10)),
+                (unsigned)(0xDC00 + ((c - 0x10000) & 0x3FF)));
+        else
+            PUT(&f, "%04X", (unsigned)c);
+    }
+    PUT(&f, "> >>");
+    END();
     long xref = (long)f.n;
     PUT(&f, "xref\n0 %d\n0000000000 65535 f \n", total);
     for (int i = 1; i < total; i++)
         PUT(&f, "%010ld 00000 n \n", at[i]);
-    PUT(&f, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%ld\n%%%%EOF\n", total, xref);
+    PUT(&f, "trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%ld\n%%%%EOF\n", total, info, xref);
     int ok = !f.bad && !page.bad && !links.bad;
     if (ok) {
         FILE *out = fopen(path, "wb");
