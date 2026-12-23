@@ -133,6 +133,7 @@ enum {
     CMD_PICTURE,
     CMD_PICSIZE,
     CMD_CROPMENU,
+    CMD_ALTTEXT,
     CMD_TABMENU,
     CMD_TABSTOP,
     CMD_CROP,
@@ -1458,6 +1459,7 @@ static void do_cmd(int cmd, int arg)
             popup_add("Bigger", CMD_PICSIZE, 1, 0xFFFFFFFF, 0);
             popup_add("Smaller", CMD_PICSIZE, -1, 0xFFFFFFFF, 0);
             popup_add("Crop...", CMD_CROPMENU, 0, 0xFFFFFFFF, 0);
+            popup_add("Alt text...", CMD_ALTTEXT, 0, 0xFFFFFFFF, 0);
         }
         for (int i = 0; i < n; i++)
             popup_add(pics_list[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
@@ -1559,6 +1561,10 @@ static void do_cmd(int cmd, int arg)
         set_toast(arg == 3 ? "Tab stops cleared." : "Press Tab to reach the new stop.");
         break;
     }
+    case CMD_ALTTEXT:
+        if (D.p[caret.p].pic)
+            osk_open(11, "What the picture shows, for those who cannot see it", doc_pics[D.p[caret.p].pic - 1].alt, 0);
+        break;
     case CMD_CROPMENU: {
         static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",
                                            "Show it all again"};
@@ -3408,6 +3414,12 @@ int main(int argc, char **argv)
                         if (n > 0) {
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
+                        }
+                    } else if (osk_purpose == 11) {
+                        if (D.p[caret.p].pic) {
+                            DocPic *dp = &doc_pics[D.p[caret.p].pic - 1];
+                            snprintf(dp->alt, sizeof dp->alt, "%s", buf);
+                            doc_modified = 1;
                         }
                     } else if (osk_purpose == 10) {
                         link_entered(buf);

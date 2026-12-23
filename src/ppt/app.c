@@ -158,6 +158,7 @@ enum {
     CMD_LINKWEB,
     CMD_TURNPIC,
     CMD_CROPMENU,
+    CMD_ALTTEXT,
     CMD_CROP,
     CMD_SHAPEMENU
 };
@@ -971,6 +972,15 @@ static void look_paste(void)
     }
     deck_modified = 1;
     want_thumb = 1;
+}
+
+static void on_osk_alt(const char *s)
+{
+    Obj *o = SO();
+    if (!o || o->type != OB_PIC || !strcmp(o->alt, s)) return;
+    ckpt();
+    snprintf(SO()->alt, sizeof SO()->alt, "%s", s);
+    deck_modified = 1;
 }
 
 static void on_osk_footer(const char *s)
@@ -3087,6 +3097,7 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add("Copy object", CMD_COPY, 0, 0xFFFFFFFF, 0);
             if (SO()->type == OB_PIC) ui_popup_add("Rotate picture", CMD_TURNPIC, 0, 0xFFFFFFFF, 0);
             if (SO()->type == OB_PIC) ui_popup_add("Crop picture...", CMD_CROPMENU, 0, 0xFFFFFFFF, 0);
+            if (SO()->type == OB_PIC) ui_popup_add("Alt text...", CMD_ALTTEXT, 0, 0xFFFFFFFF, 0);
             if (SO()->type != OB_TABLE) ui_popup_add("On click in the show...", CMD_LINKMENU, 0, 0xFFFFFFFF, 0);
         }
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
@@ -3117,6 +3128,11 @@ static void do_cmd(int cmd, int arg)
             deck_modified = 1;
             ui_toast(arg ? "A click on it in the slide show goes there." : "Clicks on it just move on.");
         }
+        break;
+    case CMD_ALTTEXT:
+        if (SO() && SO()->type == OB_PIC)
+            ui_osk("What the picture shows, for those who cannot see it", SO()->alt, 0, sizeof SO()->alt - 1,
+                   on_osk_alt);
         break;
     case CMD_CROPMENU: {
         static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",

@@ -110,6 +110,7 @@ enum {
     CMD_CSVFILE,
     CMD_PICTURE,
     CMD_CROPMENU,
+    CMD_ALTTEXT,
     CMD_CROP,
     CMD_FUNC,
     CMD_FUNCMENU,
@@ -1794,6 +1795,15 @@ static void pick_menu(float x, float y)
         ui_popup_add(pick_items[i], CMD_PICK, i, 0xFFFFFFFF, 0);
 }
 
+static void on_osk_alt(const char *t)
+{
+    Sheet *sh = SH();
+    if (sel_chart < 0 || sel_chart >= sh->nchart) return;
+    ckpt();
+    snprintf(sh->charts[sel_chart].alt, sizeof sh->charts[0].alt, "%s", t);
+    book_touch();
+}
+
 static void on_osk_chart_title(const char *t)
 {
     Sheet *sh = SH();
@@ -3378,6 +3388,7 @@ static void picture_menu(void)
     }
     ui_popup_open(px_, py_);
     if (picked) ui_popup_add("Crop...", CMD_CROPMENU, 0, 0xFFFFFFFF, 0);
+    if (picked) ui_popup_add("Alt text...", CMD_ALTTEXT, 0, 0xFFFFFFFF, 0);
     for (int i = 0; i < n; i++)
         ui_popup_add(pic_names[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
 }
@@ -4031,6 +4042,11 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_PICTURE:
         insert_picture(arg);
+        break;
+    case CMD_ALTTEXT:
+        if (sel_chart >= 0 && sel_chart < SH()->nchart)
+            ui_osk("What the picture shows, for those who cannot see it", SH()->charts[sel_chart].alt, 0,
+                   sizeof SH()->charts[0].alt - 1, on_osk_alt);
         break;
     case CMD_CROPMENU: {
         static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",
