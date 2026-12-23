@@ -154,7 +154,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
-    {"Shift+arrows, typing", "Select text, then copy, cut, paste"},
+    {"Shift+arrows or drag", "Select text in a box"},
     {"Alt+Shift+D / T", "Type the date, the time"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
@@ -963,6 +963,7 @@ static void change_case(void)
     want_thumb = 1;
 }
 
+static int selecting;  /* the pointer is being dragged over text */
 static char *cut_text; /* what was copied out of a box */
 
 static void start_edit(int i)
@@ -2528,9 +2529,15 @@ static void canvas_draw_and_point(void)
                 if (i == edit_obj) { /* caret placement */
                     int pa, ix;
                     if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix)) {
+                        /* Shift+click reaches from where the caret was; a plain press starts afresh */
+                        if (!ui.shift || pa != ep)
+                            mark = ix;
+                        else if (mark < 0 || mark_obj != i || mark_para != ep)
+                            mark = eidx;
+                        mark_obj = i, mark_para = pa;
                         ep = pa;
                         eidx = ix;
-                        mark = -1;
+                        selecting = 1;
                     }
                 } else {
                     edit_obj = -1;
@@ -2575,6 +2582,16 @@ static void canvas_draw_and_point(void)
                 d_mx = px;
                 d_my = py;
             }
+        }
+    }
+    if (selecting) { /* dragging across the words picks them out */
+        int pa, ix;
+        if (edit_obj < 0 || !ui.held) {
+            selecting = 0;
+            if (mark == eidx) mark = -1;
+        } else {
+            const Obj *o = &s->o[edit_obj];
+            if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix) && pa == ep) eidx = ix;
         }
     }
     if (drag == D_BOX) {
