@@ -482,6 +482,62 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         RET(type && best ? vnum(best) : verr("#N/A"));
     }
+    if (IS("LOOKUP")) { /* the value beside the last one that is not past the key, in a sorted row or column */
+        WANT(2);
+        if (a[1].t != V_RANGE || (n > 2 && a[2].t != V_RANGE)) RET(verr("#VALUE!"));
+        Rng g = rng_stack[(int)a[1].n], from = n > 2 ? rng_stack[(int)a[2].n] : g;
+        Val key = to_scalar(a[0]);
+        int col = g.r2 - g.r1 >= g.c2 - g.c1, len = col ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1, best = -1;
+        for (int i = 0; i < len && i < MAXR; i++) {
+            Val v = cell_val_in(B.s[g.sheet], g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
+            if (v.t == key.t && cmp_vals(v, key) <= 0) best = i;
+        }
+        if (best < 0) RET(verr("#N/A"));
+        /* without a result list, the last column (or row) of a block answers */
+        int down = from.r2 - from.r1 >= from.c2 - from.c1;
+        int r = n > 2 ? from.r1 + (down ? best : 0) : col ? g.r1 + best : g.r2;
+        int c = n > 2 ? from.c1 + (down ? 0 : best) : col ? g.c2 : g.c1 + best;
+        if (r >= MAXR || c >= MAXC) RET(verr("#REF!"));
+        RET(cell_val_in(B.s[from.sheet], r, c));
+    }
+    if (IS("N")) {
+        WANT(1);
+        Val v = to_scalar(a[0]);
+        NUMRET(v.t == V_NUM || v.t == V_BOOL ? v.n : 0);
+    }
+    if (IS("T")) {
+        WANT(1);
+        Val v = to_scalar(a[0]);
+        RET(v.t == V_STR ? v : vstr(""));
+    }
+    if (IS("HYPERLINK")) { /* shows its words; there is no browser to follow the link */
+        WANT(1);
+        arg_text(a[n > 1 ? 1 : 0], t, sizeof t);
+        RET(vstr(t));
+    }
+    if (IS("NUMBERVALUE")) {
+        WANT(1);
+        arg_text(a[0], t, sizeof t);
+        arg_text(n > 1 ? a[1] : vstr("."), u, sizeof u);
+        char point = u[0] ? u[0] : '.';
+        arg_text(n > 2 ? a[2] : vstr(","), u, sizeof u);
+        char group = u[0];
+        int k = 0, percent = 0;
+        for (const char *p = t; *p; p++) {
+            if (*p == ' ' || *p == group) continue;
+            if (*p == '%')
+                percent++;
+            else
+                o[k++] = *p == point ? '.' : *p;
+        }
+        o[k] = 0;
+        char *end;
+        double x = k ? strtod(o, &end) : 0;
+        if (k && *end) RET(verr("#VALUE!"));
+        while (percent--)
+            x /= 100;
+        NUMRET(x);
+    }
     if (IS("HLOOKUP")) {
         WANT(3);
         if (a[1].t != V_RANGE) RET(verr("#VALUE!"));
