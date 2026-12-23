@@ -846,6 +846,12 @@ static Val range_val(int sheet, int r1, int c1, int r2, int c2)
     return v;
 }
 
+static void shape_of(Val v, int *rows, int *cols);
+static Val at_of(const Rng *g, int r, int c);
+static int list_fits(int rows, int cols);
+static void list_put(int r, int c, double v, const char *text);
+static Val list_done(int rows, int cols);
+
 /* the constants between braces: numbers, text, TRUE and FALSE, ',' between columns and ';' between rows */
 static Val parse_array(Parser *p)
 {
@@ -950,6 +956,161 @@ static Val parse_let(Parser *p)
     return verr("#VALUE!");
 }
 
+/* a name, and the ',' or ')' or ';' after it; leaves the parser after the name. 0 if there is none */
+static int read_name(Parser *p, char *id)
+{
+    skip_ws(p);
+    int len = 0, r, c;
+    while (len < 31 && (isalnum((unsigned char)p->p[len]) || p->p[len] == '_' || p->p[len] == '.'))
+        len++;
+    if (!len || isdigit((unsigned char)*p->p)) return 0;
+    memcpy(id, p->p, len);
+    id[len] = 0;
+    if (ref_parse(id, &r, &c) == 0 || !strcasecmp(id, "TRUE") || !strcasecmp(id, "FALSE")) return 0;
+    p->p += len;
+    skip_ws(p);
+    return 1;
+}
+
+static int sep(Parser *p)
+{
+    skip_ws(p);
+    if (*p->p != ',' && *p->p != ';') return 0;
+    p->p++;
+    return 1;
+}
+
+/* MAP, REDUCE, SCAN, BYROW, BYCOL and MAKEARRAY, each taking a LAMBDA written out in place: its body is read again
+   for every value, with the names standing for that value */
+static Val parse_lambda_call(Parser *p, const char *fn)
+{
+    enum {
+        L_MAP,
+        L_REDUCE,
+        L_SCAN,
+        L_BYROW,
+        L_BYCOL,
+        L_MAKE
+    } kind = !strcasecmp(fn, "MAP")      ? L_MAP
+             : !strcasecmp(fn, "REDUCE") ? L_REDUCE
+             : !strcasecmp(fn, "SCAN")   ? L_SCAN
+             : !strcasecmp(fn, "BYROW")  ? L_BYROW
+             : !strcasecmp(fn, "BYCOL")  ? L_BYCOL
+                                         : L_MAKE;
+    Val given[4];
+    int ngiven = 0;
+    for (;;) { /* what comes before the LAMBDA */
+        skip_ws(p);
+        if (!strncasecmp(p->p, "LAMBDA(", 7)) break;
+        if (ngiven >= 4) goto bad;
+        given[ngiven++] = parse_cmp(p);
+        if (p->err || !sep(p)) goto bad;
+    }
+    p->p += 7;
+    int need = kind == L_REDUCE || kind == L_SCAN || kind == L_MAKE ? 2 : 1;
+    if (kind == L_MAP ? ngiven < 1 : ngiven != need) goto bad;
+    int params = kind == L_MAP ? ngiven : kind == L_BYROW || kind == L_BYCOL ? 1 : 2;
+    int kept = nlet, floor = let_floor;
+    if (nlet + params > 16) goto bad;
+    for (int k = 0; k < params; k++)
+        if (!read_name(p, lets[nlet].name) || !sep(p))
+            goto bad_names;
+        else
+            lets[nlet++].v = vnum(0);
+    const char *body = p->p;
+    int rows = 1, cols = 1;
+    if (kind == L_MAKE) {
+        int e = 0;
+        rows = whole(as_num(given[0], &e));
+        cols = whole(as_num(given[1], &e));
+        if (e) goto bad_names;
+    } else
+        shape_of(given[kind == L_REDUCE || kind == L_SCAN ? 1 : 0], &rows, &cols);
+    if (rows < 1 || cols < 1 || rows > MAXR || cols > MAXC || rows * cols > 2000) goto bad_names;
+    for (int k = 1; kind == L_MAP && k < ngiven; k++) {
+        int h, w;
+        shape_of(given[k], &h, &w);
+        if (h != rows || w != cols) goto bad_names;
+    }
+    int outr = kind == L_BYCOL || kind == L_REDUCE ? 1 : rows, outc = kind == L_BYROW || kind == L_REDUCE ? 1 : cols;
+    int steps = kind == L_BYROW ? rows : kind == L_BYCOL ? cols : rows * cols;
+    Val *out = malloc((kind == L_REDUCE ? 1 : steps) * sizeof *out);
+    if (!out) goto bad_names;
+    Val sum = kind == L_REDUCE || kind == L_SCAN ? to_scalar(given[0]) : vnum(0);
+    for (int s = 0; s < steps; s++) {
+        int sp = rng_sp, held = arr_row;
+        let_floor = arr_row;
+        int r = s / cols, c = s % cols;
+        if (kind == L_MAKE) {
+            lets[kept].v = vnum(r + 1);
+            lets[kept + 1].v = vnum(c + 1);
+        } else if (kind == L_BYROW || kind == L_BYCOL) { /* one line of the range at a time */
+            Val whole_of = given[0];
+            if (whole_of.t == V_RANGE) {
+                Rng g = rng_stack[(int)whole_of.n];
+                if (kind == L_BYROW)
+                    g.r1 = g.r2 = g.r1 + s;
+                else
+                    g.c1 = g.c2 = g.c1 + s;
+                if (rng_sp >= 64) rng_sp = 0;
+                rng_stack[rng_sp] = g;
+                whole_of.n = rng_sp++;
+            }
+            lets[kept].v = whole_of;
+        } else
+            for (int k = 0; k < (kind == L_MAP ? ngiven : 1); k++) {
+                Val v = given[kind == L_MAP ? k : 1];
+                if (v.t == V_RANGE) {
+                    Rng g = rng_stack[(int)v.n];
+                    v = at_of(&g, r, c);
+                }
+                if (kind == L_MAP)
+                    lets[kept + k].v = v;
+                else
+                    lets[kept].v = sum, lets[kept + 1].v = v;
+            }
+        p->p = body;
+        Val v = to_scalar(parse_cmp(p));
+        rng_sp = sp;
+        arr_row = held;
+        if (p->err) break;
+        sum = v;
+        if (kind != L_REDUCE) out[s] = v;
+    }
+    nlet = kept;
+    let_floor = floor;
+    skip_ws(p);
+    if (p->err || *p->p != ')') { /* the LAMBDA closes */
+        free(out);
+        goto bad;
+    }
+    p->p++;
+    skip_ws(p);
+    if (*p->p != ')') { /* and so does the function around it */
+        free(out);
+        goto bad;
+    }
+    p->p++;
+    Val res;
+    if (kind == L_REDUCE)
+        res = sum;
+    else if (!list_fits(outr, outc))
+        res = verr("#VALUE!");
+    else {
+        for (int s = 0; s < steps; s++)
+            list_put(s / outc, s % outc, out[s].n, out[s].t == V_STR || out[s].t == V_ERR ? out[s].s : NULL);
+        res = list_done(outr, outc);
+    }
+    free(out);
+    return res;
+bad_names:
+    nlet = kept;
+    let_floor = floor;
+bad:
+    p->err = 1;
+    return verr("#VALUE!");
+}
+
 static Val parse_primary_inner(Parser *p)
 {
     skip_ws(p);
@@ -1043,6 +1204,9 @@ static Val parse_primary_inner(Parser *p)
         if (*e == '(') { /* function */
             p->p = e + 1;
             if (!strcasecmp(id, "LET")) return parse_let(p);
+            if (!strcasecmp(id, "MAP") || !strcasecmp(id, "REDUCE") || !strcasecmp(id, "SCAN") ||
+                !strcasecmp(id, "BYROW") || !strcasecmp(id, "BYCOL") || !strcasecmp(id, "MAKEARRAY"))
+                return parse_lambda_call(p, id);
             return parse_args_call(p, id);
         }
         for (int k = nlet - 1; k >= let_base && *e != ':' && target == p->sh; k--)

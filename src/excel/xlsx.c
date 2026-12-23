@@ -1417,10 +1417,13 @@ static int let_names(const char *f, char names[16][32])
             quote = 0;
         else if (!quote && (*p == '"' || *p == '\''))
             quote = *p;
-        if (quote || strncasecmp(p, "LET(", 4) || (p > f && (isalnum((unsigned char)p[-1]) || p[-1] == '_'))) continue;
+        int lambda = !strncasecmp(p, "LAMBDA(", 7); /* LET: every other argument is a name; LAMBDA: all but the last */
+        if (quote || (!lambda && strncasecmp(p, "LET(", 4)) ||
+            (p > f && (isalnum((unsigned char)p[-1]) || p[-1] == '_')))
+            continue;
         int depth = 0, arg = 0;
         char in = 0;
-        const char *from = p + 4;
+        const char *from = p + (lambda ? 7 : 4);
         for (const char *q = from; *q && depth >= 0; q++) {
             if (in) {
                 if (*q == in) in = 0;
@@ -1430,7 +1433,7 @@ static int let_names(const char *f, char names[16][32])
             if (*q == '(' || *q == '{') depth++;
             if (*q == ')' || *q == '}') depth--;
             if (depth || (*q != ',' && *q != ';')) continue;
-            if (!(arg++ & 1)) { /* every other argument is a name */
+            if (lambda || !(arg++ & 1)) {
                 while (*from == ' ')
                     from++;
                 int len = (int)(q - from);
@@ -1572,7 +1575,14 @@ static void write_formula(Buf *b, const char *f)
                                         "TEXTSPLIT",
                                         "SORTBY",
                                         "MODE.MULT",
-                                        "LET"};
+                                        "LET",
+                                        "LAMBDA",
+                                        "MAP",
+                                        "REDUCE",
+                                        "SCAN",
+                                        "BYROW",
+                                        "BYCOL",
+                                        "MAKEARRAY"};
     char quote = 0;
     static char names[16][32];
     int nnames = let_names(f, names);
