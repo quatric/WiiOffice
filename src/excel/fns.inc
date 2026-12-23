@@ -499,6 +499,46 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         NUMRET(IS("SEC") ? 1 / cos(x) : IS("ACOSH") ? acosh(x) : IS("ASINH") ? asinh(x) : atanh(x));
     }
+    if (IS("ACOT") || IS("ACOTH") || IS("COTH") || IS("SECH") || IS("CSCH")) {
+        WANT(1);
+        double x = ARG(0);
+        if (IS("ACOT")) NUMRET(2 * atan(1.0) - atan(x));
+        if (IS("SECH")) NUMRET(1 / cosh(x));
+        if (IS("ACOTH")) {
+            if (fabs(x) <= 1) RET(verr("#NUM!"));
+            NUMRET(0.5 * log((x + 1) / (x - 1)));
+        }
+        if (x == 0) RET(verr("#DIV/0!"));
+        NUMRET(IS("COTH") ? 1 / tanh(x) : 1 / sinh(x));
+    }
+    if (IS("BINOM.DIST.RANGE")) { /* (trials, chance, successes[, up to]) */
+        WANT(3);
+        double trials = floor(ARG(0)), p = ARG(1), from = floor(ARG(2)), to = n > 3 ? floor(ARG(3)) : from;
+        if (e || trials < 0 || trials > 100000 || p < 0 || p > 1 || from < 0 || to < from || to > trials)
+            RET(verr("#NUM!"));
+        double sum = 0;
+        for (double k = from; k <= to; k++) {
+            if (p == 0 || p == 1)
+                sum += k == (p == 0 ? 0 : trials);
+            else
+                sum += exp(lgamma(trials + 1) - lgamma(k + 1) - lgamma(trials - k + 1) + k * log(p) +
+                           (trials - k) * log1p(-p));
+        }
+        NUMRET(sum);
+    }
+    if (IS("PRICEMAT") || IS("YIELDMAT")) { /* interest paid once, at maturity */
+        WANT(5);
+        double settle = floor(ARG(0)), maturity = floor(ARG(1)), issue = floor(ARG(2)), rate = ARG(3), x = ARG(4);
+        int basis = n > 5 ? IARG(5) : 0;
+        if (e || issue < 0 || settle < issue || maturity <= settle || rate < 0 || basis < 0 || basis > 4 ||
+            (IS("YIELDMAT") ? x <= 0 : x < 0))
+            RET(verr("#NUM!"));
+        double whole = year_frac(issue, maturity, basis), left = year_frac(settle, maturity, basis);
+        double gone = settle > issue ? year_frac(issue, settle, basis) : 0;
+        if (IS("PRICEMAT")) NUMRET((100 + whole * rate * 100) / (1 + left * x) - gone * rate * 100);
+        double paid = x / 100 + gone * rate;
+        NUMRET((1 + whole * rate - paid) / paid / left);
+    }
     if (IS("COMBINA") || IS("PERMUTATIONA")) { /* with repeats allowed */
         WANT(2);
         double pool = floor(ARG(0)), k = floor(ARG(1));
@@ -1868,7 +1908,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (IS("DPRODUCT")) RET(vnum(numbers ? prod : 0));
         RET(vnum(!numbers ? 0 : IS("DMAX") ? mx : mn));
     }
-    if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
+    if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("PERCENTRANK.EXC") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
         WANT(1);
         Nums l = nums_of(a, 0, IS("DEVSQ") || IS("SKEW") || IS("KURT") ? n : 1);
         double k = IS("DEVSQ") || IS("SKEW") || IS("KURT") ? 0 : ARG(1);
@@ -1888,7 +1928,8 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                     sum += l.v[i];
                 v = vnum(sum / (l.n - 2 * cut));
             }
-        } else if (IS("PERCENTRANK")) {
+        } else if (IS("PERCENTRANK") || IS("PERCENTRANK.EXC")) {
+            int exc = IS("PERCENTRANK.EXC"); /* ranks 1..n over n + 1, never 0 or 1 */
             v = verr("#N/A");
             for (int i = 0; n > 1 && l.n > 1 && i < l.n; i++) {
                 double at = -1;
@@ -1897,7 +1938,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                 else if (i + 1 < l.n && l.v[i] < k && k < l.v[i + 1])
                     at = i + (k - l.v[i]) / (l.v[i + 1] - l.v[i]);
                 if (at >= 0) {
-                    v = vnum(floor(at / (l.n - 1) * 1000 + 1e-9) / 1000);
+                    v = vnum(floor((exc ? (at + 1) / (l.n + 1) : at / (l.n - 1)) * 1000 + 1e-9) / 1000);
                     break;
                 }
             }
