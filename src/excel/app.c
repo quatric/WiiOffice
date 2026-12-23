@@ -1,5 +1,6 @@
 /* WiiExcel - an Office-style spreadsheet for the Wii. */
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -519,6 +520,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+F / H", "Find, replace all"},
     {"Ctrl+G / F5", "Go to cell"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
+    {"Tab, in a formula", "Take the function suggested"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
@@ -845,6 +847,227 @@ static const char *ac_rest(void)
                 snprintf(found, sizeof found, "%s", q->text);
                 return found + n;
             }
+        }
+    return NULL;
+}
+
+/* every function, the everyday ones first: the first that starts with what was typed is offered */
+static const char *const fn_names[] = {"SUM",
+                                       "AVERAGE",
+                                       "COUNT",
+                                       "IF",
+                                       "MAX",
+                                       "MIN",
+                                       "ROUND",
+                                       "SUMIF",
+                                       "COUNTIF",
+                                       "VLOOKUP",
+                                       "CONCAT",
+                                       "TODAY",
+                                       "IFERROR",
+                                       "AND",
+                                       "OR",
+                                       "LEN",
+                                       "LEFT",
+                                       "RIGHT",
+                                       "MID",
+                                       "INDEX",
+                                       "MATCH",
+                                       "XLOOKUP",
+                                       "DATE",
+                                       "MEDIAN",
+                                       "ABS",
+                                       "ACOS",
+                                       "ADDRESS",
+                                       "ARABIC",
+                                       "ASIN",
+                                       "ATAN",
+                                       "ATAN2",
+                                       "AVEDEV",
+                                       "AVERAGEA",
+                                       "AVERAGEIF",
+                                       "AVERAGEIFS",
+                                       "BASE",
+                                       "BIN2DEC",
+                                       "CEILING",
+                                       "CHAR",
+                                       "CHOOSE",
+                                       "CLEAN",
+                                       "CODE",
+                                       "COLUMN",
+                                       "COLUMNS",
+                                       "COMBIN",
+                                       "CONCATENATE",
+                                       "CORREL",
+                                       "COS",
+                                       "COSH",
+                                       "COUNTA",
+                                       "COUNTBLANK",
+                                       "COUNTIFS",
+                                       "COVAR",
+                                       "DATEDIF",
+                                       "DATEVALUE",
+                                       "DAY",
+                                       "DAYS",
+                                       "DAYS360",
+                                       "DDB",
+                                       "DEC2BIN",
+                                       "DEC2HEX",
+                                       "DECIMAL",
+                                       "DEGREES",
+                                       "DEVSQ",
+                                       "DOLLAR",
+                                       "EDATE",
+                                       "EFFECT",
+                                       "EOMONTH",
+                                       "ERROR.TYPE",
+                                       "EVEN",
+                                       "EXACT",
+                                       "EXP",
+                                       "FACT",
+                                       "FALSE",
+                                       "FIND",
+                                       "FIXED",
+                                       "FLOOR",
+                                       "FORECAST",
+                                       "FORECAST.LINEAR",
+                                       "FORMULATEXT",
+                                       "FV",
+                                       "GCD",
+                                       "GEOMEAN",
+                                       "HARMEAN",
+                                       "HEX2DEC",
+                                       "HLOOKUP",
+                                       "HOUR",
+                                       "IFNA",
+                                       "IFS",
+                                       "INT",
+                                       "INTERCEPT",
+                                       "IPMT",
+                                       "IRR",
+                                       "ISBLANK",
+                                       "ISERROR",
+                                       "ISEVEN",
+                                       "ISFORMULA",
+                                       "ISLOGICAL",
+                                       "ISNA",
+                                       "ISNUMBER",
+                                       "ISODD",
+                                       "ISOWEEKNUM",
+                                       "ISTEXT",
+                                       "KURT",
+                                       "LARGE",
+                                       "LCM",
+                                       "LN",
+                                       "LOG",
+                                       "LOG10",
+                                       "LOWER",
+                                       "MAXA",
+                                       "MAXIFS",
+                                       "MINIFS",
+                                       "MINUTE",
+                                       "MOD",
+                                       "MODE",
+                                       "MONTH",
+                                       "MROUND",
+                                       "MULTINOMIAL",
+                                       "NA",
+                                       "NETWORKDAYS",
+                                       "NOMINAL",
+                                       "NOT",
+                                       "NOW",
+                                       "NPER",
+                                       "NPV",
+                                       "ODD",
+                                       "PERCENTILE",
+                                       "PERCENTRANK",
+                                       "PERMUT",
+                                       "PI",
+                                       "PMT",
+                                       "POWER",
+                                       "PPMT",
+                                       "PRODUCT",
+                                       "PROPER",
+                                       "PV",
+                                       "QUARTILE",
+                                       "QUOTIENT",
+                                       "RADIANS",
+                                       "RAND",
+                                       "RANDBETWEEN",
+                                       "RANK",
+                                       "RATE",
+                                       "REPLACE",
+                                       "REPT",
+                                       "ROMAN",
+                                       "ROUNDDOWN",
+                                       "ROUNDUP",
+                                       "ROW",
+                                       "ROWS",
+                                       "RSQ",
+                                       "SEARCH",
+                                       "SECOND",
+                                       "SERIESSUM",
+                                       "SIGN",
+                                       "SIN",
+                                       "SINH",
+                                       "SKEW",
+                                       "SLN",
+                                       "SLOPE",
+                                       "SMALL",
+                                       "SQRT",
+                                       "SQRTPI",
+                                       "STDEV",
+                                       "STDEVP",
+                                       "STEYX",
+                                       "SUBSTITUTE",
+                                       "SUBTOTAL",
+                                       "SUMIFS",
+                                       "SUMPRODUCT",
+                                       "SUMSQ",
+                                       "SWITCH",
+                                       "TAN",
+                                       "TANH",
+                                       "TEXT",
+                                       "TEXTAFTER",
+                                       "TEXTBEFORE",
+                                       "TEXTJOIN",
+                                       "TIME",
+                                       "TIMEVALUE",
+                                       "TRIM",
+                                       "TRIMMEAN",
+                                       "TRUE",
+                                       "TRUNC",
+                                       "TYPE",
+                                       "UNICHAR",
+                                       "UNICODE",
+                                       "UPPER",
+                                       "VALUE",
+                                       "VAR",
+                                       "VARP",
+                                       "WEEKDAY",
+                                       "WEEKNUM",
+                                       "WORKDAY",
+                                       "XOR",
+                                       "YEAR"};
+
+/* the rest of a function's name, and its bracket, as one is typed into a formula */
+static const char *fn_rest(void)
+{
+    static char found[40];
+    int n = (int)strlen(ebuf), quotes = 0;
+    if (ac_off || !editing || ecur != n || ebuf[0] != '=') return NULL;
+    for (int i = 0; i < n; i++)
+        quotes += ebuf[i] == '"';
+    int from = n;
+    while (from > 1 && (isalnum((unsigned char)ebuf[from - 1]) || ebuf[from - 1] == '.'))
+        from--;
+    int len = n - from;
+    if (quotes & 1 || len < 2 || !isalpha((unsigned char)ebuf[from]) || !strchr("=(,+-*/^&<> ", ebuf[from - 1]))
+        return NULL;
+    for (int i = 0; i < (int)(sizeof fn_names / sizeof fn_names[0]); i++)
+        if (!strncasecmp(fn_names[i], ebuf + from, len)) {
+            snprintf(found, sizeof found, "%s(", fn_names[i] + len);
+            return found;
         }
     return NULL;
 }
@@ -3286,6 +3509,7 @@ static void draw_grid(void)
         gfx_frame(ax, ay, w, rh(ar), C_GREEN);
         float base = ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1;
         const char *rest = ac_rest();
+        if (!rest) rest = fn_rest();
         if (rest) {
             float tw = gfx_text_w(0, fpx, ebuf), rw = gfx_text_w(0, fpx, rest);
             if (ax + tw + rw + 8 > ax + w) {
@@ -3794,6 +4018,12 @@ static void edit_key(const input_key_event *ev)
         return;
     }
     case 0x2B: {
+        const char *name = shift ? NULL : fn_rest();
+        if (name && strlen(ebuf) + strlen(name) < sizeof ebuf) { /* Tab takes the suggestion */
+            strcat(ebuf, name);
+            ecur = (int)strlen(ebuf);
+            return;
+        }
         int from = tabbing() ? tab_from : ac;
         end_edit(1, 0, shift ? -1 : 1);
         tab_note(from);
