@@ -78,6 +78,8 @@ enum {
     CMD_FINDNEXT,
     CMD_FINDCASE,
     CMD_FINDWHOLE,
+    CMD_REPLMENU,
+    CMD_REPLONE,
     CMD_REPLACE,
     CMD_COUNT,
     CMD_COMMENT,
@@ -530,6 +532,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / G / H", "Find, next, replace"},
+    {"F4", "Replace this match, find next"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+D", "Next font"},
     {"Ctrl+] / [", "Bigger, smaller text"},
@@ -626,6 +629,29 @@ static void find_next(void)
         }
     }
     set_toast("No matches found.");
+}
+
+static char repl_s[64];
+static int repl_one, repl_ready; /* asked for one at a time, and a replacement is at hand */
+
+/* replace the match that is selected, if one is, and go on to the next */
+static void replace_one(void)
+{
+    u32 s[64];
+    int n = find_cps(find_s, s, 64);
+    if (!n) return;
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    if (a.p == b.p && b.i - a.i == n && find_in(&D.p[a.p], a.i, s, n) == a.i) {
+        ck(0);
+        Fmt f = fmt_of(D.p[a.p].f[a.i]);
+        ed_delete_sel();
+        curfmt = f;
+        if (repl_s[0]) ed_insert_utf8(repl_s);
+        anchor = caret;
+        doc_layout();
+    }
+    find_next();
 }
 
 static void replace_all(const char *with)
@@ -879,7 +905,21 @@ static void do_cmd(int cmd, int arg)
         else
             osk_open(3, "Find", "", 0);
         break;
+    case CMD_REPLMENU:
+        popup_close();
+        popup_add("Replace all...", CMD_REPLACE, 0, 0xFFFFFFFF, 0);
+        popup_add("One at a time...", CMD_REPLONE, 1, 0xFFFFFFFF, 0);
+        if (repl_ready) popup_add("Replace this one (F4)", CMD_REPLONE, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_REPLONE:
+        if (arg || !repl_ready || !find_s[0]) {
+            repl_one = 1;
+            osk_open(4, "Find", find_s, 0);
+        } else
+            replace_one();
+        break;
     case CMD_REPLACE:
+        repl_one = 0;
         osk_open(4, "Find", find_s, 0);
         break;
     case CMD_PAGEBG: {
@@ -1461,7 +1501,11 @@ static void ribbon_draw(void)
         static const int ec[3] = {CMD_FIND, CMD_REPLACE, CMD_SELALL};
         for (int i = 0; i < 3; i++) {
             float bx = x + i * 62;
-            if (btn(bx, y, 60, 56, NULL, 0, 12, 0, 1)) do_cmd(ec[i], 0);
+            if (btn(bx, y, 60, 56, NULL, 0, 12, 0, 1)) {
+                px_ = bx;
+                py_ = y + 56;
+                do_cmd(ec[i] == CMD_REPLACE ? CMD_REPLMENU : ec[i], 0);
+            }
             if (i == 0)
                 icon_find(bx + 19, y + 12, RGB(80, 80, 80));
             else if (i == 1)
@@ -2276,6 +2320,9 @@ static void handle_key(const input_key_event *ev)
             ed_newline();
         }
         return;
+    case 0x3D:
+        if (repl_ready) do_cmd(CMD_REPLONE, 0);
+        return;
     case 0x2A:
         if (ctrl) {
             do_cmd(CMD_DELWORD, 0);
@@ -2627,7 +2674,13 @@ int main(int argc, char **argv)
                         ck(0);
                         ed_set_header(buf);
                     } else if (osk_purpose == 5) {
-                        replace_all(buf);
+                        if (repl_one) {
+                            snprintf(repl_s, sizeof repl_s, "%.63s", buf);
+                            repl_ready = 1;
+                            find_next();
+                            set_toast("F4 replaces this one; Ctrl+G skips it.");
+                        } else
+                            replace_all(buf);
                     } else if (osk_purpose == 8) {
                         ck(0);
                         if (!ed_set_note(buf)) set_toast("No room for more comments.");
@@ -2653,7 +2706,7 @@ int main(int argc, char **argv)
                 if (then == 1)
                     find_next();
                 else if (then == 2 && find_s[0])
-                    osk_open(5, "Replace all with", "", 0);
+                    osk_open(5, repl_one ? "Replace with" : "Replace all with", repl_one ? repl_s : "", 0);
             }
         }
         draw_cursor();
