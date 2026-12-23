@@ -1216,8 +1216,8 @@ static const int shape_types[] = {OB_TEXT, OB_RECT,       OB_RRECT,   OB_OVAL,  
                                   OB_STAR, OB_BLOCKARROW, OB_CHEVRON, OB_PARA,  OB_CALLOUT};
 static float px_, py_;
 
-static Obj clipobj;
-static int clip_valid;
+static Obj *clips; /* the objects cut or copied */
+static int nclip;
 static void obj_copy_to(Obj *dst, const Obj *so)
 {
     Obj keep = *so;
@@ -1716,19 +1716,29 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_COPY:
         if (o) {
-            if (clip_valid) obj_free(&clipobj);
-            obj_copy_to(&clipobj, o);
-            clip_valid = 1;
+            Obj *held = calloc(CS()->n, sizeof *held);
+            if (!held) break;
+            for (int i = 0; i < nclip; i++)
+                obj_free(&clips[i]);
+            free(clips);
+            clips = held;
+            nclip = 0;
+            for (int i = 0; i < CS()->n; i++)
+                if (chosen(i)) obj_copy_to(&clips[nclip++], &CS()->o[i]);
             ui_toast("Copied.");
         }
         break;
     case CMD_PASTE:
-        if (clip_valid) {
+        if (nclip) {
             ckpt();
             edit_obj = -1;
             group_clear();
-            clipobj.marked = 0;
-            add_clone(&clipobj, 20, 20);
+            for (int i = 0; i < nclip; i++) { /* several arrive selected together */
+                int n = CS()->n;
+                clips[i].marked = 0;
+                add_clone(&clips[i], 20, 20);
+                if (CS()->n > n) CS()->o[n].marked = nclip > 1;
+            }
         }
         break;
     case CMD_EDITTEXT:

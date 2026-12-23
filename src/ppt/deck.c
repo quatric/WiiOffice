@@ -295,6 +295,12 @@ Slide *slide_new_layout(int at, int layout)
         }
         break;
     }
+    for (int i = 0; i < s->n; i++) { /* placed above for a 960 x 540 slide; fit the deck's own */
+        s->o[i].x *= DK.w / 960.f;
+        s->o[i].w *= DK.w / 960.f;
+        s->o[i].y *= DK.h / 540.f;
+        s->o[i].h *= DK.h / 540.f;
+    }
     return s;
 }
 
