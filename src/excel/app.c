@@ -112,6 +112,7 @@ enum {
     CMD_FINDCASE,
     CMD_FINDENTIRE,
     CMD_REPLACE,
+    CMD_REPLONE,
     CMD_GOTO,
     CMD_NAMEMENU,
     CMD_NAMEGO,
@@ -593,6 +594,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+T", "Paste transposed"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / H", "Find, replace all"},
+    {"F4 / Shift+F4", "Replace this match, or skip it"},
     {"Ctrl+G / F5", "Go to cell"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Tab, in a formula", "Take the function suggested"},
@@ -779,31 +781,37 @@ static void on_osk_goto(const char *s)
 
 static char repl_from[64];
 
+/* replace the matches in one cell; 1 if it held any */
+static int replace_cell(int r, int c, const char *with, int first)
+{
+    Sheet *sh = SH();
+    int n = (int)strlen(repl_from), len = 0, hit = 0;
+    char in[600], out[600];
+    if (!n || !sh->cells[r][c]) return 0;
+    cell_input_text(sh, r, c, in, sizeof in);
+    for (const char *p = in; *p && len < (int)sizeof out - 1;) {
+        if (found_at(in, p, repl_from, n)) {
+            len += snprintf(out + len, sizeof out - len, "%s", with);
+            p += n;
+            hit = 1;
+        } else
+            out[len++] = *p++;
+    }
+    if (!hit) return 0;
+    out[len < (int)sizeof out ? len : (int)sizeof out - 1] = 0;
+    if (first) ckpt();
+    sheet_set_input(sh, r, c, out);
+    return 1;
+}
+
 static void on_osk_with(const char *with)
 {
     Sheet *sh = SH();
-    int count = 0, n = (int)strlen(repl_from);
-    if (!n) return;
+    int count = 0;
+    if (!repl_from[0]) return;
     for (int r = 0; r <= sh->maxr; r++)
-        for (int c = 0; c <= sh->maxc; c++) {
-            if (!sh->cells[r][c]) continue;
-            char in[600], out[600];
-            int len = 0, hit = 0;
-            cell_input_text(sh, r, c, in, sizeof in);
-            for (const char *p = in; *p && len < (int)sizeof out - 1;) {
-                if (found_at(in, p, repl_from, n)) {
-                    len += snprintf(out + len, sizeof out - len, "%s", with);
-                    p += n;
-                    hit = 1;
-                } else
-                    out[len++] = *p++;
-            }
-            if (!hit) continue;
-            out[len < (int)sizeof out ? len : (int)sizeof out - 1] = 0;
-            if (!count) ckpt();
-            sheet_set_input(sh, r, c, out);
-            count++;
-        }
+        for (int c = 0; c <= sh->maxc; c++)
+            count += replace_cell(r, c, with, !count);
     if (count) book_touch();
     static char msg[48];
     snprintf(msg, sizeof msg, "Replaced in %d cell%s.", count, count == 1 ? "" : "s");
@@ -814,6 +822,39 @@ static void on_osk_replace(const char *s)
 {
     snprintf(repl_from, sizeof repl_from, "%.63s", s);
     if (repl_from[0]) ui_osk("Replace all with", "", 0, 63, on_osk_with);
+}
+
+/* one match at a time: repl_from becomes repl_to in the active cell */
+static char repl_to[64];
+static int repl_ready;
+
+static void replace_one(void)
+{
+    snprintf(find_s, sizeof find_s, "%s", repl_from);
+    if (replace_cell(ar, ac, repl_to, 1)) book_touch();
+    find_next();
+}
+
+static void on_osk_one_with(const char *with)
+{
+    char t[600];
+    snprintf(repl_to, sizeof repl_to, "%.63s", with);
+    snprintf(find_s, sizeof find_s, "%s", repl_from);
+    repl_ready = 1;
+    int here = 0;
+    if (ar <= SH()->maxr && ac <= SH()->maxc && SH()->cells[ar][ac]) {
+        cell_display(SH(), ar, ac, t, sizeof t);
+        for (const char *p = t; *p && !here; p++)
+            here = found_at(t, p, find_s, (int)strlen(find_s));
+    }
+    if (!here) find_next(); /* otherwise start with the cell already chosen */
+    ui_toast("F4 replaces this one; Shift+F4 skips it.");
+}
+
+static void on_osk_one(const char *s)
+{
+    snprintf(repl_from, sizeof repl_from, "%.63s", s);
+    if (repl_from[0]) ui_osk("Replace with", repl_to, 0, 63, on_osk_one_with);
 }
 
 static void select_sheet(int i)
@@ -2519,6 +2560,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_REPLACE:
         ui_osk("Find what", "", 0, 63, on_osk_replace);
         break;
+    case CMD_REPLONE:
+        if (arg || !repl_ready)
+            ui_osk("Find what", repl_from, 0, 63, on_osk_one);
+        else
+            replace_one();
+        break;
     case CMD_NAMEMENU:
         ui_popup_open(px_, py_);
         ui_popup_add("Name the selection...", CMD_NAMEDEF, 0, 0xFFFFFFFF, 0);
@@ -2729,6 +2776,8 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add(find_case ? "Match case: on" : "Match case: off", CMD_FINDCASE, 0, 0xFFFFFFFF, 0);
         ui_popup_add(find_entire ? "Whole cell only: on" : "Whole cell only: off", CMD_FINDENTIRE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Replace one at a time...", CMD_REPLONE, 1, 0xFFFFFFFF, 0);
+        if (repl_ready) ui_popup_add("Replace this one (F4)", CMD_REPLONE, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_FINDCASE:
         find_case = !find_case;
@@ -4633,6 +4682,13 @@ static void handle_key(const input_key_event *ev)
             book_touch();
         } else
             do_clear();
+        return;
+    case 0x3D:
+        if (repl_ready && shift) {
+            snprintf(find_s, sizeof find_s, "%s", repl_from);
+            find_next();
+        } else if (repl_ready)
+            do_cmd(CMD_REPLONE, 0);
         return;
     case 0x3F:
     case 0x3B: {
