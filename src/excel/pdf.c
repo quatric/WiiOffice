@@ -498,8 +498,11 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     float total = j.hw;
     for (int c = firstc; c <= j.lastc; c++)
         total += col_pt(sh, c);
-    int wide = sh->turned ? sh->turned == 2 : total > 595 - j.pl - j.pr;
-    float paper_w = wide ? 842 : 595, paper_h = wide ? 595 : 842;
+    /* the sheet's paper standing upright, in points */
+    float across_it = sh->paper == 1 || sh->paper == 5 ? 612 : sh->paper == 8 ? 842 : 595;
+    float down_it = sh->paper == 1 ? 792 : sh->paper == 5 ? 1008 : sh->paper == 8 ? 1191 : 842;
+    int wide = sh->turned ? sh->turned == 2 : total > across_it - j.pl - j.pr;
+    float paper_w = wide ? down_it : across_it, paper_h = wide ? across_it : down_it;
     j.scale = 1;
     if (sh->fit && total > paper_w - j.pl - j.pr) j.scale = fmaxf(0.1f, (paper_w - j.pl - j.pr) / total - 0.001f);
     j.w = paper_w / j.scale; /* the page as the cells see it */

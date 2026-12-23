@@ -139,6 +139,7 @@ typedef struct {
     float marg[4];                 /* page margins in inches: left, right, top, bottom; all 0 is the usual */
     char head[256], foot[256];     /* what a file puts over and under its pages, with its & codes */
     u8 rbreak[MAXR], cbreak[MAXC]; /* 1 where a printed page is made to start */
+    u8 paper;                      /* a file's paper number: 1 Letter, 5 Legal, 8 A3, 9 or 0 A4 */
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;

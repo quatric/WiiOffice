@@ -3968,6 +3968,7 @@ typedef struct {
     float marg[4];
     char head[256], foot[256];
     u8 rbreak[MAXR], cbreak[MAXC];
+    u8 paper;
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4022,6 +4023,7 @@ BookSnap *book_snap(void)
         memcpy(d->head, sh->head, sizeof d->head);
         memcpy(d->rbreak, sh->rbreak, sizeof d->rbreak);
         memcpy(d->cbreak, sh->cbreak, sizeof d->cbreak);
+        d->paper = sh->paper;
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
@@ -4087,6 +4089,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->head, d->head, sizeof sh->head);
         memcpy(sh->rbreak, d->rbreak, sizeof sh->rbreak);
         memcpy(sh->cbreak, d->cbreak, sizeof sh->cbreak);
+        sh->paper = d->paper;
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;

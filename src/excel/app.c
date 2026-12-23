@@ -1985,6 +1985,7 @@ static void duplicate_sheet(void)
     memcpy(to->head, from->head, sizeof to->head);
     memcpy(to->rbreak, from->rbreak, sizeof to->rbreak);
     memcpy(to->cbreak, from->cbreak, sizeof to->cbreak);
+    to->paper = from->paper;
     memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
@@ -3491,6 +3492,11 @@ static void on_osk_foot(const char *s)
     set_band(SH()->foot, s);
 }
 
+static const char *paper_name(int paper)
+{
+    return paper == 1 ? "Paper: Letter" : paper == 5 ? "Paper: Legal" : paper == 8 ? "Paper: A3" : "Paper: A4";
+}
+
 static const char *margins_name(const Sheet *sh)
 {
     const float *m = sh->marg;
@@ -4014,12 +4020,21 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(SH()->head_print ? "Print headings: on" : "Print headings", CMD_AREA, 10, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->centred ? "Centre on page: on" : "Centre on page", CMD_AREA, 11, 0xFFFFFFFF, 0);
         ui_popup_add(margins_name(SH()), CMD_AREA, 12, 0xFFFFFFFF, 0);
+        ui_popup_add(paper_name(SH()->paper), CMD_AREA, 16, 0xFFFFFFFF, 0);
         ui_popup_add("Page header...", CMD_AREA, 13, 0xFFFFFFFF, 0);
         ui_popup_add("Page footer...", CMD_AREA, 14, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->rbreak[ar] || SH()->cbreak[ac] ? "Remove page break" : "Insert page break", CMD_AREA, 15,
                      0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
+        if (arg == 16) { /* A4, Letter, Legal, A3 */
+            ckpt();
+            u8 *pa = &SH()->paper;
+            *pa = *pa == 1 ? 5 : *pa == 5 ? 8 : *pa == 8 ? 0 : 1;
+            book_touch();
+            ui_toast(paper_name(*pa));
+            break;
+        }
         if (arg == 15) { /* above and left of the current cell */
             ckpt();
             int had = SH()->rbreak[ar] || SH()->cbreak[ac];
