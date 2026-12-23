@@ -663,6 +663,45 @@ static void agg_range(Agg *a, const Rng *g)
     a->blank += total - seen;
 }
 
+/* does the text fit a pattern in which * stands for any run and ? for one letter? Case is ignored */
+static int wild_match(const char *s, const char *p)
+{
+    const char *star = NULL, *ss = s;
+    while (*s) {
+        if (*p == '?') {
+            p++;
+            s += char_right(s, 0);
+        } else if (*p != '*' && tolower((unsigned char)*p) == tolower((unsigned char)*s)) {
+            p++;
+            s++;
+        } else if (*p == '*') {
+            star = p++;
+            ss = s;
+        } else if (star) {
+            p = star + 1;
+            s = ss += char_right(ss, 0);
+        } else
+            return 0;
+    }
+    while (*p == '*')
+        p++;
+    return !*p;
+}
+
+static int cmp_vals(Val a, Val b);
+
+/* is this what an exact lookup was asked for? A text key may hold * and ? */
+static int is_key(Val v, Val key)
+{
+    if (key.t == V_STR && v.t == V_STR && key.s && (strchr(key.s, '*') || strchr(key.s, '?'))) {
+        char t[256], k[256];
+        val_text(&v, 0, t, sizeof t);
+        val_text(&key, 0, k, sizeof k);
+        return wild_match(t, k);
+    }
+    return cmp_vals(v, key) == 0;
+}
+
 static int match_crit(Val v, const char *crit)
 {
     const char *op = "=";
@@ -696,23 +735,7 @@ static int match_crit(Val v, const char *crit)
     /* wildcard * ? only for = and <> */
     int match;
     if (strchr(rhs, '*') || strchr(rhs, '?')) {
-        const char *s = t, *p = rhs, *star = NULL, *ss = s;
-        while (*s) {
-            if (*p == '?' || tolower(*p) == tolower(*s)) {
-                p++;
-                s++;
-            } else if (*p == '*') {
-                star = p++;
-                ss = s;
-            } else if (star) {
-                p = star + 1;
-                s = ++ss;
-            } else
-                break;
-        }
-        while (*p == '*')
-            p++;
-        match = !*s && !*p;
+        match = wild_match(t, rhs);
         return !strcmp(o, "<>") ? !match : match;
     }
     cmp = strcasecmp(t, rhs);
@@ -1574,7 +1597,7 @@ static Val call_fn(const char *name, Val *a, int n)
             Val v = sh->cells[r][g.c1] ? cell_val_in(sh, r, g.c1) : (Val){V_EMPTY};
             if (v.t == V_EMPTY) continue;
             int c = cmp_vals(v, key);
-            if (c == 0) {
+            if (exact ? is_key(v, key) : c == 0) {
                 best = r;
                 break;
             }

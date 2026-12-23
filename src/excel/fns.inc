@@ -477,7 +477,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             Val v = cell_val_in(B.s[g.sheet], g.r1 + (col ? i : 0), g.c1 + (col ? 0 : i));
             if (v.t == V_EMPTY) continue;
             int c = cmp_vals(v, key);
-            if (c == 0) RET(vnum(i + 1));
+            if (!type ? is_key(v, key) : c == 0) RET(vnum(i + 1));
             if ((type > 0 && c < 0) || (type < 0 && c > 0)) best = i + 1;
         }
         RET(type && best ? vnum(best) : verr("#N/A"));
@@ -604,7 +604,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             Val v = cell_val_in(B.s[g.sheet], g.r1, c);
             if (v.t == V_EMPTY) continue;
             int k = cmp_vals(v, key);
-            if (k == 0) {
+            if (exact ? is_key(v, key) : k == 0) {
                 best = c;
                 break;
             }
