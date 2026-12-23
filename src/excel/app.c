@@ -6459,8 +6459,22 @@ static void backstage_draw(void)
         char t[160];
         gfx_text(0, 24, "Info", 175, 50, C_GREEN);
         gfx_text(0, 13, path[0] ? path : "Not saved yet", 175, 86, C_TEXT);
+        int filled = 0, formulas = 0;
+        for (int i = 0; i < B.n; i++) { /* as Excel's Workbook Statistics counts them */
+            const Sheet *s = B.s[i];
+            for (int r = 0; r <= s->maxr; r++)
+                for (int c = 0; c <= s->maxc; c++) {
+                    const Cell *x = s->cells[r][c];
+                    if (!x) continue;
+                    formulas += x->isf != 0;
+                    filled += x->isf || x->type != V_EMPTY;
+                }
+        }
         snprintf(t, sizeof t, "%d sheet%s", B.n, B.n == 1 ? "" : "s");
         gfx_text(0, 13, t, 175, 108, RGB(110, 110, 110));
+        snprintf(t, sizeof t, "%d cell%s with data, %d formula%s, %d named range%s.", filled, filled == 1 ? "" : "s",
+                 formulas, formulas == 1 ? "" : "s", B.nnames, B.nnames == 1 ? "" : "s");
+        gfx_text(0, 13, t, 175, 126, RGB(110, 110, 110));
         gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
         gfx_text(0, 12, "Spreadsheet for the Wii. Opens and saves .xlsx and .csv.", 175, 172, RGB(110, 110, 110));
         gfx_text(0, 12, "Made with libwiiinput, libwiiosk and libwiiupdate.", 175, 190, RGB(110, 110, 110));
