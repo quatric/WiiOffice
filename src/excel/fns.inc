@@ -2401,6 +2401,59 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         NUMRET(take);
     }
+    if (IS("VDB")) { /* declining balance over any stretch of the life, going over to straight line when that is more */
+        WANT(5);
+        double cost = ARG(0), salvage = ARG(1), life = ARG(2), from = ARG(3), to = ARG(4),
+               factor = n > 5 ? ARG(5) : 2;
+        int noswitch = n > 6 && ARG(6) != 0;
+        if (cost < 0 || salvage < 0 || life <= 0 || from < 0 || to < from || to > life || to > 10000 || factor <= 0)
+            RET(verr("#NUM!"));
+        double book = cost, total = 0;
+        for (int i = 0; i < to; i++) {
+            double take = fmin(book * factor / life, fmax(0, book - salvage));
+            if (!noswitch && life > i) take = fmax(take, fmax(0, book - salvage) / fmax(1, life - i));
+            book -= take;
+            double part = fmin(to, i + 1) - fmax(from, i);
+            if (part > 0) total += take * part;
+        }
+        NUMRET(total);
+    }
+    if (IS("BESSELJ") || IS("BESSELY") || IS("BESSELI") || IS("BESSELK")) {
+        WANT(2);
+        double x = ARG(0), order = floor(ARG(1));
+        if (order < 0 || order > 200 || fabs(x) > 500 || ((IS("BESSELY") || IS("BESSELK")) && x <= 0))
+            RET(verr("#NUM!"));
+        int m = (int)order;
+        double r;
+        if (IS("BESSELJ"))
+            r = jn(m, x);
+        else if (IS("BESSELY"))
+            r = yn(m, x);
+        else if (IS("BESSELI")) { /* its power series: every term the same sign, so nothing cancels */
+            double term = 1;
+            for (int k = 1; k <= m; k++)
+                term *= x / 2 / k;
+            r = term;
+            for (int k = 1; k < 1000 && fabs(term) > fabs(r) * 1e-17; k++) {
+                term *= x * x / 4 / k / (k + m);
+                r += term;
+            }
+        } else { /* K is the integral of exp(-x cosh t) cosh(mt), and climbs stably with the order */
+            double k0 = 0, k1 = 0, h = 0.01;
+            for (int s = 0; s < 3000; s++) {
+                double t = s * h, fall = exp(-x * cosh(t)) * (s ? h : h / 2);
+                k0 += fall;
+                k1 += fall * cosh(t);
+            }
+            for (int k = 1; k < m; k++) {
+                double up = k0 + 2.0 * k / x * k1;
+                k0 = k1;
+                k1 = up;
+            }
+            r = m ? k1 : k0;
+        }
+        NUMRET(r);
+    }
 #undef IS
 #undef ARG
 #undef RET
