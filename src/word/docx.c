@@ -305,6 +305,7 @@ typedef struct {
     char alt[200]; /* the description met ahead of the picture it belongs to */
     int in_tabs;   /* inside a paragraph's list of tab stops */
     TabSet stops;
+    const char *styles; /* styles.xml, for the tab stops a style sets */
     int first_para, cell_idx;
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
@@ -324,6 +325,68 @@ typedef struct {
 } RS;
 
 static void math_part(RS *s, const char *el, int opening);
+
+static void add_stop(TabSet *t, const char *kind, const char *pos, const char *lead)
+{
+    int tw = pos ? atoi(pos) : 0;
+    if (!kind || tw <= 0 || tw >= 32000) return;
+    if (!strcmp(kind, "clear")) { /* takes away one the style set */
+        for (int i = 0; i < t->n; i++)
+            if (t->pos[i] == tw) {
+                t->n--;
+                for (int k = i; k < t->n; k++)
+                    t->pos[k] = t->pos[k + 1], t->kind[k] = t->kind[k + 1], t->lead[k] = t->lead[k + 1];
+                break;
+            }
+        return;
+    }
+    if (t->n >= MAXSTOPS) return;
+    t->pos[t->n] = tw;
+    t->kind[t->n] = !strcmp(kind, "center")                          ? TAB_CENTER
+                    : !strcmp(kind, "right") || !strcmp(kind, "end") ? TAB_RIGHT
+                    : !strcmp(kind, "decimal")                       ? TAB_DECIMAL
+                                                                     : TAB_LEFT;
+    t->lead[t->n] = !lead || !strcmp(lead, "none") ? 0
+                    : !strcmp(lead, "hyphen")      ? 2
+                    : !strcmp(lead, "underscore")  ? 3
+                                                   : 1;
+    t->n++;
+}
+
+/* the value of name="..." inside the tag running from tag to end */
+static const char *tag_value(const char *tag, const char *end, const char *name, char *out, int size)
+{
+    const char *at = strstr(tag, name);
+    if (!at || at >= end) return NULL;
+    at += strlen(name);
+    int n = 0;
+    while (at < end && *at != '"' && n < size - 1)
+        out[n++] = *at++;
+    out[n] = 0;
+    return out;
+}
+
+/* the tab stops a named style gives its paragraphs, after those of the style it is based on */
+static void style_stops(const char *styles, const char *id, TabSet *t, int depth)
+{
+    char find[100];
+    if (!styles || depth > 8 || strlen(id) > 60) return;
+    snprintf(find, sizeof find, "w:styleId=\"%s\"", id);
+    const char *at = strstr(styles, find), *end = at ? strstr(at, "</w:style>") : NULL;
+    if (!end) return;
+    const char *based = strstr(at, "<w:basedOn w:val=\"");
+    if (based && based < end) {
+        char up[64];
+        if (tag_value(based, end, "w:val=\"", up, sizeof up)) style_stops(styles, up, t, depth + 1);
+    }
+    for (const char *q = at; (q = strstr(q, "<w:tab ")) && q < end; q++) {
+        const char *close = strchr(q, '>');
+        char k[16], v[16], l[16];
+        if (!close || close > end) break;
+        add_stop(t, tag_value(q, close, "w:val=\"", k, sizeof k), tag_value(q, close, "w:pos=\"", v, sizeof v),
+                 tag_value(q, close, "w:leader=\"", l, sizeof l));
+    }
+}
 
 static const char *attr(const char **a, const char *name)
 {
@@ -676,27 +739,14 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (s->in_tabs) {
-        const char *kind = attr(a, "w:val"), *pos = attr(a, "w:pos"), *lead = attr(a, "w:leader");
-        TabSet *t = &s->stops;
-        int tw = pos ? whole(pos) : 0;
-        if (!strcmp(el, "w:tab") && kind && strcmp(kind, "clear") && tw > 0 && tw < 32000 && t->n < MAXSTOPS) {
-            t->pos[t->n] = tw;
-            t->kind[t->n] = !strcmp(kind, "center")                          ? TAB_CENTER
-                            : !strcmp(kind, "right") || !strcmp(kind, "end") ? TAB_RIGHT
-                            : !strcmp(kind, "decimal")                       ? TAB_DECIMAL
-                                                                             : TAB_LEFT;
-            t->lead[t->n] = !lead || !strcmp(lead, "none") ? 0
-                            : !strcmp(lead, "hyphen")      ? 2
-                            : !strcmp(lead, "underscore")  ? 3
-                                                           : 1;
-            t->n++;
-        }
+        if (!strcmp(el, "w:tab")) add_stop(&s->stops, attr(a, "w:val"), attr(a, "w:pos"), attr(a, "w:leader"));
         return;
     }
     if (s->in_ppr && !s->in_rpr) {
         if (!strcmp(el, "w:pStyle")) {
             const char *v = attr(a, "w:val");
             if (v) {
+                style_stops(s->styles, v, &s->stops, 0);
                 if (!strcasecmp(v, "Title"))
                     s->style = ST_TITLE;
                 else if (!strcasecmp(v, "Heading1"))
@@ -1132,11 +1182,12 @@ int docx_load(const char *path)
             const char *b = at ? strstr(at, "<w:b/>") : NULL;
             s.bold_head[i] = b && end && b < end;
         }
-        free(st);
+        s.styles = (const char *)st;
     }
     XML_Parser p = XML_ParserCreate(NULL);
     if (!p) {
         free(numxml);
+        free((void *)s.styles);
         free(xml);
         free(z);
         return 0;
@@ -1158,6 +1209,7 @@ int docx_load(const char *path)
     }
     free(s.text.b);
     free(numxml);
+    free((void *)s.styles);
     {
         char *sect = strstr((char *)xml, "<w:sectPr");
         while (sect) {
