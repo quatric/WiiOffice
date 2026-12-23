@@ -293,7 +293,7 @@ static void popup_draw(void)
 /* ------------------------------------------------------------- modal */
 static struct {
     int active;
-    char title[48], text[96];
+    char title[48], text[96], more[96]; /* more: an optional second line */
     const char *b[3];
     int act, arg;
 } modal;
@@ -306,6 +306,7 @@ static void modal_open(const char *title, const char *text, const char *b1, cons
     modal.act = act;
     snprintf(modal.title, sizeof modal.title, "%s", title);
     snprintf(modal.text, sizeof modal.text, "%s", text);
+    modal.more[0] = 0;
     modal.b[0] = b1;
     modal.b[1] = b2;
     modal.b[2] = b3;
@@ -770,9 +771,18 @@ static void build_template(int t)
     doc_layout();
 }
 
+/* "under a minute", "about 4 min" */
+static void say_minutes(char *out, size_t n, int words, int per_minute)
+{
+    if (words < per_minute)
+        snprintf(out, n, "under a minute");
+    else
+        snprintf(out, n, "about %d min", (words + per_minute / 2) / per_minute);
+}
+
 static void show_word_count(void)
 {
-    char t[96];
+    char t[96], read[24], say[24];
     int chars = 0, paras = 0;
     for (int i = 0; i < D.n; i++) {
         chars += D.p[i].len;
@@ -780,7 +790,10 @@ static void show_word_count(void)
     }
     snprintf(t, sizeof t, "Pages: %d   Words: %d   Characters: %d   Paragraphs: %d", doc_pages, doc_word_count(), chars,
              paras);
+    say_minutes(read, sizeof read, doc_word_count(), 200); /* silent reading, then reading out */
+    say_minutes(say, sizeof say, doc_word_count(), 130);
     modal_open("Word Count", t, NULL, "Close", NULL, -1);
+    snprintf(modal.more, sizeof modal.more, "To read: %s.   To say aloud: %s.", read, say);
 }
 
 static void do_cmd(int cmd, int arg)
@@ -2031,12 +2044,13 @@ static void modal_draw(void)
     if (!modal.active) return;
     float W = gfx_w(), H = gfx_h();
     gfx_rect(0, 0, W, H, COL(0, 0, 0, 110));
-    float w = 420, h = 110, x = (W - w) / 2, y = (H - h) / 2;
+    float w = 420, h = modal.more[0] ? 128 : 110, x = (W - w) / 2, y = (H - h) / 2;
     gfx_rect(x, y, w, h, C_WHITE);
     gfx_frame(x, y, w, h, C_BLUE);
     gfx_rect(x, y, w, 22, C_BLUE);
     gfx_text(0, 12, modal.title, x + 8, y + 16, C_WHITE);
     gfx_text(0, 12, modal.text, x + 14, y + 52, C_TEXT);
+    if (modal.more[0]) gfx_text(0, 12, modal.more, x + 14, y + 70, C_TEXT);
     /* The frame loop zeroes ui_click while an overlay is open so the page underneath stays inert;
      * the dialog's own buttons are the one place that must still see the click. */
     ui_click = click_raw;
