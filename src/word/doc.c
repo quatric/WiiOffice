@@ -1547,6 +1547,76 @@ void ed_insert_table(int rows, int cols)
     doc_layout();
 }
 
+/* the selected lines become table rows, cells split at tabs, or at commas when there are no tabs; 0 when none can */
+int ed_text_to_table(void)
+{
+    enum { MOST = 8 };
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    u32 sep = ',';
+    for (int i = a.p; i <= b.p; i++)
+        for (int k = 0; k < D.p[i].len; k++)
+            if (D.p[i].t[k] == '\t') sep = '\t';
+    int cols = 0;
+    for (int i = a.p; i <= b.p; i++) {
+        const Para *p = &D.p[i];
+        if (p->tbl || p->pic || !p->len) continue;
+        int n = 1;
+        for (int k = 0; k < p->len; k++)
+            n += p->t[k] == sep;
+        if (n > cols) cols = n;
+    }
+    if (cols < 2) return 0;
+    if (cols > MOST) cols = MOST;
+    for (int i = a.p; i <= b.p; i++) {
+        Para *p = &D.p[i];
+        if (p->tbl || p->pic || !p->len || !para_reserve(p, p->len + cols)) continue;
+        int out = 0, tabs = 0;
+        for (int k = 0; k < p->len; k++) {
+            u32 ch = p->t[k];
+            u16 f = p->f[k];
+            if (ch == sep) {
+                if (tabs < cols - 1) {
+                    ch = '\t', tabs++;
+                    if (sep == ',' && k + 1 < p->len && p->t[k + 1] == ' ') k++; /* "a, b" */
+                } else if (sep == '\t')
+                    ch = ' '; /* past the last column the cells run together */
+            }
+            p->t[out] = ch, p->f[out] = f, out++;
+        }
+        u16 f = fmt_intern(fmt_default());
+        for (; tabs < cols - 1; tabs++)
+            p->t[out] = '\t', p->f[out] = f, out++;
+        p->len = out;
+        p->tbl = cols;
+        p->list = p->style = p->align = p->indent = 0;
+        p->before = p->after = 0;
+        p->dirty = 1;
+    }
+    caret = anchor = (Pos){a.p, 0};
+    doc_modified = 1;
+    doc_layout();
+    return 1;
+}
+
+/* the table the caret is in becomes ordinary lines, a tab between what were cells */
+void ed_table_to_text(void)
+{
+    if (!D.p[caret.p].tbl) return;
+    int from = caret.p, to = caret.p;
+    while (from > 0 && D.p[from - 1].tbl)
+        from--;
+    while (to + 1 < D.n && D.p[to + 1].tbl)
+        to++;
+    for (int i = from; i <= to; i++) {
+        D.p[i].tbl = 0;
+        D.p[i].dirty = 1;
+    }
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+}
+
 void ed_table_row(int add)
 {
     int cols = D.p[caret.p].tbl;

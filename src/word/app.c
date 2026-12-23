@@ -127,6 +127,8 @@ enum {
     CMD_FOOTER,
     CMD_AUTOCORR,
     CMD_TABLEMENU,
+    CMD_TOTABLE,
+    CMD_TOTEXT,
     CMD_LINESP,
     CMD_INDENT,
     CMD_HEADINGS,
@@ -1204,11 +1206,24 @@ static void do_cmd(int cmd, int arg)
             popup_add("Insert column right", CMD_COLADD, 0, 0xFFFFFFFF, 0);
             popup_add("Delete column", CMD_COLDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
-        } else
+            popup_add("Table to text", CMD_TOTEXT, 0, 0xFFFFFFFF, 0);
+        } else {
             for (int i = 0; i < 4; i++)
                 popup_add(sizes[i], CMD_TABLE, code[i], 0xFFFFFFFF, 0);
+            popup_add("Text to table", CMD_TOTABLE, 0, 0xFFFFFFFF, 0);
+        }
         break;
     }
+    case CMD_TOTABLE:
+        ck(0);
+        if (!ed_text_to_table()) set_toast("Select lines with tabs or commas between the cells.");
+        want_scroll = 1;
+        break;
+    case CMD_TOTEXT:
+        ck(0);
+        ed_table_to_text();
+        want_scroll = 1;
+        break;
     case CMD_TABLE:
         ck(0);
         ed_insert_table(arg / 100, arg % 100);
