@@ -1788,16 +1788,16 @@ static void filter_apply(int which)
     book_touch();
 }
 
-static void move_sheet(int by)
+/* exchange two sheets; the one that was active stays active */
+static void swap_sheets(int i, int j)
 {
-    int i = B.active, j = i + by;
-    if (j < 0 || j >= B.n) return;
-    ckpt();
     Sheet *t = B.s[i];
     B.s[i] = B.s[j];
     B.s[j] = t;
     names_sheets_swapped(i, j);
-    sview[j] = sview[i];
+    __typeof__(sview[0]) v = sview[i];
+    sview[i] = sview[j];
+    sview[j] = v;
     for (int k = 0; k < B.n; k++)
         for (int c = 0; c < B.s[k]->nchart; c++) {
             Chart *ch = &B.s[k]->charts[c];
@@ -1806,6 +1806,14 @@ static void move_sheet(int by)
     B.active = j;
     sheet_gen++;
     book_touch();
+}
+
+static void move_sheet(int by)
+{
+    int i = B.active, j = i + by;
+    if (j < 0 || j >= B.n) return;
+    ckpt();
+    swap_sheets(i, j);
 }
 
 static void perform(int act, int arg)
@@ -4591,9 +4599,15 @@ static void draw_sheet_tabs(void)
         else
             B.s[B.active]->hidden = 0;
     }
+    static int tab_from = -1, tab_was_active;
+    static float tab_x;
+    int drop = -1;
+    float drop_at = 0, menu_x = 0;
     for (int i = 0; i < B.n; i++) {
         if (B.s[i]->hidden) continue;
         float w = gfx_text_w(0, 12, B.s[i]->name) + 22;
+        if (tab_from >= 0 && ui.mx >= x && ui.mx < x + w) drop = i, drop_at = i > tab_from ? x + w - 1 : x - 2;
+        if (i == tab_from) menu_x = x;
         int act = i == B.active, hv = ui_hover(x, y, w, TABS_H);
         if (act) {
             gfx_rect(x, y, w, TABS_H, C_WHITE);
@@ -4604,11 +4618,10 @@ static void draw_sheet_tabs(void)
         if (B.s[i]->tab) gfx_rect(x + 2, y + 17, w - 4, 3, ((B.s[i]->tab & 0xFFFFFF) << 8) | 255);
         if (hv && ui.click) {
             ui_consume();
-            if (act) {
-                px_ = x;
-                py_ = y - 44;
-                do_cmd(CMD_SHEETMENU, 0);
-            } else {
+            tab_from = i;
+            tab_was_active = act;
+            tab_x = ui.mx;
+            if (!act) {
                 sview[B.active].top = top_row;
                 sview[B.active].left = left_col;
                 sview[B.active].ar = ar;
@@ -4623,6 +4636,23 @@ static void draw_sheet_tabs(void)
             }
         }
         x += w + 1;
+    }
+    if (tab_from >= 0) { /* dragged along the tabs it moves; pressed and let go on the open one gives its menu */
+        int dragged = fabsf(ui.mx - tab_x) > 8;
+        if (ui.held) {
+            if (dragged && drop >= 0 && drop != tab_from) gfx_rect(drop_at, y, 3, TABS_H, RGB(23, 85, 50));
+        } else {
+            if (dragged && drop >= 0 && drop != tab_from && tab_from == B.active) {
+                ckpt();
+                while (B.active != drop)
+                    swap_sheets(B.active, B.active + (drop > B.active ? 1 : -1));
+            } else if (!dragged && tab_was_active) {
+                px_ = menu_x;
+                py_ = y - 44;
+                do_cmd(CMD_SHEETMENU, 0);
+            }
+            tab_from = -1;
+        }
     }
     if (B.n < MAXSHEETS && ui_btn(x + 2, y + 2, 20, 16, "+", 0, 14, 0, 1)) do_cmd(CMD_ADDSHEET, 0);
 }
