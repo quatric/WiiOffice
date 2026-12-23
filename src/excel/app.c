@@ -91,6 +91,7 @@ enum {
     CMD_DELMENU,
     CMD_DELBLANK,
     CMD_TRIM,
+    CMD_SUBTOTAL,
     CMD_AUTOSUM,
     CMD_AUTOMENU,
     CMD_SORT,
@@ -3364,6 +3365,22 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Cells, shift left", CMD_SHIFTCELLS, 2, 0xFFFFFFFF, 0);
         ui_popup_add("Blank rows", CMD_DELBLANK, 0, 0xFFFFFFFF, 0);
         break;
+    case CMD_SUBTOTAL: { /* the selected table, or the whole sheet from a single cell */
+        int one = rmin() == rmax() && cmin() == cmax();
+        int r1 = one ? 0 : rmin(), r2 = one ? MAXR - 1 : rmax(), c1 = one ? 0 : cmin(), c2 = one ? MAXC - 1 : cmax();
+        static char msg[64];
+        int n = sheet_subtotal(SH(), r1, c1, r2, c2, 0);
+        if (n > 0) {
+            ckpt();
+            sheet_subtotal(SH(), r1, c1, r2, c2, 1);
+            book_touch();
+            snprintf(msg, sizeof msg, "Added subtotals for %d group%s.", n, n == 1 ? "" : "s");
+        } else
+            snprintf(msg, sizeof msg, "%s",
+                     n ? "There is no room for the total rows." : "Select headings, a column to group by and numbers.");
+        ui_toast(msg);
+        break;
+    }
     case CMD_TRIM: { /* in the selection, or the whole sheet from a single cell */
         int one = rmin() == rmax() && cmin() == cmax();
         int r1 = one ? 0 : rmin(), r2 = one ? MAXR - 1 : rmax(), c1 = one ? 0 : cmin(), c2 = one ? MAXC - 1 : cmax();
@@ -4299,8 +4316,9 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 80, 24, "Clear Cells", 0, 11, 0, 1)) do_cmd(CMD_CLEAR, 0);
-        if (ui_btn(x, y + 27, 80, 24, "Trim Spaces", 0, 11, 0, 1)) do_cmd(CMD_TRIM, 0);
+        if (ui_btn(x, y, 80, 18, "Clear Cells", 0, 10, 0, 1)) do_cmd(CMD_CLEAR, 0);
+        if (ui_btn(x, y + 19, 80, 18, "Trim Spaces", 0, 10, 0, 1)) do_cmd(CMD_TRIM, 0);
+        if (ui_btn(x, y + 38, 80, 18, "Subtotal", 0, 10, 0, 1)) do_cmd(CMD_SUBTOTAL, 0);
         x += 84;
         ui_group_label(x0, x - x0, "Clear");
         ui_vsep(x, y, 62);

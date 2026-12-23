@@ -1628,7 +1628,11 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                                              "STDEV",   "",      "SUM",    "",     ""};
         int k = IARG(0) % 100;
         if (k < 1 || k > 11 || !what[k - 1][0]) RET(verr("#VALUE!"));
-        RET(fn_agg(what[k - 1], a + 1, n - 1));
+        int before = agg_skip_sub;
+        agg_skip_sub = 1;
+        Val total = fn_agg(what[k - 1], a + 1, n - 1);
+        agg_skip_sub = before;
+        RET(total);
     }
     /* dates */
     if (IS("WEEKNUM")) {

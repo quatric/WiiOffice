@@ -684,16 +684,22 @@ static void agg_val(Agg *a, Val v, int from_range)
     }
 }
 
+static int agg_skip_sub; /* set while SUBTOTAL adds up, so that it passes over other subtotals */
 static void agg_range(Agg *a, const Rng *g)
 {
     Sheet *sh = B.s[g->sheet];
+    int skip = agg_skip_sub;
+    agg_skip_sub = 0; /* the cells worked out below have sums of their own */
     int r2 = g->r2 < sh->maxr ? g->r2 : sh->maxr, c2 = g->c2 < sh->maxc ? g->c2 : sh->maxc;
     for (int r = g->r1; r <= r2; r++)
         for (int c = g->c1; c <= c2; c++) {
-            if (!sh->cells[r][c]) continue;
+            const Cell *x = sh->cells[r][c];
+            if (!x) continue;
+            if (skip && x->isf && x->text && !strncasecmp(x->text, "SUBTOTAL(", 9)) continue;
             Val v = cell_val_in(sh, r, c);
             agg_val(a, v, 1);
         }
+    agg_skip_sub = skip;
     /* blanks inside the range that are beyond the used area */
     int total = (g->r2 - g->r1 + 1) * (g->c2 - g->c1 + 1);
     int seen = 0;
@@ -1851,6 +1857,77 @@ int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply)
             found++;
         }
     return found;
+}
+
+static int same_key(Val a, Val b)
+{
+    if (a.t != b.t) return 0;
+    return a.t == V_STR ? !strcasecmp(a.s, b.s) : a.t == V_EMPTY || a.n == b.n;
+}
+
+static void bold_cell(Sheet *sh, int r, int c)
+{
+    const Cell *x = sheet_cell(sh, r, c, 0);
+    CStyle st = style_get(x ? x->style : 0);
+    st.flags |= S_B;
+    sheet_set_style(sh, r, c, style_intern(st));
+}
+
+static void total_row(Sheet *sh, int at, int from, int to, int c1, int c2, const u8 *sums, const char *label)
+{
+    sheet_set_input(sh, at, c1, label);
+    bold_cell(sh, at, c1);
+    for (int c = c1 + 1; c <= c2; c++) {
+        if (!sums[c]) continue;
+        char a[16], b[16], f[48];
+        ref_str(from, c, a);
+        ref_str(to, c, b);
+        snprintf(f, sizeof f, "=SUBTOTAL(9,%s:%s)", a, b);
+        sheet_set_input(sh, at, c, f);
+    }
+}
+
+int sheet_subtotal(Sheet *sh, int r1, int c1, int r2, int c2, int apply)
+{
+    static u8 sums[MAXC];
+    static int ends[MAXR]; /* the last row of each group */
+    if (r2 > sh->maxr) r2 = sh->maxr;
+    if (c2 > sh->maxc) c2 = sh->maxc;
+    if (r2 <= r1 || c2 <= c1) return 0;
+    int any = 0, groups = 0;
+    memset(sums, 0, sizeof sums);
+    for (int c = c1 + 1; c <= c2; c++) { /* a column is totalled when it holds numbers and no words */
+        int numbers = 0, other = 0;
+        for (int r = r1 + 1; r <= r2; r++) {
+            Val v = cell_value(sh, r, c);
+            numbers += v.t == V_NUM;
+            other += v.t != V_NUM && v.t != V_EMPTY;
+        }
+        sums[c] = numbers && !other;
+        any |= sums[c];
+    }
+    if (!any) return 0;
+    for (int r = r1 + 1; r <= r2; r++)
+        if (r == r2 || !same_key(cell_value(sh, r, c1), cell_value(sh, r + 1, c1))) ends[groups++] = r;
+    if (sh->maxr + groups + 1 >= MAXR) return -1;
+    if (!apply) return groups;
+    for (int g = groups - 1; g >= 0; g--) { /* from the bottom, so the rows above stay put */
+        int from = g ? ends[g - 1] + 1 : r1 + 1, to = ends[g];
+        char label[96];
+        Val key = cell_value(sh, from, c1);
+        if (key.t == V_STR)
+            snprintf(label, sizeof label, "%.80s Total", key.s);
+        else if (key.t == V_NUM)
+            snprintf(label, sizeof label, "%.15g Total", key.n);
+        else
+            snprintf(label, sizeof label, "Total");
+        sheet_insert(sh, 1, to + 1);
+        total_row(sh, to + 1, from, to, c1, c2, sums, label);
+    }
+    int last = r2 + groups;
+    sheet_insert(sh, 1, last + 1);
+    total_row(sh, last + 1, r1 + 1, last, c1, c2, sums, "Grand Total");
+    return groups;
 }
 
 /* ------------------------------------------------------------ Flash Fill */
