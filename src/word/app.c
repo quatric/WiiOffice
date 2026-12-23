@@ -562,6 +562,30 @@ static void typed(u32 c)
         ed_autocorrect();
 }
 
+/* tidies the last word of a line, which no space or stop has followed */
+static void end_word(void)
+{
+    if (!autocorrect || ed_has_sel() || !caret.i || D.p[caret.p].t[caret.i - 1] == ' ') return;
+    ed_insert_cp(' ');
+    ed_autocorrect();
+    ed_backspace();
+}
+
+/* text from the on-screen keyboard is put in as if typed, so that AutoCorrect sees it */
+static void type_text(const char *s)
+{
+    u32 c;
+    while ((c = gfx_utf8_next(&s))) {
+        if (c == '\n') end_word();
+        if (c == '\n' || c == '\t' || c == '\r') {
+            char one[2] = {(char)c, 0};
+            ed_insert_utf8(one);
+        } else
+            typed(c);
+    }
+    end_word();
+}
+
 static void perform(int act, int arg)
 {
     switch (act) {
@@ -3591,7 +3615,7 @@ int main(int argc, char **argv)
                         if (!ed_set_note(buf)) set_toast("No room for more comments.");
                     } else if (osk_purpose == 1) {
                         ck(1);
-                        ed_insert_utf8(buf);
+                        type_text(buf);
                         want_scroll = 1;
                     } else if (osk_purpose == 2) {
                         int a = pending;

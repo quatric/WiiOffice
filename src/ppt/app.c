@@ -1796,7 +1796,20 @@ static void on_osk_text(const char *t)
             p->align = AL_C;
         }
     }
+    int fresh = 1;
+    for (int i = 0; i < o->np; i++)
+        fresh &= !o->p[i].s[0];
     obj_set_text(o, t);
+    for (int i = 0; fresh && autocorrect && i < o->np; i++) { /* all of it is new: AutoCorrect each word */
+        int len = strlen(o->p[i].s), cap = 2 * len + 64;
+        char *s = realloc(o->p[i].s, cap);
+        if (!s) continue;
+        o->p[i].s = s;
+        strcpy(s + len, " "); /* so that the last word ends too */
+        for (int at = 1; at <= (int)strlen(s); at++)
+            if (strchr(" .,!?:;", s[at - 1])) fix_text(s, cap, &at);
+        s[strlen(s) - 1] = 0;
+    }
 }
 static void osk_edit(int i)
 {
