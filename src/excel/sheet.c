@@ -1751,6 +1751,7 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
 typedef int (*RefFn)(void *ctx, int *r, int *c, int rabs, int cabs, int has_sheet, const char *sheetname, int sheetlen);
 
 static const char *ref_text, *ref_from, *ref_to; /* the formula, and the reference now being looked at */
+static const char *ref_prefix; /* set by a callback to replace the "Sheet!" in front; "" takes it away */
 
 /* walk refs in a formula and rewrite them */
 static void rewrite_refs(const char *src, char *out, int n,
@@ -1774,6 +1775,7 @@ static void rewrite_refs(const char *src, char *out, int n,
         int boundary = p == src || !(isalnum((unsigned char)p[-1]) || p[-1] == '_' || p[-1] == '.' || p[-1] == '$');
         if (boundary && (isalpha((unsigned char)*p) || *p == '$' || *p == '\'')) {
             const char *q = p;
+            int before_prefix = o;
             int quoted = 0;
             if (*q == '\'') { /* 'Sheet name'! */
                 const char *e = strchr(q + 1, '\'');
@@ -1837,8 +1839,13 @@ static void rewrite_refs(const char *src, char *out, int n,
                     if (!isalnum((unsigned char)*t) && *t != '(' && *t != '_') {
                         int r = row - 1, c = col - 1;
                         int w = 0;
-                        ref_text = src, ref_from = q, ref_to = t;
+                        ref_text = src, ref_from = q, ref_to = t, ref_prefix = NULL;
                         if (fn(ctx, &r, &c, ra, ca, sheet_prefix, sl) == 0) {
+                            if (ref_prefix) {
+                                o = before_prefix;
+                                w = snprintf(out + o, n - o, "%s", ref_prefix);
+                                if (w > 0) o += (o + w < n) ? w : (n - 1 - o);
+                            }
                             char tmp[32];
                             col_name(c, tmp);
                             w = snprintf(out + o, n - o, "%s%s%s%d", ca ? "$" : "", tmp, ra ? "$" : "", r + 1);
@@ -1880,7 +1887,7 @@ static int shift_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, i
 /* rewrite_refs into a buffer that always fits: "A1" can grow to a reference of at most 12 characters */
 static char *rewrite_dup(const char *src, int (*fn)(void *, int *, int *, int, int, const char *, int), void *ctx)
 {
-    size_t n = strlen(src) * 6 + 64;
+    size_t n = strlen(src) * 24 + 128; /* "A1" can also gain a sheet name */
     char *out = malloc(n);
     if (!out) return NULL;
     rewrite_refs(src, out, (int)n, fn, ctx);
@@ -1998,8 +2005,10 @@ static void shift_extras(Sheet *sh, int is_row, int at, int by)
 
 /* ------------------------------------------- moving a block */
 typedef struct {
-    int sheet, r1, c1, r2, c2, dr, dc;
-    Sheet *home; /* the sheet the formula is on */
+    int r1, c1, r2, c2, dr, dc;
+    Sheet *from, *to;
+    Sheet *home, *lands; /* where the formula being rewritten is, and where it will be */
+    char prefix[40];
 } MoveCtx;
 
 /* a plain "$A$1" at s: fills in the cell and returns 1 */
@@ -2055,10 +2064,25 @@ static int move_fn(void *ctx, int *r, int *c, int ra, int ca, const char *sn, in
         for (int i = 0; i < B.n; i++)
             if ((int)strlen(B.s[i]->name) == sl && !strncasecmp(B.s[i]->name, sn, sl)) target = B.s[i];
     }
+    if (!target) return 0;
     /* a range follows only when all of it is carried off */
-    if (target == B.s[m->sheet] && both && in_block(m, *r, *c)) {
+    int moved = target == m->from && both && in_block(m, *r, *c);
+    Sheet *now = moved ? m->to : target;
+    if (moved) {
         *r += m->dr;
         *c += m->dc;
+    }
+    if (ref_from > ref_text && ref_from[-1] == ':') return 0; /* a range names its sheet once, in front */
+    int named = ref_from > ref_text && ref_from[-1] == '!';
+    if (named ? now != target : now != m->lands) {
+        int quote = isdigit((unsigned char)now->name[0]);
+        for (const char *q = now->name; *q; q++)
+            if (!isalnum((unsigned char)*q) && *q != '_') quote = 1;
+        if (now == m->lands)
+            m->prefix[0] = 0;
+        else
+            snprintf(m->prefix, sizeof m->prefix, quote ? "'%s'!" : "%s!", now->name);
+        ref_prefix = m->prefix;
     }
     return 0;
 }
@@ -2071,14 +2095,37 @@ static void move_rect(const MoveCtx *m, s16 *r1, s16 *c1, s16 *r2, s16 *c2)
     *c1 += m->dc, *c2 += m->dc;
 }
 
-void sheet_move(Sheet *sh, int r1, int c1, int r2, int c2, int to_r, int to_c)
+/* take the entries lying wholly in the block to the other sheet, as far as it has room */
+#define CARRY(arr, count, max, type)                                                                                   \
+    do {                                                                                                               \
+        int k_ = 0;                                                                                                    \
+        for (int i = 0; i < from->count; i++) {                                                                        \
+            type e = from->arr[i];                                                                                     \
+            if (!in_block(&m, e.r1, e.c1) || !in_block(&m, e.r2, e.c2)) {                                              \
+                from->arr[k_++] = e;                                                                                   \
+                continue;                                                                                              \
+            }                                                                                                          \
+            move_rect(&m, &e.r1, &e.c1, &e.r2, &e.c2);                                                                 \
+            if (from == to)                                                                                            \
+                from->arr[k_++] = e;                                                                                   \
+            else if (to->count < max)                                                                                  \
+                to->arr[to->count++] = e;                                                                              \
+        }                                                                                                              \
+        from->count = k_;                                                                                              \
+    } while (0)
+
+void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r, int to_c)
 {
-    int si = 0;
-    for (int i = 0; i < B.n; i++)
-        if (B.s[i] == sh) si = i;
-    MoveCtx m = {si, r1, c1, r2, c2, to_r - r1, to_c - c1, NULL};
+    int si = -1, di = -1;
+    for (int i = 0; i < B.n; i++) {
+        if (B.s[i] == from) si = i;
+        if (B.s[i] == to) di = i;
+    }
+    MoveCtx m = {r1, c1, r2, c2, to_r - r1, to_c - c1, from, to, NULL, NULL, ""};
     int h = r2 - r1 + 1, w = c2 - c1 + 1;
-    if ((!m.dr && !m.dc) || to_r < 0 || to_c < 0 || to_r + h > MAXR || to_c + w > MAXC) return;
+    if (si < 0 || di < 0 || (from == to && !m.dr && !m.dc) || to_r < 0 || to_c < 0 || to_r + h > MAXR ||
+        to_c + w > MAXC)
+        return;
     Cell **held = calloc((size_t)h * w, sizeof *held);
     if (!held) return;
     for (int i = 0; i < B.n; i++) { /* formulas everywhere first, while cells are where they say */
@@ -2087,6 +2134,7 @@ void sheet_move(Sheet *sh, int r1, int c1, int r2, int c2, int to_r, int to_c)
             for (int c = 0; c < MAXC; c++) {
                 Cell *x = B.s[i]->cells[r][c];
                 if (!x || !x->isf || !x->text) continue;
+                m.lands = m.home == from && in_block(&m, r, c) ? to : m.home;
                 char *nt = rewrite_dup(x->text, move_fn, &m);
                 if (nt) {
                     free(x->text);
@@ -2096,42 +2144,58 @@ void sheet_move(Sheet *sh, int r1, int c1, int r2, int c2, int to_r, int to_c)
     }
     for (int i = 0; i < h; i++)
         for (int j = 0; j < w; j++) {
-            held[i * w + j] = sh->cells[r1 + i][c1 + j];
-            sh->cells[r1 + i][c1 + j] = NULL;
+            held[i * w + j] = from->cells[r1 + i][c1 + j];
+            from->cells[r1 + i][c1 + j] = NULL;
         }
     for (int i = 0; i < h; i++)
         for (int j = 0; j < w; j++) {
-            cell_free(sh->cells[to_r + i][to_c + j]); /* what was there is written over */
-            sh->cells[to_r + i][to_c + j] = held[i * w + j];
+            cell_free(to->cells[to_r + i][to_c + j]); /* what was there is written over */
+            to->cells[to_r + i][to_c + j] = held[i * w + j];
         }
     free(held);
 
-    /* comments, merges and the like go too; those left under the block are dropped */
+    /* comments, merges and the like go too; comments under the block are dropped */
     int k = 0;
-    for (int i = 0; i < sh->nnotes; i++) {
-        Note n = sh->notes[i];
-        if (in_block(&m, n.r, n.c))
-            n.r += m.dr, n.c += m.dc;
-        else if (n.r >= to_r && n.r < to_r + h && n.c >= to_c && n.c < to_c + w)
-            continue;
-        sh->notes[k++] = n;
+    for (int i = 0; i < to->nnotes; i++) {
+        Note n = to->notes[i];
+        int leaving = from == to && in_block(&m, n.r, n.c);
+        if (!leaving && n.r >= to_r && n.r < to_r + h && n.c >= to_c && n.c < to_c + w) continue;
+        to->notes[k++] = n;
     }
-    sh->nnotes = k;
-    for (int i = 0; i < sh->nmerge; i++)
-        move_rect(&m, &sh->merges[i].r1, &sh->merges[i].c1, &sh->merges[i].r2, &sh->merges[i].c2);
-    for (int i = 0; i < sh->nrule; i++)
-        move_rect(&m, &sh->rules[i].r1, &sh->rules[i].c1, &sh->rules[i].r2, &sh->rules[i].c2);
-    for (int i = 0; i < sh->nlists; i++)
-        move_rect(&m, &sh->lists[i].r1, &sh->lists[i].c1, &sh->lists[i].r2, &sh->lists[i].c2);
-    for (int i = 0; i < B.nnames; i++)
-        if (B.names[i].sheet == si) move_rect(&m, &B.names[i].r1, &B.names[i].c1, &B.names[i].r2, &B.names[i].c2);
+    to->nnotes = k;
+    k = 0;
+    for (int i = 0; i < from->nnotes; i++) {
+        Note n = from->notes[i];
+        if (!in_block(&m, n.r, n.c)) {
+            from->notes[k++] = n;
+            continue;
+        }
+        n.r += m.dr, n.c += m.dc;
+        if (from == to)
+            from->notes[k++] = n;
+        else if (to->nnotes < MAXNOTES)
+            to->notes[to->nnotes++] = n;
+    }
+    from->nnotes = k;
+    CARRY(merges, nmerge, MAXMERGE, Merge);
+    CARRY(rules, nrule, MAXRULES, Rule);
+    CARRY(lists, nlists, MAXLISTS, PickList);
+    for (int i = 0; i < B.nnames; i++) {
+        Name *n = &B.names[i];
+        if (n->sheet != si || !in_block(&m, n->r1, n->c1) || !in_block(&m, n->r2, n->c2)) continue;
+        move_rect(&m, &n->r1, &n->c1, &n->r2, &n->c2);
+        n->sheet = di;
+    }
     for (int i = 0; i < B.n; i++)
         for (int j = 0; j < B.s[i]->nchart; j++) {
             Chart *ch = &B.s[i]->charts[j];
-            if (ch->sheet == si && in_block(&m, ch->r1, ch->c1) && in_block(&m, ch->r2, ch->c2))
+            if (ch->sheet == si && in_block(&m, ch->r1, ch->c1) && in_block(&m, ch->r2, ch->c2)) {
                 ch->r1 += m.dr, ch->r2 += m.dr, ch->c1 += m.dc, ch->c2 += m.dc;
+                ch->sheet = di;
+            }
         }
-    sheet_extent(sh);
+    sheet_extent(from);
+    sheet_extent(to);
 }
 
 void sheet_insert(Sheet *sh, int is_row, int at)

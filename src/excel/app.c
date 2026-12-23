@@ -2116,11 +2116,13 @@ static void paste_format(void)
     book_touch();
 }
 
-/* a cut pasted back on its own sheet is a move: references follow. 0 when it has to be an ordinary paste */
+/* a cut being pasted is a move: references follow. 0 when it has to be an ordinary paste */
 static int paste_as_move(void)
 {
-    Sheet *sh = SH();
-    if (!clip.cut || clip.from != sh || ar + clip.nr > MAXR || ac + clip.nc > MAXC) return 0;
+    Sheet *sh = NULL; /* where the cells were cut from, if that sheet is still there */
+    for (int i = 0; i < B.n; i++)
+        if (B.s[i] == clip.from) sh = B.s[i];
+    if (!clip.cut || !sh || ar + clip.nr > MAXR || ac + clip.nc > MAXC) return 0;
     for (int i = 0; i < clip.nr; i++) /* only if nothing has been typed where they were */
         for (int j = 0; j < clip.nc; j++) {
             const Cell *x = sh->cells[clip.r0 + i][clip.c0 + j];
@@ -2138,7 +2140,7 @@ static int paste_as_move(void)
             if (s->text && !d->text) d->type = V_EMPTY, d->isf = 0;
         }
     sheet_extent(sh);
-    sheet_move(sh, clip.r0, clip.c0, clip.r0 + clip.nr - 1, clip.c0 + clip.nc - 1, ar, ac);
+    sheet_move(sh, clip.r0, clip.c0, clip.r0 + clip.nr - 1, clip.c0 + clip.nc - 1, SH(), ar, ac);
     sr = ar + clip.nr - 1;
     sc = ac + clip.nc - 1;
     clip_free();
@@ -4503,7 +4505,7 @@ static void grid_pointer(void)
             if (drag == D_MOVE) {
                 if (move_r != fill_r1 || move_c != fill_c1) {
                     ckpt();
-                    sheet_move(SH(), fill_r1, fill_c1, fill_r2, fill_c2, move_r, move_c);
+                    sheet_move(SH(), fill_r1, fill_c1, fill_r2, fill_c2, SH(), move_r, move_c);
                     book_touch();
                     sr = move_r, sc = move_c;
                     ar = move_r + fill_r2 - fill_r1, ac = move_c + fill_c2 - fill_c1;

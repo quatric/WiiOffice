@@ -156,7 +156,7 @@ void ref_str(int r, int c, char *out);
 char *shift_formula(const char *src, int dr, int dc);             /* malloc'd; NULL when out of memory */
 void adjust_for_insert(int sheet, int is_row, int at, int delta); /* delta +1 insert, -1 delete */
 void sheet_insert(Sheet *sh, int is_row, int at);
-void sheet_move(Sheet *sh, int r1, int c1, int r2, int c2, int to_r, int to_c); /* references follow */
+void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r, int to_c); /* references follow */
 void sheet_delete(Sheet *sh, int is_row, int at);
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);
 void sheet_extent(Sheet *sh);
