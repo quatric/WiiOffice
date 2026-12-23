@@ -2043,6 +2043,7 @@ static struct {
     int nr, nc, valid;
     Cell *c;
     int r0, c0, cut;
+    const Sheet *from; /* where cut cells were taken from */
 } clip;
 static void clip_free(void)
 {
@@ -2085,6 +2086,7 @@ static void do_copy(int cut)
     clip.c0 = c1;
     clip.valid = 1;
     clip.cut = cut;
+    clip.from = sh;
     if (cut) {
         ckpt();
         for (int r = r1; r <= r2; r++)
@@ -2114,9 +2116,40 @@ static void paste_format(void)
     book_touch();
 }
 
+/* a cut pasted back on its own sheet is a move: references follow. 0 when it has to be an ordinary paste */
+static int paste_as_move(void)
+{
+    Sheet *sh = SH();
+    if (!clip.cut || clip.from != sh || ar + clip.nr > MAXR || ac + clip.nc > MAXC) return 0;
+    for (int i = 0; i < clip.nr; i++) /* only if nothing has been typed where they were */
+        for (int j = 0; j < clip.nc; j++) {
+            const Cell *x = sh->cells[clip.r0 + i][clip.c0 + j];
+            if (x && (x->type || x->isf)) return 0;
+        }
+    ckpt();
+    for (int i = 0; i < clip.nr; i++)
+        for (int j = 0; j < clip.nc; j++) {
+            const Cell *s = &clip.c[i * clip.nc + j];
+            if (!s->type && !s->isf && !s->style) continue;
+            Cell *d = sheet_cell(sh, clip.r0 + i, clip.c0 + j, 1);
+            if (!d) continue;
+            *d = *s;
+            d->text = s->text ? strdup(s->text) : NULL;
+            if (s->text && !d->text) d->type = V_EMPTY, d->isf = 0;
+        }
+    sheet_extent(sh);
+    sheet_move(sh, clip.r0, clip.c0, clip.r0 + clip.nr - 1, clip.c0 + clip.nc - 1, ar, ac);
+    sr = ar + clip.nr - 1;
+    sc = ac + clip.nc - 1;
+    clip_free();
+    book_touch();
+    return 1;
+}
+
 static void do_paste(void)
 {
     if (!clip.valid) return;
+    if (paste_as_move()) return;
     Sheet *sh = SH();
     int dr = ar - clip.r0, dc = ac - clip.c0;
     ckpt();
