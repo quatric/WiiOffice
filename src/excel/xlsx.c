@@ -54,6 +54,7 @@ typedef struct {
     char area[MAXSHEETS][64];    /* each sheet's print area, as written */
     char titles[MAXSHEETS][200]; /* and its repeated rows and columns */
     int in_area, in_titles;      /* the sheet being read, plus one */
+    int front;                   /* the sheet that was showing */
 } WbInfo;
 
 static void wb_start(void *ud, const char *el, const char **a)
@@ -71,6 +72,9 @@ static void wb_start(void *ud, const char *el, const char **a)
             snprintf(w->names[w->nnames].name, 32, "%s", nm);
             w->in_name = 1;
         }
+    } else if (!strcmp(local(el), "workbookView")) {
+        const char *tab = attr(a, "activeTab");
+        w->front = tab ? atoi(tab) : 0;
     } else if (!strcmp(local(el), "sheet") && w->n >= MAXSHEETS)
         w->dropped++;
     else if (!strcmp(local(el), "sheet")) {
@@ -743,6 +747,11 @@ static void sx_start(void *ud, const char *el, const char **a)
         x->sh->no_head = head && (head[0] == '0' || head[0] == 'f');
         const char *zeros = attr(a, "showZeros");
         x->sh->no_zero = zeros && (zeros[0] == '0' || zeros[0] == 'f');
+    } else if (!strcmp(l, "selection")) {
+        const char *at = attr(a, "activeCell"); /* the last one is the pane in use */
+        int r, c;
+        if (at && !ref_parse(at, &r, &c) && r >= 0 && c >= 0 && r < MAXR && c < MAXC)
+            x->sh->cur_r = r, x->sh->cur_c = c;
     } else if (!strcmp(l, "pane")) {
         const char *state = attr(a, "state");
         if (state && !strncmp(state, "frozen", 6)) {
@@ -1580,6 +1589,7 @@ int xlsx_load(const char *path)
             sheet_extent(B.s[i]);
     book_modified = 0;
     sheet_gen++;
+    if (ok && info->front > 0 && info->front < B.n) B.active = info->front;
     return ok;
 }
 
@@ -2019,7 +2029,8 @@ int xlsx_save(const char *path)
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
     buf_s(
         &wbx,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
+    buf_f(&wbx, "<bookViews><workbookView activeTab=\"%d\"/></bookViews><sheets>", B.active);
     buf_s(
         &wbr,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
@@ -2065,6 +2076,14 @@ int xlsx_save(const char *path)
                   !sh->frozen_c   ? "bottomLeft"
                   : !sh->frozen_r ? "topRight"
                                   : "bottomRight");
+        }
+        {
+            char here[16];
+            ref_str(sh->cur_r, sh->cur_c, here);
+            buf_s(&sx, "<selection");
+            if (sh->frozen_r || sh->frozen_c)
+                buf_f(&sx, " pane=\"%s\"", !sh->frozen_c ? "bottomLeft" : !sh->frozen_r ? "topRight" : "bottomRight");
+            buf_f(&sx, " activeCell=\"%s\" sqref=\"%s\"/>", here, here);
         }
         int deepr = 0, deepc = 0, lastr = sh->maxr;
         for (int r = 0; r < MAXR; r++)

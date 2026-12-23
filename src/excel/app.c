@@ -514,6 +514,9 @@ static const char *ext_of(const char *p)
 static int save_to(const char *p)
 {
     mkdir(DOC_DIR, 0777);
+    sview[B.active].ar = ar, sview[B.active].ac = ac;
+    for (int i = 0; i < B.n; i++)
+        B.s[i]->cur_r = sview[i].ar, B.s[i]->cur_c = sview[i].ac;
     int ok = !strcasecmp(ext_of(p), ".csv") ? csv_save(p) : xlsx_save(p);
     if (ok) {
         recent_add(DOC_DIR, p);
@@ -523,6 +526,8 @@ static int save_to(const char *p)
         ui_toast("Could not save (is an SD card inserted?).");
     return ok;
 }
+static void ensure_visible(void);
+
 static int load_from(const char *p)
 {
     int ok = !strcasecmp(ext_of(p), ".csv") ? csv_load(p) : xlsx_load(p);
@@ -534,6 +539,14 @@ static int load_from(const char *p)
         drag = D_NONE;
         editing = 0;
         memset(sview, 0, sizeof sview);
+        for (int i = 0; i < B.n; i++) { /* each sheet where it was left */
+            int r = B.s[i]->cur_r, c = B.s[i]->cur_c;
+            sview[i].ar = r, sview[i].ac = c;
+            sview[i].top = r > 8 ? r - 4 : 0, sview[i].left = c > 6 ? c - 3 : 0;
+        }
+        ar = sr = sview[B.active].ar, ac = sc = sview[B.active].ac;
+        top_row = sview[B.active].top, left_col = sview[B.active].left;
+        ensure_visible();
         for (int i = 0; i < nu; i++)
             book_snap_free(ustack[i]);
         for (int i = 0; i < nr; i++)
