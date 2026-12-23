@@ -152,7 +152,7 @@ static void para_copy_props(Para *d, const Para *s)
     d->after = s->after;
 }
 
-static int doc_ins_para(int at)
+int doc_ins_para(int at)
 {
     if (D.n + 1 > D.cap) {
         int nc = D.cap ? D.cap * 2 : 64;

@@ -1335,19 +1335,27 @@ static void do_cmd(int cmd, int arg)
         struct dirent *e;
         while (d && n < 12 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
-            if (e->d_name[0] != '.' && dot && !strcasecmp(dot, ".txt")) snprintf(text_list[n++], 64, "%s", e->d_name);
+            if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".docx")))
+                snprintf(text_list[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
         popup_close();
         for (int i = 0; i < n; i++)
             popup_add(text_list[i], CMD_TXTFILE, i, 0xFFFFFFFF, 0);
-        if (!n) set_toast("Put .txt files in the /WiiWord folder.");
+        if (!n) set_toast("Put .txt or .docx files in the /WiiWord folder.");
         break;
     }
     case CMD_TXTFILE: { /* the file's words, typed in at the caret */
         char p[300];
         if (arg < 0 || arg >= 12) break;
         snprintf(p, sizeof p, DOC_DIR "/%s", text_list[arg]);
+        if (!strcasecmp(ext_of(p), ".docx")) {
+            ck(0);
+            if (!docx_insert(p))
+                set_toast(D.p[caret.p].tbl ? "Move out of the table first." : "That document could not be read.");
+            want_scroll = 1;
+            break;
+        }
         FILE *f = fopen(p, "rb");
         if (!f) break;
         enum { MOST = 64 * 1024 };
@@ -1850,7 +1858,7 @@ static void ribbon_draw(void)
         if (btn(x + 364, y, 60, 37, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
         if (btn(x + 364, y + 38, 60, 18, "Footnote", 0, 11, ed_foot_here() != 0, 1)) do_cmd(CMD_FOOTNOTE, 0);
         if (btn(x + 426, y, 54, 18, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
-        if (btn(x + 426, y + 19, 54, 18, "Text File", 0, 11, 0, 1)) {
+        if (btn(x + 426, y + 19, 54, 18, "From File", 0, 11, 0, 1)) {
             do_cmd(CMD_TXTMENU, 0);
             px_ = x + 426;
             py_ = TITLE_H + TAB_H + 2;

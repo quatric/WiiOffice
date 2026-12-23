@@ -220,7 +220,8 @@ int doc_foot_add(const char *text, int end); /* its number for Fmt.foot, or 0 */
 void ed_number_feet(void);                   /* makes the numbers in the text run in order */
 int ed_insert_caption(const char *words);
 int ed_update_contents(void);
-int ed_foot_here(void); /* the note whose number the caret is at, or 0 */
+int doc_ins_para(int at); /* a new empty paragraph */
+int ed_foot_here(void);   /* the note whose number the caret is at, or 0 */
 int ed_foot_insert(const char *text, int end);
 void ed_foot_remove(void);
 void ed_foot_set(int id, const char *text);

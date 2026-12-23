@@ -1,6 +1,7 @@
 #ifndef DOCX_H
 #define DOCX_H
 int docx_load(const char *path);
+int docx_insert(const char *path); /* the body of another document, put in at the caret */
 int docx_save(const char *path);
 int txt_load(const char *path);
 int txt_save(const char *path);

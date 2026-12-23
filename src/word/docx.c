@@ -1144,6 +1144,23 @@ static void note_words(const char *notes, const char *tag, int id, Buf *out)
     }
 }
 
+static int inserting; /* the file is going into the document that is open, at the caret */
+
+/* an empty paragraph at the caret for the loader to start in, with what followed the caret kept after it */
+static void make_room(void)
+{
+    ed_delete_sel();
+    if (caret.i > 0) ed_newline();
+    if (!doc_ins_para(caret.p)) return;
+    Para *p = &D.p[caret.p];
+    p->style = ST_NORMAL;
+    p->align = p->list = p->pagebreak = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->note = 0;
+    p->before = 0;
+    p->after = 8;
+    caret.i = 0;
+    anchor = caret;
+}
+
 int docx_load(const char *path)
 {
     long zn;
@@ -1157,7 +1174,10 @@ int docx_load(const char *path)
     }
     lift_textboxes((char *)xml);
     xn = (long)strlen((char *)xml);
-    doc_reset();
+    if (inserting)
+        make_room();
+    else
+        doc_reset();
     RS s;
     memset(&s, 0, sizeof s);
     s.first_para = 1;
@@ -1202,7 +1222,7 @@ int docx_load(const char *path)
     int ok = XML_Parse(p, (char *)xml, xn, 1) != XML_STATUS_ERROR;
     XML_ParserFree(p);
     free(rels);
-    if (D.p[D.n - 1].tbl) { /* somewhere to type after a table */
+    if (!inserting && D.p[D.n - 1].tbl) { /* somewhere to type after a table */
         caret.p = D.n - 1;
         caret.i = D.p[caret.p].len;
         anchor = caret;
@@ -1317,10 +1337,28 @@ int docx_load(const char *path)
     free(z);
     for (int i = 0; i < D.n; i++)
         D.p[i].dirty = 1;
-    caret.p = caret.i = anchor.p = anchor.i = 0;
-    curfmt = fmt_default();
-    if (D.n && D.p[0].len) curfmt = fmt_of(D.p[0].f[0]);
-    doc_modified = 0;
+    if (inserting) /* the caret is left after what came in */
+        doc_modified = 1;
+    else {
+        caret.p = caret.i = anchor.p = anchor.i = 0;
+        curfmt = fmt_default();
+        if (D.n && D.p[0].len) curfmt = fmt_of(D.p[0].f[0]);
+        doc_modified = 0;
+    }
+    doc_layout();
+    return ok;
+}
+
+int docx_insert(const char *path)
+{
+    if (D.p[caret.p].tbl) return 0; /* a document can't go inside a table */
+    Page page = PG;                 /* the open document keeps its own paper, header and footer */
+    Fmt fmt = curfmt;
+    inserting = 1;
+    int ok = docx_load(path);
+    inserting = 0;
+    PG = page;
+    curfmt = fmt;
     doc_layout();
     return ok;
 }
