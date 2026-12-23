@@ -2303,9 +2303,9 @@ static const char *fpalette_names[8] = {"Automatic", "Dark Red", "Orange", "Gree
 static const char *nf_names[NF_COUNT] = {
     "General",     "Number (0.00)",    "Comma (#,##0)", "Percent (0%)", "Currency ($)", "Percent (0.00%)", "Date",
     "Integer (0)", "Comma (#,##0.00)", "Time",          "Scientific",   "Long date",    "Fraction"};
-static const char *func_names[] = {"SUM",    "AVERAGE",     "COUNT",     "MAX",     "MIN",    "IF", "ROUND",
-                                   "CONCAT", "VLOOKUP",     "SUMIF",     "COUNTIF", "AND",    "OR", "LEN",
-                                   "LOOKUP", "NUMBERVALUE", "HYPERLINK", "TODAY",   "IFERROR"};
+static const char *func_names[] = {"SUM",    "AVERAGE",  "COUNT",  "MAX",         "MIN",       "IF",    "ROUND",
+                                   "CONCAT", "VLOOKUP",  "SUMIF",  "COUNTIF",     "AND",       "OR",    "LEN",
+                                   "LOOKUP", "INDIRECT", "OFFSET", "NUMBERVALUE", "HYPERLINK", "TODAY", "IFERROR"};
 
 
 static void do_cmd(int cmd, int arg)

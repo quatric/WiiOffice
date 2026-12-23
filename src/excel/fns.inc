@@ -482,6 +482,28 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         RET(type && best ? vnum(best) : verr("#N/A"));
     }
+    if (IS("INDIRECT")) { /* the cell or range that a piece of text names */
+        WANT(1);
+        arg_text(a[0], t, sizeof t);
+        for (const char *c = t; *c; c++)
+            if (!isalnum((unsigned char)*c) && !strchr("$:!'_. ", *c)) RET(verr("#REF!"));
+        Parser q;
+        memset(&q, 0, sizeof q);
+        q.p = t;
+        q.sh = calling_sheet;
+        Val v = parse_primary(&q);
+        skip_ws(&q);
+        RET(q.err || *q.p || v.t != V_RANGE ? verr("#REF!") : v);
+    }
+    if (IS("OFFSET")) { /* the range moved, and resized if asked */
+        WANT(3);
+        if (a[0].t != V_RANGE) RET(verr("#VALUE!"));
+        Rng g = rng_stack[(int)a[0].n];
+        long r = (long)g.r1 + IARG(1), c = (long)g.c1 + IARG(2);
+        long h = n > 3 ? IARG(3) : g.r2 - g.r1 + 1, w = n > 4 ? IARG(4) : g.c2 - g.c1 + 1;
+        if (r < 0 || c < 0 || h < 1 || w < 1 || r + h > MAXR || c + w > MAXC) RET(verr("#REF!"));
+        RET(range_val(g.sheet, (int)r, (int)c, (int)(r + h - 1), (int)(c + w - 1)));
+    }
     if (IS("LOOKUP")) { /* the value beside the last one that is not past the key, in a sorted row or column */
         WANT(2);
         if (a[1].t != V_RANGE || (n > 2 && a[2].t != V_RANGE)) RET(verr("#VALUE!"));

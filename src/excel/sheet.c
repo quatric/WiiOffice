@@ -486,6 +486,7 @@ typedef struct {
 } Rng;
 static Rng cur_rng; /* set by parse_primary when V_RANGE is returned */
 static Rng rng_stack[64];
+static Sheet *calling_sheet; /* the sheet of the formula whose function is running */
 static int rng_sp;
 
 static Val eval_expr(Parser *p);
@@ -1600,6 +1601,7 @@ static Val parse_args_call(Parser *p, const char *name)
         p->err = 1;
         return verr("#ERROR!");
     }
+    calling_sheet = p->sh; /* INDIRECT reads its reference from there */
     return call_fn(name, args, n);
 }
 
