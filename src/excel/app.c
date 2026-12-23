@@ -4799,8 +4799,8 @@ static void draw_sheet_tabs(void)
         if (ui.held) {
             if (dragged && drop >= 0 && drop != tab_from) gfx_rect(drop_at, y, 3, TABS_H, RGB(23, 85, 50));
         } else {
-            if (dragged && drop >= 0 && drop != tab_from && tab_from == B.active && ui.ctrl) { /* a copy, put there */
-                int n = B.n, at = drop > tab_from ? drop + 1 : drop;
+            if (dragged && tab_from == B.active && ui.ctrl) { /* a copy, put there; onto itself or past the end too */
+                int n = B.n, at = drop < 0 ? (ui.mx > tab_x ? n : 0) : drop >= tab_from ? drop + 1 : drop;
                 duplicate_sheet();
                 while (B.n > n && B.active > at)
                     swap_sheets(B.active, B.active - 1);
