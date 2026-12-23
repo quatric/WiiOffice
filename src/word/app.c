@@ -539,6 +539,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Alt+V", "Paste text without formatting"},
     {"Drag selected text", "Move it"},
+    {"Click in the left margin", "Select the line"},
     {"Ctrl+Alt+C R T E", "Type \u00a9 \u00ae \u2122 \u20ac"},
     {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
@@ -2509,12 +2510,47 @@ static int rep(int id, int held)
     return c == 0 || (c > 18 && c % 3 == 0);
 }
 
+/* the two ends of the line of text under a point's height */
+static void line_at(float y, Pos *from, Pos *to)
+{
+    float ly = (y - view_y() - 10 + scroll_y) / zoom;
+    *from = view_to_pos(0, ly);
+    *to = view_to_pos(PG.w, ly);
+}
+
+static int margin_drag;            /* lines are being picked from the left margin */
+static Pos margin_from, margin_to; /* the line first pressed on */
+
 static void click_in_doc(void)
 {
     static int last_click_frame = -100;
     static Pos last_pos;
     int in = cursor_on && mx >= view_x() && mx < view_w() && my >= view_y() && my < view_y() + view_h();
     static int dragging;
+    if (ui_click && in && !PG.two && !painting && mx >= page_left() && mx < page_left() + PG.ml * zoom - 4) {
+        line_at(my, &margin_from, &margin_to);
+        anchor = margin_from;
+        caret = margin_to;
+        margin_drag = 1;
+        ui_click = 0;
+        click_raw = 0;
+    }
+    if (margin_drag) {
+        if (!held_raw)
+            margin_drag = 0;
+        else if (cursor_on) {
+            Pos from, to;
+            line_at(my, &from, &to);
+            if (from.p < margin_from.p || (from.p == margin_from.p && from.i < margin_from.i))
+                anchor = margin_to, caret = from;
+            else
+                anchor = margin_from, caret = to;
+            if (my < view_y() + 6)
+                scroll_y -= 8;
+            else if (my > view_y() + view_h() - 6)
+                scroll_y += 8;
+        }
+    }
     if (ui_click && in) {
         Pos p = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
         int dbl = frame - last_click_frame < 25 && p.p == last_pos.p && abs(p.i - last_pos.i) <= 1;
