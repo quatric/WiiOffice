@@ -674,6 +674,7 @@ static const HelpRow help_rows[] = {
     {"Drag the border", "Move the cells; Ctrl copies"},
     {"Double-click a border", "Fit a column or row"},
     {"Ctrl+click", "Pick another range"},
+    {"Arrows on a picture or chart", "Move it"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -5340,6 +5341,23 @@ static void handle_key(const input_key_event *ev)
         py_ = 120;
         do_cmd(CMD_FILTERMENU, 0);
         return;
+    }
+    if (picked_object()) { /* arrows nudge it (Shift: a pixel at a time), Esc lets it go */
+        if (ev->code >= 0x4F && ev->code <= 0x52) {
+            int by = shift ? 1 : 8;
+            ckpt();
+            Chart *ch = picked_object();
+            ch->x += ev->code == 0x4F ? by : ev->code == 0x50 ? -by : 0;
+            ch->y += ev->code == 0x51 ? by : ev->code == 0x52 ? -by : 0;
+            if (ch->x < 0) ch->x = 0;
+            if (ch->y < 0) ch->y = 0;
+            book_touch();
+            return;
+        }
+        if (ev->code == 0x29) {
+            sel_chart = -1;
+            return;
+        }
     }
     switch (ev->code) {
     case 0x52:
