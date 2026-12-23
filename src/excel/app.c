@@ -233,6 +233,30 @@ static int cmax(void)
     return ac > sc ? ac : sc;
 }
 
+/* the next line of wrapped text: copies it out, moves *from past it and gives its bytes */
+static int wrap_line(int face, int px, const char **from, float wide, char *line, int size)
+{
+    const char *p = *from, *space = NULL;
+    int n = 0, at_space = 0;
+    float used = 0;
+    while (*p && *p != '\n' && n < size - 5) {
+        const char *q = p;
+        u32 c = gfx_utf8_next(&q);
+        float cwid = gfx_adv_em(face, c) * px;
+        if (used + cwid > wide && n > 0) {
+            if (space) p = space, n = at_space; /* leave the word for the next line */
+            break;
+        }
+        while (p < q)
+            line[n++] = *p++;
+        used += cwid;
+        if (c == ' ') space = p, at_space = n;
+    }
+    if (*p == '\n') p++;
+    *from = p;
+    return n;
+}
+
 static float cw(int c)
 {
     return SH()->colw[c] * zoom;
@@ -574,6 +598,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
     {"Ctrl+;", "Today's date"},
+    {"Alt+Enter, typing", "A new line in the cell"},
     {"Ctrl+Shift+;", "The time"},
     {"Ctrl+'", "Copy the cell above"},
     {"Ctrl+Enter", "Fill the selection"},
@@ -1686,6 +1711,20 @@ static void enter_back(int col)
     tab_from = -1;
 }
 
+/* wrap the cell just typed and make its row tall enough for the lines */
+static void show_breaks(const char *text)
+{
+    int lines = 1;
+    for (const char *p = text; *p; p++)
+        lines += *p == '\n';
+    Cell *q = SH()->cells[ar][ac];
+    CStyle st = style_get(q ? q->style : 0);
+    st.flags |= S_WRAP;
+    sheet_set_style(SH(), ar, ac, style_intern(st));
+    if (SH()->rowh[ar] < lines * 16 + 6) SH()->rowh[ar] = lines * 16 + 6;
+    book_touch();
+}
+
 static void end_edit(int commit, int dr, int dc)
 {
     if (!editing) return;
@@ -1694,6 +1733,7 @@ static void end_edit(int commit, int dr, int dc)
     if (commit) {
         if (rest) snprintf(ebuf, sizeof ebuf, "%s", rest - strlen(ebuf)); /* with its capitals */
         commit_input(ebuf);
+        if (ebuf[0] != '=' && strchr(ebuf, '\n')) show_breaks(ebuf);
     }
     move_active(dr, dc, 0);
 }
@@ -3337,6 +3377,35 @@ static void col_header_label(int c, char *o)
     col_name(c, o);
 }
 
+/* the in-cell editor while its text has line breaks: the box grows downwards */
+static void draw_lines_editor(int fpx)
+{
+    float ax = cell_sx(ac), ay = cell_sy(ar), w = cw(ac), step = fpx + 2;
+    int lines = 1;
+    char one[600];
+    for (const char *p = ebuf; *p;) {
+        int n = (int)strcspn(p, "\n");
+        snprintf(one, sizeof one, "%.*s", n, p);
+        w = fmaxf(w, gfx_text_w(0, fpx, one) + 10);
+        p += n;
+        if (*p) p++, lines++;
+    }
+    float h = fmaxf(rh(ar), lines * step + 4);
+    gfx_rect(ax, ay, w, h, C_WHITE);
+    gfx_frame(ax, ay, w, h, C_GREEN);
+    float y = ay + 2;
+    for (const char *p = ebuf, *end;; p = end + 1, y += step) {
+        end = p + strcspn(p, "\n");
+        snprintf(one, sizeof one, "%.*s", (int)(end - p), p);
+        gfx_text(0, fpx, one, ax + 3, y + fpx * 0.82f, RGB(0, 0, 0));
+        if (ebuf + ecur >= p && ebuf + ecur <= end && (ui.frame / 30) % 2 == 0) {
+            snprintf(one, sizeof one, "%.*s", (int)(ebuf + ecur - p), p);
+            gfx_rect(ax + 3 + gfx_text_w(0, fpx, one), y, 1, fpx, RGB(0, 0, 0));
+        }
+        if (!*end) break;
+    }
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -3479,20 +3548,12 @@ static void draw_grid(void)
                         base = y + spx * 0.85f + 1;
                     else if (st.valign == 0 && st.size)
                         base = y + h - spx * 0.25f - 1;
-                    if (st.flags & S_WRAP) { /* simple wrap */
-                        char *p = t;
+                    if (st.flags & S_WRAP) {
+                        const char *p = t;
                         float ly = y + spx;
                         while (*p && ly < y + h + spx) {
                             char line[128];
-                            int n = 0;
-                            float lw = 0;
-                            while (*p && n < 120) {
-                                float cwid = gfx_adv_em(face, (u8)*p) * spx;
-                                if (lw + cwid > w - 6 && n > 0) break;
-                                line[n++] = *p;
-                                lw += cwid;
-                                p++;
-                            }
+                            int n = wrap_line(face, spx, &p, w - 6, line, sizeof line);
                             line[n] = 0;
                             gfx_text(face, spx, line, x + 3, ly, col);
                             ly += spx + 2;
@@ -3596,25 +3657,30 @@ static void draw_grid(void)
     }
     /* in-cell editor */
     if (editing && row_shown(ar) && col_shown(ac)) {
-        float ax = cell_sx(ac), ay = cell_sy(ar), w = fmaxf(cw(ac), gfx_text_w(0, fpx, ebuf) + 10);
-        gfx_rect(ax, ay, w, rh(ar), C_WHITE);
-        gfx_frame(ax, ay, w, rh(ar), C_GREEN);
-        float base = ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1;
-        const char *rest = ac_rest();
-        if (!rest) rest = fn_rest();
-        if (rest) {
-            float tw = gfx_text_w(0, fpx, ebuf), rw = gfx_text_w(0, fpx, rest);
-            if (ax + tw + rw + 8 > ax + w) {
-                gfx_rect(ax + w, ay, tw + rw + 8 - w, rh(ar), C_WHITE);
-                gfx_frame(ax, ay, tw + rw + 8, rh(ar), C_GREEN);
+        if (strchr(ebuf, '\n')) {
+            draw_lines_editor(fpx);
+        } else {
+            float ax = cell_sx(ac), ay = cell_sy(ar), w = fmaxf(cw(ac), gfx_text_w(0, fpx, ebuf) + 10);
+            gfx_rect(ax, ay, w, rh(ar), C_WHITE);
+            gfx_frame(ax, ay, w, rh(ar), C_GREEN);
+            float base = ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1;
+            const char *rest = ac_rest();
+            if (!rest) rest = fn_rest();
+            if (rest) {
+                float tw = gfx_text_w(0, fpx, ebuf), rw = gfx_text_w(0, fpx, rest);
+                if (ax + tw + rw + 8 > ax + w) {
+                    gfx_rect(ax + w, ay, tw + rw + 8 - w, rh(ar), C_WHITE);
+                    gfx_frame(ax, ay, tw + rw + 8, rh(ar), C_GREEN);
+                }
+                gfx_rect(ax + 3 + tw, ay + 2, rw, rh(ar) - 4, RGB(184, 212, 250));
+                gfx_text(0, fpx, rest, ax + 3 + tw, base, RGB(60, 60, 60));
             }
-            gfx_rect(ax + 3 + tw, ay + 2, rw, rh(ar) - 4, RGB(184, 212, 250));
-            gfx_text(0, fpx, rest, ax + 3 + tw, base, RGB(60, 60, 60));
+            gfx_text(0, fpx, ebuf, ax + 3, base, RGB(0, 0, 0));
+            char tmp[600];
+            snprintf(tmp, sizeof tmp, "%.*s", ecur, ebuf);
+            if ((ui.frame / 30) % 2 == 0)
+                gfx_rect(ax + 3 + gfx_text_w(0, fpx, tmp), ay + 2, 1, rh(ar) - 4, RGB(0, 0, 0));
         }
-        gfx_text(0, fpx, ebuf, ax + 3, base, RGB(0, 0, 0));
-        char tmp[600];
-        snprintf(tmp, sizeof tmp, "%.*s", ecur, ebuf);
-        if ((ui.frame / 30) % 2 == 0) gfx_rect(ax + 3 + gfx_text_w(0, fpx, tmp), ay + 2, 1, rh(ar) - 4, RGB(0, 0, 0));
     }
     gfx_unclip();
     /* headers */
@@ -3682,6 +3748,8 @@ static void draw_formula_bar(void)
     else
         cell_input_text(SH(), ar, ac, t, sizeof t);
     gfx_clip(fx + 2, y + 2, W - fx - 8, FB_H - 4);
+    for (char *p = t; *p; p++)
+        if (*p == '\n') *p = ' ';
     gfx_text(0, 12, t, fx + 5, y + 15, RGB(0, 0, 0));
     gfx_unclip();
     if (ui_hover(fx, y, W - fx, FB_H) && ui.click) {
@@ -4104,6 +4172,15 @@ static void edit_key(const input_key_event *ev)
     switch (ev->code) {
     case 0x28:
     case 0x58: {
+        if (ev->mods & INPUT_MOD_ALT) { /* a new line inside the cell */
+            int len = (int)strlen(ebuf);
+            if (len + 1 < (int)sizeof ebuf) {
+                memmove(ebuf + ecur + 1, ebuf + ecur, len - ecur + 1);
+                ebuf[ecur++] = '\n';
+                edit_enter = 0;
+            }
+            return;
+        }
         int back = !shift && tabbing() ? tab_from : -1;
         end_edit(1, shift ? -1 : 1, 0);
         if (back >= 0) enter_back(back);
