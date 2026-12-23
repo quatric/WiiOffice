@@ -491,6 +491,15 @@ static void add_picture(int i)
 /* a finished word gets tidied, as the space or full stop after it is typed */
 static void typed(u32 c)
 {
+    if (autocorrect && (c == '"' || c == '\'')) { /* curled to open or to close, by what is before it */
+        Pos a, b;
+        ed_sel_range(&a, &b);
+        const Para *q = &D.p[a.p];
+        u32 before = a.i > 0 && a.i <= q->len ? q->t[a.i - 1] : 0;
+        int open = !before || before == ' ' || before == '\t' || before == '\n' || before == '(' || before == '[' ||
+                   before == '{' || before == 0x2014 || before == 0x2013 || before == 0x2018 || before == 0x201C;
+        c = c == '"' ? (open ? 0x201C : 0x201D) : (open ? 0x2018 : 0x2019);
+    }
     ed_insert_cp(c);
     if (autocorrect && (c == ' ' || c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';'))
         ed_autocorrect();
@@ -608,6 +617,12 @@ static u32 lower(u32 c)
     return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) ? c + 32 : c; /* accented too */
 }
 
+/* a curled quote is found by the straight one that is typed to look for it */
+static u32 plain(u32 c)
+{
+    return c == 0x2018 || c == 0x2019 ? '\'' : c == 0x201C || c == 0x201D ? '"' : c;
+}
+
 static int find_case, find_whole; /* Find minds capitals, and only takes whole words */
 
 static int word_char(u32 c)
@@ -620,7 +635,8 @@ static int find_in(const Para *p, int from, const u32 *s, int n)
 {
     for (int i = from; i + n <= p->len; i++) {
         int k = 0;
-        while (k < n && (find_case ? p->t[i + k] == s[k] : lower(p->t[i + k]) == lower(s[k])))
+        while (k < n &&
+               (find_case ? plain(p->t[i + k]) == plain(s[k]) : lower(plain(p->t[i + k])) == lower(plain(s[k]))))
             k++;
         if (k < n) continue;
         if (find_whole && ((i > 0 && word_char(p->t[i - 1])) || (i + n < p->len && word_char(p->t[i + n])))) continue;

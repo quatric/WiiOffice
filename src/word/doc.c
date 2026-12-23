@@ -1476,6 +1476,8 @@ void ed_autocorrect(void)
     for (start = end; start > 0 && p->t[start - 1] != ' ' && p->t[start - 1] != '\t' && p->t[start - 1] != '\n';
          start--) {
     }
+    while (start < end && (p->t[start] == 0x2018 || p->t[start] == 0x201C))
+        start++; /* a word may follow an opening quote */
     int n = end - start;
     if (n < 1 || n > 12) return;
     char w[16];
@@ -1495,6 +1497,7 @@ void ed_autocorrect(void)
         u32 c;
         int at = start;
         while ((c = gfx_utf8_next(&r))) {
+            if (c == '\'') c = 0x2019; /* the apostrophe of don't, curled like a typed one */
             if (at == start && upper && c >= 'a' && c <= 'z') c -= 32;
             if (!raw_insert((Pos){caret.p, at}, c, f)) break;
             at++;
