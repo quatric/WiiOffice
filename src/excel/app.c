@@ -3615,6 +3615,8 @@ static void do_cmd(int cmd, int arg)
             int on = style_get(q ? q->style : 0).flags & S_SHRINK;
             ui_popup_add(on ? "Shrink to fit: on" : "Shrink to fit: off", CMD_SHRINK, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Paste formatting", CMD_PASTEFMT, 0, 0xFFFFFFFF, 0);
+            int struck = style_get(q ? q->style : 0).flags & S_STRIKE;
+            ui_popup_add(struck ? "Strikethrough: on" : "Strikethrough: off", CMD_STRIKE, 0, 0xFFFFFFFF, 0);
         }
         ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496FF, 0);
         ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346FF, 0);
@@ -4031,14 +4033,15 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 80, 24, "Insert Row", 0, 11, 0, 1)) do_cmd(CMD_INSERT, 1);
-        if (ui_btn(x, y + 28, 80, 24, "Insert Column", 0, 11, 0, 1)) do_cmd(CMD_INSERT, 0);
-        x += 84;
+        if (ui_btn(x, y, 96, 24, "Insert Row", 0, 11, 0, 1)) do_cmd(CMD_INSERT, 1);
+        if (ui_btn(x, y + 28, 96, 24, "Insert Column", 0, 11, 0, 1)) do_cmd(CMD_INSERT, 0);
+        x += 100;
         ui_group_label(x0, x - x0, "Cells");
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 64, 52, "Today", 0, 11, 0, 1)) do_cmd(CMD_TODAY, 0);
+        if (ui_btn(x, y, 64, 25, "Today", 0, 11, 0, 1)) do_cmd(CMD_TODAY, 0);
+        if (ui_btn(x, y + 27, 64, 25, "Time now", 0, 11, 0, 1)) do_cmd(CMD_TIME, 0);
         x += 68;
         ui_group_label(x0, x - x0, "Date");
         ui_vsep(x, y, 62);
