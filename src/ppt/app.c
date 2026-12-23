@@ -125,6 +125,7 @@ enum {
     CMD_AFTERMENU,
     CMD_AFTER,
     CMD_AFTERALL,
+    CMD_REHEARSE,
     CMD_SHOW,
     CMD_UNDO,
     CMD_REDO,
@@ -166,7 +167,8 @@ static struct {
 static const u32 pens[NPENS] = {0xE61E1E, 0xFFD400, 0x2FBF4A, 0x2E86FF}; /* red, yellow, green, blue */
 static int pen_col;
 static int ink_n, ink_slide = -1, pen_on, pen_down, auto_on, auto_t;
-static int show_over; /* past the last slide, waiting to be closed */
+static int rehearsing; /* the show is noting how long is spent on each slide */
+static int show_over;  /* past the last slide, waiting to be closed */
 
 static int show_step, step_slide = -1, notes_on;
 static int sorter, help_open, help_page, help_frame;
@@ -1892,6 +1894,7 @@ static void add_shape(int idx)
 static void start_show(int from_start)
 {
     showing = 1;
+    rehearsing = 0;
     show_idx = from_start ? 0 : cur;
     show_prev = -1;
     show_num = show_blank = 0;
@@ -2453,12 +2456,18 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < 6; i++)
             ui_popup_add(label[i], CMD_AFTER, secs[i], 0xFFFFFFFF, 0);
         ui_popup_add("Same for all slides", CMD_AFTERALL, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Rehearse timings", CMD_REHEARSE, 0, 0xFFFFFFFF, 0);
         break;
     }
     case CMD_AFTER:
         ckpt();
         DK.s[cur]->after = arg;
         deck_modified = 1;
+        break;
+    case CMD_REHEARSE:
+        ckpt(); /* one Undo gives the old timings back */
+        start_show(1);
+        rehearsing = 1;
         break;
     case CMD_AFTERALL:
         ckpt();
@@ -4366,6 +4375,15 @@ static void show_run(void)
     }
     ink_draw();
     int wait = DK.s[show_idx]->after ? DK.s[show_idx]->after * 60 : auto_on ? AUTO_FRAMES : 0;
+    if (rehearsing) {
+        wait = 0;
+        if (!show_over) { /* the slide's time so far, to the nearest second */
+            int secs = (++auto_t + 30) / 60;
+            DK.s[show_idx]->after = secs < 1 ? 1 : secs > 255 ? 255 : secs;
+            deck_modified = 1;
+            gfx_text(0, 11, "Rehearsing", 14, 24, RGB(255, 120, 120));
+        }
+    }
     if (wait && !pen_on && !show_over && ++auto_t >= wait) { /* its own time, or round and round */
         auto_t = 0;
         show_prev = show_idx;
