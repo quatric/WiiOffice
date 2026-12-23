@@ -351,12 +351,14 @@ static void st_start(void *ud, const char *el, const char **a)
         XXf *x = &s->xf[s->nxf];
         const char *h = attr(a, "horizontal"), *w = attr(a, "wrapText");
         if (h)
-            x->align = !strcmp(h, "left")               ? AL_LEFT
-                       : !strcmp(h, "center")           ? AL_CENTER
-                       : !strcmp(h, "centerContinuous") ? AL_ACROSS
-                       : !strcmp(h, "right")            ? AL_RIGHT
-                                                        : 0;
+            x->align = !strcmp(h, "left")                                   ? AL_LEFT
+                       : !strcmp(h, "center")                               ? AL_CENTER
+                       : !strcmp(h, "centerContinuous")                     ? AL_ACROSS
+                       : !strcmp(h, "right")                                ? AL_RIGHT
+                       : !strcmp(h, "justify") || !strcmp(h, "distributed") ? AL_BOTH
+                                                                            : 0;
         if (w && (!strcmp(w, "1") || !strcmp(w, "true"))) x->wrap = 1;
+        if (x->align == AL_BOTH) x->wrap = 1; /* as Excel does with these */
         const char *vt = attr(a, "vertical");
         const char *sf = attr(a, "shrinkToFit");
         if (sf && (!strcmp(sf, "1") || !strcmp(sf, "true"))) x->shrink = 1;
@@ -1773,7 +1775,7 @@ int xlsx_save(const char *path)
     buf_f(&stx, "<cellXfs count=\"%d\">", nst);
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);
-        static const char *al[5] = {"", "left", "center", "right", "centerContinuous"};
+        static const char *al[6] = {"", "left", "center", "right", "centerContinuous", "justify"};
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
