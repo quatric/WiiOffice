@@ -123,6 +123,7 @@ enum {
     CMD_HELP,
     CMD_AUTOFIT,
     CMD_PASTEVAL,
+    CMD_PASTEFMT,
     CMD_SHEETSTEP,
     CMD_SELCOL,
     CMD_SELROW,
@@ -596,6 +597,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Shift+V", "Paste values"},
+    {"Ctrl+Shift+F", "Paste formatting"},
     {"Ctrl+Shift+T", "Paste transposed"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / H", "Find, replace all"},
@@ -2081,6 +2083,27 @@ static void do_copy(int cut)
         book_touch();
     }
 }
+/* only the looks of what was copied, repeated over a larger selection */
+static void paste_format(void)
+{
+    if (!clip.valid) {
+        ui_toast("Copy a cell first.");
+        return;
+    }
+    Sheet *sh = SH();
+    int rows = rmax() - rmin() + 1, cols = cmax() - cmin() + 1, r0 = rmin(), c0 = cmin();
+    if (rows < clip.nr) rows = clip.nr;
+    if (cols < clip.nc) cols = clip.nc;
+    ckpt();
+    for (int i = 0; i < rows && r0 + i < MAXR; i++)
+        for (int j = 0; j < cols && c0 + j < MAXC; j++) {
+            u16 style = clip.c[(i % clip.nr) * clip.nc + j % clip.nc].style;
+            if (style || sh->cells[r0 + i][c0 + j]) sheet_set_style(sh, r0 + i, c0 + j, style);
+        }
+    sheet_extent(sh);
+    book_touch();
+}
+
 static void do_paste(void)
 {
     if (!clip.valid) return;
@@ -2650,6 +2673,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_AUTOFIT:
         autofit();
         break;
+    case CMD_PASTEFMT:
+        paste_format();
+        break;
     case CMD_PASTEVAL:
         if (clip.valid) { /* the numbers and text, without their formulas */
             Sheet *sh = SH();
@@ -2787,6 +2813,7 @@ static void do_cmd(int cmd, int arg)
             const Cell *q = SH()->cells[ar][ac];
             int on = style_get(q ? q->style : 0).flags & S_SHRINK;
             ui_popup_add(on ? "Shrink to fit: on" : "Shrink to fit: off", CMD_SHRINK, 0, 0xFFFFFFFF, 0);
+            ui_popup_add("Paste formatting", CMD_PASTEFMT, 0, 0xFFFFFFFF, 0);
         }
         ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496FF, 0);
         ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346FF, 0);
@@ -4556,8 +4583,10 @@ static void handle_key(const input_key_event *ev)
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
-        if (shift && (c == 't' || c == 'v' || c == 'l' || c == 'e' || c == 'r' || c == 'w')) {
-            if (c == 't')
+        if (shift && (c == 'f' || c == 't' || c == 'v' || c == 'l' || c == 'e' || c == 'r' || c == 'w')) {
+            if (c == 'f')
+                do_cmd(CMD_PASTEFMT, 0);
+            else if (c == 't')
                 do_cmd(CMD_TRANSPOSE, 0);
             else if (c == 'v')
                 do_cmd(CMD_PASTEVAL, 0);
