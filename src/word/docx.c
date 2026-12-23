@@ -408,7 +408,7 @@ static void load_pic(RS *s, const char *rid)
 /* comments.xml is read first; the body then refers to them by id */
 static struct {
     int id;
-    char text[NOTELEN];
+    char text[NOTELEN], author[AUTHORLEN];
 } got[MAXNOTES];
 static int ngot, got_in_t, got_open;
 
@@ -419,6 +419,8 @@ static void XMLCALL note_start(void *ud, const char *el, const char **a)
         const char *id = attr(a, "w:id");
         got[ngot].id = id ? atoi(id) : -1;
         got[ngot].text[0] = 0;
+        const char *who = attr(a, "w:author");
+        snprintf(got[ngot].author, AUTHORLEN, "%s", who && strcmp(who, "WiiWord") ? who : "");
         got_open = 1;
     } else if (!strcmp(el, "w:t"))
         got_in_t = 1;
@@ -469,7 +471,10 @@ static void take_note(int id)
         u8 had = D.p[caret.p].note;
         snprintf(both, sizeof both, "%s%s%s", had ? doc_notes[had - 1] : "", had ? " / " : "", got[i].text);
         u8 slot = doc_note_add(both);
-        if (slot) D.p[caret.p].note = slot;
+        if (slot) {
+            memcpy(doc_authors[slot - 1], had ? doc_authors[had - 1] : got[i].author, AUTHORLEN);
+            D.p[caret.p].note = slot;
+        }
         return;
     }
 }
@@ -998,9 +1003,11 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         char m[160];
         snprintf(m, sizeof m, "<w:commentRangeStart w:id=\"%d\"/>", note - 1);
         buf_s(b, m);
-        snprintf(m, sizeof m, "<w:comment w:id=\"%d\" w:author=\"WiiWord\"><w:p><w:r><w:t xml:space=\"preserve\">",
-                 note - 1);
+        snprintf(m, sizeof m, "<w:comment w:id=\"%d\" w:author=\"", note - 1);
         buf_s(&notes_xml, m);
+        const char *who = doc_authors[p->note - 1][0] ? doc_authors[p->note - 1] : "WiiWord";
+        buf_esc(&notes_xml, who, strlen(who));
+        buf_s(&notes_xml, "\"><w:p><w:r><w:t xml:space=\"preserve\">");
         const char *c = doc_notes[p->note - 1];
         buf_esc(&notes_xml, c, strlen(c));
         buf_s(&notes_xml, "</w:t></w:r></w:p></w:comment>");

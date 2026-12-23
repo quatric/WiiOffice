@@ -49,19 +49,23 @@ u16 fmt_intern(Fmt f)
 DocPic doc_pics[MAXPICS];
 int doc_npics;
 char doc_notes[MAXNOTES][NOTELEN];
+char doc_authors[MAXNOTES][AUTHORLEN];
 static int nnotes;
 
 u8 doc_note_add(const char *s)
 {
     if (nnotes >= MAXNOTES) return 0;
     snprintf(doc_notes[nnotes], NOTELEN, "%s", s);
+    doc_authors[nnotes][0] = 0;
     return (u8)++nnotes;
 }
 
 int ed_set_note(const char *s)
 {
     u8 n = 0;
+    u8 had = D.p[caret.p].note;
     if (*s && !(n = doc_note_add(s))) return 0;
+    if (n && had) memcpy(doc_authors[n - 1], doc_authors[had - 1], AUTHORLEN);
     D.p[caret.p].note = n;
     doc_modified = 1;
     return 1;

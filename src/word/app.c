@@ -382,7 +382,7 @@ static void osk_open(int purpose, const char *title, const char *initial, unsign
     OSK_DefaultConfig(&cfg);
     cfg.title = title;
     cfg.initial = initial;
-    cfg.max_chars = purpose == 2 ? 80 : 1024;
+    cfg.max_chars = purpose == 2 ? 80 : purpose == 8 ? NOTELEN - 20 : 1024;
     cfg.layout = OSK_SystemLayout();
     cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF | (gfx_w() > 640 ? OSK_FLAG_WIDESCREEN : 0);
     cfg.screen_width = gfx_w();
@@ -1713,13 +1713,37 @@ static void note_bar(void)
 {
     u8 n = D.p[caret.p].note;
     if (!n) return;
-    float x = 12, y = view_y() + view_h() - 30, w = gfx_w() - SB_W - 24;
-    gfx_rect(x, y, w, 24, RGB(255, 244, 206));
-    gfx_frame(x, y, w, 24, RGB(214, 170, 40));
-    gfx_clip((int)x + 4, (int)y, (int)w - 8, 24);
-    gfx_text(FACE(0, 1, 0), 12, "Comment:", x + 8, y + 16, RGB(120, 90, 0));
-    gfx_text(0, 12, doc_notes[n - 1], x + 76, y + 16, RGB(40, 40, 40));
-    gfx_unclip();
+    char head[AUTHORLEN + 16];
+    snprintf(head, sizeof head, doc_authors[n - 1][0] ? "Comment, %s:" : "Comment:", doc_authors[n - 1]);
+    float x = 12, w = gfx_w() - SB_W - 24, tx = gfx_text_w(FACE(0, 1, 0), 12, head) + 16;
+    /* break the text into as many as four lines */
+    char line[4][200];
+    int nl = 0;
+    for (const char *t = doc_notes[n - 1]; *t && nl < 4;) {
+        int len = 0, brk = 0;
+        while (t[len] && len < (int)sizeof line[0] - 5) {
+            int step = 1;
+            while (((u8)t[len + step] & 0xC0) == 0x80)
+                step++;
+            memcpy(line[nl] + len, t + len, step);
+            line[nl][len + step] = 0;
+            if (gfx_text_w(0, 12, line[nl]) > w - tx - 8) break;
+            len += step;
+            if (t[len - 1] == ' ') brk = len;
+        }
+        if (t[len] && brk) len = brk;
+        if (!len) break;
+        line[nl][len] = 0;
+        if (nl == 3 && t[len]) snprintf(line[nl] + (len > 3 ? len - 3 : 0), 4, "...");
+        t += len;
+        nl++;
+    }
+    float h = 8 + (nl ? nl : 1) * 16, y = view_y() + view_h() - h - 6;
+    gfx_rect(x, y, w, h, RGB(255, 244, 206));
+    gfx_frame(x, y, w, h, RGB(214, 170, 40));
+    gfx_text(FACE(0, 1, 0), 12, head, x + 8, y + 16, RGB(120, 90, 0));
+    for (int i = 0; i < nl; i++)
+        gfx_text(0, 12, line[i], x + tx, y + 16 + i * 16, RGB(40, 40, 40));
 }
 
 /* scrollbar */

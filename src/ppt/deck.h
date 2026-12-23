@@ -19,7 +19,11 @@ enum {
     OB_PENTA,
     OB_HEXA,
     OB_STAR,
-    OB_TABLE
+    OB_TABLE,
+    OB_BLOCKARROW,
+    OB_CHEVRON,
+    OB_PARA,
+    OB_CALLOUT
 };
 enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
 enum { AL_L, AL_C, AL_R };

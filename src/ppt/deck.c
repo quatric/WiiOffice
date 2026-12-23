@@ -737,6 +737,44 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         if (hasline) poly_outline(pts, n, lw, lc, 1);
         break;
     }
+    case OB_BLOCKARROW: {
+        float d = fminf(w, h) * 0.5f;
+        float pts[14] = {x,         y + h / 4, x + w - d, y + h / 4, x + w - d,     y, x + w,
+                         y + h / 2, x + w - d, y + h,     x + w - d, y + h * 3 / 4, x, y + h * 3 / 4};
+        if (hasfill) {
+            gfx_rect(x, y + h / 4, w - d, h / 2, fc);
+            gfx_poly((float[]){x + w - d, y, x + w, y + h / 2, x + w - d, y + h}, 3, fc);
+        }
+        if (hasline) poly_outline(pts, 7, lw, lc, 1);
+        break;
+    }
+    case OB_CHEVRON: {
+        float d = fminf(w, h) * 0.5f;
+        float pts[12] = {x, y, x + w - d, y, x + w, y + h / 2, x + w - d, y + h, x, y + h, x + d, y + h / 2};
+        if (hasfill) { /* concave, so as its two halves */
+            gfx_poly((float[]){x, y, x + w - d, y, x + w, y + h / 2, x + d, y + h / 2}, 4, fc);
+            gfx_poly((float[]){x + d, y + h / 2, x + w, y + h / 2, x + w - d, y + h, x, y + h}, 4, fc);
+        }
+        if (hasline) poly_outline(pts, 6, lw, lc, 1);
+        break;
+    }
+    case OB_PARA: {
+        float d = fminf(w, h) * 0.25f;
+        float pts[8] = {x + d, y, x + w, y, x + w - d, y + h, x, y + h};
+        if (hasfill) gfx_poly(pts, 4, fc);
+        if (hasline) poly_outline(pts, 4, lw, lc, 1);
+        break;
+    }
+    case OB_CALLOUT: { /* a box with its tail hanging below, where other programs put it */
+        float x1 = x + w / 6, x2 = x + w * 5 / 12, tx = x + w * 0.29f, ty = y + h * 1.125f;
+        float pts[14] = {x, y, x + w, y, x + w, y + h, x2, y + h, tx, ty, x1, y + h, x, y + h};
+        if (hasfill) {
+            gfx_rect(x, y, w, h, fc);
+            gfx_poly((float[]){x1, y + h, x2, y + h, tx, ty}, 3, fc);
+        }
+        if (hasline) poly_outline(pts, 7, lw, lc, 1);
+        break;
+    }
     case OB_STAR: { /* concave: filled as its five points and the pentagon between them */
         float pts[20], in[10];
         for (int i = 0; i < 10; i++) {

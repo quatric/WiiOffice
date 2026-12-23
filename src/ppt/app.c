@@ -1060,10 +1060,12 @@ static const char *palette_names[10] = {"Gold",   "Orange", "Red",        "Green
                                         "Purple", "Gray",   "Light Gray", "Black", "White"};
 static const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 static const char *layout_names[4] = {"Title Slide", "Title and Content", "Title Only", "Blank"};
-static const char *shape_names[] = {"Text Box", "Rectangle", "Rounded Rectangle", "Oval",    "Triangle", "Line",
-                                    "Arrow",    "Diamond",   "Pentagon",          "Hexagon", "Star"};
-static const int shape_types[] = {OB_TEXT,  OB_RECT,    OB_RRECT, OB_OVAL, OB_TRI, OB_LINE,
-                                  OB_ARROW, OB_DIAMOND, OB_PENTA, OB_HEXA, OB_STAR};
+static const char *shape_names[] = {"Text Box", "Rectangle",   "Rounded Rectangle", "Oval",          "Triangle",
+                                    "Line",     "Arrow",       "Diamond",           "Pentagon",      "Hexagon",
+                                    "Star",     "Block Arrow", "Chevron",           "Parallelogram", "Callout"};
+static const int shape_types[] = {OB_TEXT, OB_RECT,       OB_RRECT,   OB_OVAL,  OB_TRI,
+                                  OB_LINE, OB_ARROW,      OB_DIAMOND, OB_PENTA, OB_HEXA,
+                                  OB_STAR, OB_BLOCKARROW, OB_CHEVRON, OB_PARA,  OB_CALLOUT};
 static float px_, py_;
 
 static Obj clipobj;
@@ -1305,7 +1307,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_SHAPEMENU:
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 11; i++)
+        for (int i = 0; i < (int)(sizeof shape_types / sizeof shape_types[0]); i++)
             ui_popup_add(shape_names[i], CMD_SHAPE, i, 0xFFFFFFFF, 0);
         break;
     case CMD_SHAPE:
