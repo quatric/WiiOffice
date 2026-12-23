@@ -361,6 +361,71 @@ Slide *slide_new_layout(int at, int layout)
     return s;
 }
 
+static int has_content(const Obj *o)
+{
+    if (o->img || o->type != OB_TEXT) return 1;
+    for (int i = 0; i < o->np; i++)
+        if (o->p[i].s && o->p[i].s[0]) return 1;
+    return 0;
+}
+
+/* The new layout's boxes take what the old ones of the same kind held (a subtitle and a body stand in for each other);
+   a box with words that the layout has no place for stays where it was, and everything else is left alone. */
+int slide_set_layout(int at, int layout)
+{
+    if (at < 0 || at >= DK.n) return 0;
+    Slide *tmp = slide_new_layout(at + 1, layout); /* made beside it, only to see where its boxes go */
+    if (!tmp) return 0;
+    Slide *s = DK.s[at];
+    Obj *all = calloc(s->n + tmp->n + 1, sizeof *all);
+    char *used = calloc(s->n + 1, 1);
+    int n = 0;
+    if (!all || !used) {
+        free(all);
+        free(used);
+        slide_delete(at + 1);
+        return 0;
+    }
+    for (int k = 0; k < tmp->n; k++) {
+        Obj *want = &tmp->o[k];
+        int body = want->ph == PH_BODY || want->ph == PH_SUBTITLE, found = -1;
+        for (int pass = 0; pass < 2 && found < 0; pass++) /* its own kind first */
+            for (int i = 0; i < s->n && found < 0; i++) {
+                int ph = s->o[i].ph;
+                if (!used[i] && ph && (ph == want->ph || (pass && body && (ph == PH_BODY || ph == PH_SUBTITLE))))
+                    found = i;
+            }
+        if (found >= 0) {
+            used[found] = 1;
+            all[n] = s->o[found];
+            all[n].x = want->x, all[n].y = want->y, all[n].w = want->w, all[n].h = want->h;
+            all[n].ph = want->ph;
+            all[n].valign = want->valign;
+            for (int p = 0; p < all[n].np && want->np; p++)
+                all[n].p[p].align = want->p[0].align;
+            n++;
+        } else {
+            all[n++] = *want;
+            memset(want, 0, sizeof *want); /* now owned by the slide */
+        }
+    }
+    for (int i = 0; i < s->n; i++) {
+        if (used[i]) continue;
+        if (s->o[i].ph && !has_content(&s->o[i])) {
+            obj_free(&s->o[i]);
+            continue;
+        }
+        all[n++] = s->o[i]; /* still a title or a body, for a later layout to claim */
+    }
+    free(used);
+    free(s->o);
+    s->o = all;
+    s->n = n;
+    s->cap = n;
+    slide_delete(at + 1);
+    return 1;
+}
+
 Slide *slide_dup(int at)
 {
     Slide *src = DK.s[at], *d = slide_alloc();

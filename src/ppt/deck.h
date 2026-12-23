@@ -100,6 +100,7 @@ Slide *slide_new_layout(int at, int layout); /* 0 title slide, 1 title+content, 
                                                 4 two content, 5 section header, 6 comparison */
 Slide *slide_dup(int at);
 void slide_delete(int at);
+int slide_set_layout(int at, int layout); /* another layout for a slide that has things on it */
 void slide_move(int from, int to);
 Obj *slide_add(Slide *s, int type, float x, float y, float w, float h);
 void obj_free(Obj *o);

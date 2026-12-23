@@ -64,6 +64,8 @@ enum {
     CMD_FRONT,
     CMD_BACK,
     CMD_NEWMENU,
+    CMD_LAYOUTMENU,
+    CMD_SETLAYOUT,
     CMD_NEWSLIDE,
     CMD_AGENDA,
     CMD_OUTLINEMENU,
@@ -2039,6 +2041,18 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < 7; i++)
             ui_popup_add(layout_names[i], CMD_NEWSLIDE, i, 0xFFFFFFFF, 0);
         break;
+    case CMD_LAYOUTMENU:
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 7; i++)
+            ui_popup_add(layout_names[i], CMD_SETLAYOUT, i, 0xFFFFFFFF, 0);
+        break;
+    case CMD_SETLAYOUT:
+        ckpt();
+        edit_obj = -1;
+        group_clear();
+        sel = -1;
+        if (slide_set_layout(cur, arg)) want_thumb = 1;
+        break;
     case CMD_NEWSLIDE:
         new_slide(arg);
         break;
@@ -2743,10 +2757,15 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 70, 52, "New Slide", 0, 11, 0, 1)) {
+        if (ui_btn(x, y, 70, 25, "New Slide", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 25;
+            do_cmd(CMD_NEWMENU, 0);
+        }
+        if (ui_btn(x, y + 27, 70, 25, "Layout v", 0, 11, 0, 1)) {
             px_ = x;
             py_ = y + 52;
-            do_cmd(CMD_NEWMENU, 0);
+            do_cmd(CMD_LAYOUTMENU, 0);
         }
         x += 74;
         if (ui_btn(x, y, 56, 52, "Agenda", 0, 11, 0, 1)) do_cmd(CMD_AGENDA, 0);
