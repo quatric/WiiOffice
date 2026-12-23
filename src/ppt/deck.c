@@ -802,12 +802,40 @@ static void spoly(const float *xy, int n, u32 c)
     mirrored(xy, n, m);
     gfx_poly(m, n, c);
 }
+static int dashing; /* the outline being drawn: 0 solid, 1 dashed, 2 dotted */
+
 static void soutline(const float *xy, int n, float w, u32 c, int closed)
 {
     float m[128];
     if (n > 64) return;
     mirrored(xy, n, m);
-    poly_outline(m, n, w, c, closed);
+    if (!dashing) {
+        poly_outline(m, n, w, c, closed);
+        return;
+    }
+    float on = dashing == 1 ? w * 4 : w, off = dashing == 1 ? w * 3 : w * 2;
+    if (on < 2) on = 2;
+    if (off < 2) off = 2;
+    float left = on; /* of the dash or gap being laid, which carries on round the corners */
+    int inked = 1;
+    for (int i = 0; i < (closed ? n : n - 1); i++) {
+        float ax = m[2 * i], ay = m[2 * i + 1], bx = m[2 * ((i + 1) % n)], by = m[2 * ((i + 1) % n) + 1];
+        float len = hypotf(bx - ax, by - ay), done = 0;
+        while (len - done > 0.01f) {
+            float step = fminf(left, len - done);
+            if (inked) {
+                float seg[4] = {ax + (bx - ax) * done / len, ay + (by - ay) * done / len,
+                                ax + (bx - ax) * (done + step) / len, ay + (by - ay) * (done + step) / len};
+                poly_outline(seg, 2, w, c, 0);
+            }
+            done += step;
+            left -= step;
+            if (left <= 0.01f) {
+                inked = !inked;
+                left = inked ? on : off;
+            }
+        }
+    }
 }
 static void srect(float x, float y, float w, float h, u32 c)
 {
@@ -828,6 +856,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     }
     mirror = o->type == OB_LINE || o->type == OB_ARROW || o->type == OB_PIC || o->type == OB_TABLE ? 0 : o->flip;
     mirror_x = 2 * x + w, mirror_y = 2 * y + h;
+    dashing = o->dash;
     switch (o->type) {
     case OB_RECT:
     case OB_TEXT:

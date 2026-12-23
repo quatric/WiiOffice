@@ -44,6 +44,7 @@ typedef struct {
     float x, y, w, h;
     u32 fill, line;
     float linew;
+    u8 dash; /* the outline: 0 solid, 1 dashed, 2 dotted */
     u8 valign;
     u8 rows, cols; /* a table: one paragraph per cell, row by row */
     u8 anim;       /* in the show it appears on a click */

@@ -370,6 +370,9 @@ static void sl_start(void *ud, const char *el0, const char **a)
         const char *w = attr(a, "w");
         o->linew = w ? fabsf(emu_pt(w)) : 1;
         if (o->line == COLOR_NONE && o->type != OB_TEXT) o->line = COLOR_ACCENT;
+    } else if (!strcmp(el, "prstDash") && p->in_ln) {
+        const char *v = attr(a, "val");
+        o->dash = !v || !strcmp(v, "solid") ? 0 : strstr(v, "ot") && !strstr(v, "ash") ? 2 : 1;
     } else if ((!strcmp(el, "tailEnd") || !strcmp(el, "headEnd")) && p->in_ln) {
         const char *t = attr(a, "type");
         if (t && strcmp(t, "none")) p->arrow = 1;
@@ -1074,6 +1077,11 @@ static void put_color(Buf *b, u32 c)
     else
         buf_f(b, "<a:srgbClr val=\"%06X\"/>", c & 0xFFFFFF);
 }
+static void put_dash(Buf *b, int dash)
+{
+    if (dash) buf_f(b, "<a:prstDash val=\"%s\"/>", dash == 1 ? "dash" : "sysDot");
+}
+
 static void put_fill(Buf *b, u32 c)
 {
     if (c == COLOR_NONE)
@@ -1259,6 +1267,7 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         buf_f(b, "<a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom><a:ln w=\"%ld\">",
               (long)(o->linew * EMU));
         put_fill(b, o->line == COLOR_NONE ? COLOR_ACCENT : o->line);
+        put_dash(b, o->dash);
         if (o->type == OB_ARROW) buf_s(b, "<a:tailEnd type=\"triangle\"/>");
         buf_s(b, "</a:ln></p:spPr></p:cxnSp>");
         return;
@@ -1280,6 +1289,7 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     else {
         buf_f(b, "<a:ln w=\"%ld\">", (long)(o->linew * EMU));
         put_fill(b, o->line);
+        put_dash(b, o->dash);
         buf_s(b, "</a:ln>");
     }
     if (o->shadow)

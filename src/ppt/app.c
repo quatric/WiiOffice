@@ -58,6 +58,7 @@ enum {
     CMD_FILLMENU,
     CMD_FILL,
     CMD_LINEMENU,
+    CMD_DASH,
     CMD_LINE,
     CMD_LINEW,
     CMD_SHADOW,
@@ -790,6 +791,7 @@ static struct {
     int set, type;
     u32 fill, line, color;
     float linew;
+    u8 dash;
     u16 size2;
     u8 valign, flags, align, font;
 } look;
@@ -806,6 +808,7 @@ static void look_copy(void)
     look.fill = o->fill;
     look.line = o->line;
     look.linew = o->linew;
+    look.dash = o->dash;
     look.valign = o->valign;
     look.size2 = 0;
     if (o->np) {
@@ -829,6 +832,7 @@ static void look_paste(void)
         o->fill = look.fill;
     o->line = look.line;
     o->linew = look.linew;
+    o->dash = look.dash;
     o->valign = look.valign;
     for (int i = 0; look.size2 && i < o->np; i++) {
         o->p[i].flags = look.flags, o->p[i].align = look.align, o->p[i].font = look.font;
@@ -1738,6 +1742,7 @@ static void brush_paint(Obj *o)
         if (!line && !from) o->fill = brush.fill;
         o->line = brush.line;
         o->linew = brush.linew;
+        o->dash = brush.dash;
         o->shadow = brush.shadow;
     }
     if (brush_has_text && o->type != OB_TABLE) {
@@ -2009,6 +2014,23 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Theme Accent", CMD_LINE, COLOR_ACCENT, THEMES[DK.theme].accent[0], 0);
         for (int i = 0; i < 10; i++)
             ui_popup_add(palette_names[i], CMD_LINE, palette[i], palette[i], 0);
+        ui_popup_add("Solid line", CMD_DASH, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Dashed line", CMD_DASH, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Dotted line", CMD_DASH, 2, 0xFFFFFFFF, 0);
+        break;
+    case CMD_DASH:
+        if (o) {
+            ckpt();
+            for (int i = 0; i < CS()->n; i++) {
+                Obj *t = &CS()->o[i];
+                if (!chosen(i) || t->type == OB_PIC || t->type == OB_TABLE) continue;
+                t->dash = arg;
+                if (t->line == COLOR_NONE) t->line = COLOR_ACCENT; /* so there is something to see */
+                if (t->linew < 1) t->linew = 1.5f;
+                deck_modified = 1;
+            }
+            want_thumb = 1;
+        }
         break;
     case CMD_LINE:
         if (o) {
