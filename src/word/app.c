@@ -159,6 +159,8 @@ enum {
 /* ---------------------------------------------------------- app state */
 static int quit_req;
 static int cur_tab = TAB_HOME;
+static int ribbon_open = 1;
+static unsigned tab_click_frame;
 static int backstage, bs_page; /* bs_page: 0 info, 1 open */
 static char path[256];
 static float zoom = 1.0f;
@@ -187,7 +189,7 @@ static int view_x(void)
 static int show_ruler;
 static int view_y(void)
 {
-    return TITLE_H + TAB_H + RIB_H + (show_ruler ? RULER_H : 0);
+    return TITLE_H + TAB_H + (ribbon_open ? RIB_H : 0) + (show_ruler ? RULER_H : 0);
 }
 static int view_w(void)
 {
@@ -621,6 +623,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
     {"Ctrl+M / Shift+M", "Indent, outdent"},
     {"Ctrl++ / -", "Zoom in, out"},
+    {"Ctrl+F1", "Collapse the ribbon"},
     {"Ctrl+Q", "Exit"},
     {"Insert > Picture", "PNG or JPEG from /WiiWord"},
     {"Tab at line start", "Indent the first line"},
@@ -1734,7 +1737,8 @@ static void ribbon_draw(void)
         if (btn(x, y, 80, 26, "Page Width", 0, 11, 0, 1)) do_cmd(CMD_FIT, 0);
         if (btn(x, y + 28, 80, 26, "Marks", 0, 11, show_marks, 1)) do_cmd(CMD_MARKS, 0);
         if (btn(x + 84, y, 60, 26, "Ruler", 0, 11, show_ruler, 1)) do_cmd(CMD_RULER, 0);
-        x += 148;
+        if (btn(x + 84, y + 28, 100, 26, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
+        x += 188;
         group_label(x0, x - x0, "Fit");
     }
 }
@@ -1783,13 +1787,19 @@ static void chrome_draw(void)
                 bs_page = 0;
                 scan_files();
             } else {
+                /* a second click on the open tab puts the ribbon away, and any later one brings it back */
+                if (i == cur_tab && frame - tab_click_frame < 20)
+                    ribbon_open = !ribbon_open;
+                else
+                    ribbon_open = 1;
+                tab_click_frame = frame;
                 cur_tab = i;
                 backstage = 0;
             }
         }
         tx += w + 2;
     }
-    ribbon_draw();
+    if (ribbon_open) ribbon_draw();
 }
 
 /* ----------------------------------------------------------- document */
@@ -2671,6 +2681,10 @@ static void handle_key(const input_key_event *ev)
         popup_close();
         return;
     case 0x3A:
+        if (ev->mods & INPUT_MOD_CTRL) { /* Ctrl+F1 */
+            ribbon_open = !ribbon_open;
+            break;
+        }
         do_cmd(CMD_HELP, 0);
         return;
     case 0x3C: /* F3 */
