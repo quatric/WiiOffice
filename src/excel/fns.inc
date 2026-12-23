@@ -263,6 +263,88 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         NUMRET(mean + sd * (lo + hi) / 2);
     }
+    if (IS("EXPON.DIST") || IS("EXPONDIST")) {
+        WANT(3);
+        double x = ARG(0), rate = ARG(1);
+        if (x < 0 || rate <= 0) RET(verr("#NUM!"));
+        NUMRET(ARG(2) != 0 ? 1 - exp(-rate * x) : rate * exp(-rate * x));
+    }
+    if (IS("WEIBULL.DIST") || IS("WEIBULL")) {
+        WANT(4);
+        double x = ARG(0), shape = ARG(1), scale = ARG(2);
+        if (x < 0 || shape <= 0 || scale <= 0) RET(verr("#NUM!"));
+        double q = exp(-pow(x / scale, shape));
+        NUMRET(ARG(3) != 0 ? 1 - q : shape / pow(scale, shape) * pow(x, shape - 1) * q);
+    }
+    if (IS("LOGNORM.DIST") || IS("LOGNORMDIST")) {
+        WANT(3);
+        double x = ARG(0), mean = ARG(1), sd = ARG(2);
+        if (x <= 0 || sd <= 0) RET(verr("#NUM!"));
+        double z = (log(x) - mean) / sd;
+        if (n > 3 && ARG(3) == 0) NUMRET(exp(-z * z / 2) / (x * sd * sqrt(2 * M_PI)));
+        NUMRET(0.5 * erfc(-z / sqrt(2)));
+    }
+    if (IS("LOGNORM.INV") || IS("LOGINV")) {
+        WANT(3);
+        double p = ARG(0), mean = ARG(1), sd = ARG(2);
+        if (p <= 0 || p >= 1 || sd <= 0) RET(verr("#NUM!"));
+        double lo = -40, hi = 40;
+        for (int i = 0; i < 80; i++) {
+            double mid = (lo + hi) / 2;
+            if (0.5 * erfc(-mid / sqrt(2)) < p)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        NUMRET(exp(mean + sd * lo));
+    }
+    if (IS("GAUSS")) {
+        WANT(1);
+        NUMRET(0.5 * erf(ARG(0) / sqrt(2)));
+    }
+    if (IS("PHI")) {
+        WANT(1);
+        NUMRET(exp(-ARG(0) * ARG(0) / 2) / sqrt(2 * M_PI));
+    }
+    if (IS("ACOSH") || IS("ASINH") || IS("ATANH") || IS("COT") || IS("SEC") || IS("CSC")) {
+        WANT(1);
+        double x = ARG(0);
+        if ((IS("ACOSH") && x < 1) || (IS("ATANH") && fabs(x) >= 1)) RET(verr("#NUM!"));
+        if (IS("COT") || IS("CSC")) {
+            if (x == 0) RET(verr("#DIV/0!"));
+            NUMRET(IS("COT") ? cos(x) / sin(x) : 1 / sin(x));
+        }
+        NUMRET(IS("SEC") ? 1 / cos(x) : IS("ACOSH") ? acosh(x) : IS("ASINH") ? asinh(x) : atanh(x));
+    }
+    if (IS("COMBINA") || IS("PERMUTATIONA")) { /* with repeats allowed */
+        WANT(2);
+        double pool = floor(ARG(0)), k = floor(ARG(1));
+        if (pool < 0 || k < 0 || (pool == 0 && k > 0) || k > 2000 || pool > 1e9) RET(verr("#NUM!"));
+        if (IS("PERMUTATIONA")) NUMRET(pow(pool, k));
+        double ways = 1;
+        for (int i = 1; i <= (int)k; i++)
+            ways = ways * (pool + i - 1) / i;
+        NUMRET(floor(ways + 0.5));
+    }
+    if (IS("RRI") || IS("PDURATION")) { /* growth per period, or periods needed */
+        WANT(3);
+        double x = ARG(0), y = ARG(1), z = ARG(2);
+        if (x <= 0 || y <= 0 || z <= 0) RET(verr("#NUM!"));
+        NUMRET(IS("RRI") ? pow(z / y, 1 / x) - 1 : (log(z) - log(y)) / log(1 + x));
+    }
+    if (IS("ISPMT")) {
+        WANT(4);
+        double r = ARG(0), per = ARG(1), np = ARG(2), pv = ARG(3);
+        if (np == 0) RET(verr("#DIV/0!"));
+        NUMRET(pv * r * (per / np - 1));
+    }
+    if (IS("DOLLARDE") || IS("DOLLARFR")) { /* prices quoted in fractions, such as 1.02 for 1 and 2/16 */
+        WANT(2);
+        double x = ARG(0), f = floor(ARG(1));
+        if (f < 1) RET(verr(f < 0 ? "#NUM!" : "#DIV/0!"));
+        double whole = trunc(x), part = x - whole, digits = pow(10, ceil(log10(f)));
+        NUMRET(IS("DOLLARDE") ? whole + part * digits / f : whole + part * f / digits);
+    }
     if (IS("STANDARDIZE")) {
         WANT(3);
         double sd = ARG(2);
@@ -413,17 +495,18 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         free(s.v);
         RET(v);
     }
-    if (IS("RANK")) {
+    if (IS("RANK") || IS("RANK.EQ") || IS("RANK.AVG")) {
         WANT(2);
         double x = ARG(0);
         int asc = n > 2 && ARG(2) != 0, rank = 1, found = 0;
         Nums s = nums_of(a, 1, 2);
         for (int i = 0; i < s.n; i++) {
             if (asc ? s.v[i] < x : s.v[i] > x) rank++;
-            if (s.v[i] == x) found = 1;
+            if (s.v[i] == x) found++;
         }
         free(s.v);
-        RET(found ? vnum(rank) : verr("#N/A"));
+        if (!found) RET(verr("#N/A"));
+        RET(vnum(IS("RANK.AVG") ? rank + (found - 1) / 2.0 : rank)); /* equal values share the middle place */
     }
     if (IS("CHOOSE")) {
         WANT(2);
@@ -1125,6 +1208,27 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         do
             rev[k++] = "0123456789ABCDEF"[v % base];
         while ((v /= base));
+        for (int pad = n > 1 ? IARG(1) : 0; pad > k && len < 32; pad--)
+            t[len++] = '0';
+        while (k)
+            t[len++] = rev[--k];
+        t[len] = 0;
+        RET(vstr(t));
+    }
+    if (IS("HEX2BIN") || IS("BIN2HEX") || IS("BIN2OCT") || IS("OCT2BIN") || IS("HEX2OCT") || IS("OCT2HEX")) {
+        WANT(1);
+        Val v = to_scalar(a[0]);
+        val_text(&v, 0, t, sizeof t);
+        char *end;
+        unsigned long long x = strtoull(t, &end, name[0] == 'B' ? 2 : name[0] == 'O' ? 8 : 16);
+        unsigned base = strstr(name, "2BIN") ? 2 : strstr(name, "2OCT") ? 8 : 16;
+        if (*end || !t[0] || strlen(t) > 10 || x > (base == 2 ? 511u : base == 8 ? 536870911u : 4294967295u))
+            RET(verr("#NUM!"));
+        char rev[40];
+        int k = 0, len = 0;
+        do
+            rev[k++] = "0123456789ABCDEF"[x % base];
+        while ((x /= base));
         for (int pad = n > 1 ? IARG(1) : 0; pad > k && len < 32; pad--)
             t[len++] = '0';
         while (k)
