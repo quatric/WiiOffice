@@ -46,12 +46,23 @@ typedef struct {
 typedef struct {
     SheetRef s[MAXSHEETS];
     int n, dropped;
+    struct {
+        char name[32], ref[64];
+    } names[MAXNAMES];
+    int nnames, in_name;
 } WbInfo;
 
 static void wb_start(void *ud, const char *el, const char **a)
 {
     WbInfo *w = ud;
-    if (!strcmp(local(el), "sheet") && w->n >= MAXSHEETS)
+    if (!strcmp(local(el), "definedName")) {
+        const char *nm = attr(a, "name");
+        /* one that belongs to a single sheet (print areas and the like) is left out */
+        if (nm && !attr(a, "localSheetId") && w->nnames < MAXNAMES && strlen(nm) < 32) {
+            snprintf(w->names[w->nnames].name, 32, "%s", nm);
+            w->in_name = 1;
+        }
+    } else if (!strcmp(local(el), "sheet") && w->n >= MAXSHEETS)
         w->dropped++;
     else if (!strcmp(local(el), "sheet")) {
         const char *nm = attr(a, "name"), *rid = attr(a, "r:id");
@@ -60,6 +71,50 @@ static void wb_start(void *ud, const char *el, const char **a)
         snprintf(w->s[w->n].rid, 16, "%s", rid ? rid : "");
         w->n++;
     }
+}
+static void wb_end(void *ud, const char *el)
+{
+    WbInfo *w = ud;
+    if (w->in_name && !strcmp(local(el), "definedName")) w->in_name = 0, w->nnames++;
+}
+static void wb_chars(void *ud, const char *t, int n)
+{
+    WbInfo *w = ud;
+    if (!w->in_name) return;
+    char *ref = w->names[w->nnames].ref;
+    int have = (int)strlen(ref);
+    if (have + n < 64) memcpy(ref + have, t, n), ref[have + n] = 0;
+}
+/* 'My Sheet'!$A$1:$B$4 */
+static void load_name(const char *name, const char *ref)
+{
+    const char *bang = strrchr(ref, '!');
+    if (!bang) return;
+    char sheet[64], cells[32];
+    int n = 0, sn = (int)(bang - ref);
+    if (sn > 1 && ref[0] == '\'')
+        for (int i = 1; i < sn - 1 && n < 63; i++) {
+            sheet[n++] = ref[i];
+            if (ref[i] == '\'' && ref[i + 1] == '\'') i++;
+        }
+    else
+        for (int i = 0; i < sn && n < 63; i++)
+            sheet[n++] = ref[i];
+    sheet[n] = 0;
+    n = 0;
+    for (const char *p = bang + 1; *p && n < 31; p++)
+        if (*p != '$') cells[n++] = *p;
+    cells[n] = 0;
+    char *colon = strchr(cells, ':');
+    if (colon) *colon++ = 0;
+    int r1, c1, r2, c2, si = -1;
+    if (ref_parse(cells, &r1, &c1) != 0) return;
+    r2 = r1, c2 = c1;
+    if (colon && ref_parse(colon, &r2, &c2) != 0) return;
+    for (int i = 0; i < B.n; i++)
+        if (!strcasecmp(B.s[i]->name, sheet)) si = i;
+    if (si >= 0 && r1 >= 0 && c1 >= 0 && r2 >= r1 && c2 >= c1 && r2 < MAXR && c2 < MAXC)
+        name_set(name, si, r1, c1, r2, c2);
 }
 /* empty a buffer, text included: an element left out must not read the previous one's text */
 static void buf_clear(Buf *b)
@@ -932,7 +987,7 @@ int xlsx_load(const char *path)
         free(z);
         return 0;
     }
-    parse_xml(wb, n, wb_start, noop_end, NULL, info);
+    parse_xml(wb, n, wb_start, wb_end, wb_chars, info);
     free(wb);
     Rels *rels = calloc(1, sizeof *rels);
     if (!rels) {
@@ -1041,6 +1096,8 @@ int xlsx_load(const char *path)
     for (int i = 0; i < ss.n; i++)
         free(ss.s[i]);
     free(ss.s);
+    for (int i = 0; i < info->nnames; i++)
+        load_name(info->names[i].name, info->names[i].ref);
     free(st);
     free(xf2style);
     free(info);
@@ -1503,7 +1560,28 @@ int xlsx_save(const char *path)
         free(vm.b);
         free(rl.b);
     }
-    buf_s(&wbx, "</sheets></workbook>");
+    buf_s(&wbx, "</sheets>");
+    if (B.nnames) {
+        buf_s(&wbx, "<definedNames>");
+        for (int i = 0; i < B.nnames; i++) {
+            const Name *nm = &B.names[i];
+            if (nm->sheet >= B.n) continue;
+            char sheet[80], c1[8], c2[8];
+            int k = 0;
+            for (const char *p = B.s[nm->sheet]->name; *p && k < 76; p++) {
+                sheet[k++] = *p;
+                if (*p == '\'') sheet[k++] = '\'';
+            }
+            sheet[k] = 0;
+            col_name(nm->c1, c1);
+            col_name(nm->c2, c2);
+            buf_f(&wbx, "<definedName name=\"%s\">'", nm->name);
+            buf_esc(&wbx, sheet, k);
+            buf_f(&wbx, "'!$%s$%d:$%s$%d</definedName>", c1, nm->r1 + 1, c2, nm->r2 + 1);
+        }
+        buf_s(&wbx, "</definedNames>");
+    }
+    buf_s(&wbx, "</workbook>");
     buf_f(
         &wbr,
         "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>",

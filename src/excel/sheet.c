@@ -822,6 +822,11 @@ static Val parse_primary_inner(Parser *p)
             return vbool(0);
         }
         p->p = e;
+        int k = target == p->sh ? name_find(id) : -1;
+        if (k >= 0 && B.names[k].sheet < B.n) {
+            const Name *nm = &B.names[k];
+            return range_val(nm->sheet, nm->r1, nm->c1, nm->r2, nm->c2);
+        }
         return verr("#NAME?");
     }
     p->err = 1;
@@ -1821,6 +1826,15 @@ static int shift_span(s16 *lo, s16 *hi, int at, int by)
     return *hi >= *lo;
 }
 
+static void shift_names(int sheet, int is_row, int at, int by)
+{
+    for (int i = B.nnames - 1; i >= 0; i--) {
+        Name *n = &B.names[i];
+        if (n->sheet == sheet && !shift_span(is_row ? &n->r1 : &n->c1, is_row ? &n->r2 : &n->c2, at, by))
+            name_remove(i);
+    }
+}
+
 static void shift_extras(Sheet *sh, int is_row, int at, int by)
 {
     int k = 0;
@@ -1852,6 +1866,7 @@ void sheet_insert(Sheet *sh, int is_row, int at)
     int si = 0;
     for (int i = 0; i < B.n; i++)
         if (B.s[i] == sh) si = i;
+    shift_names(si, is_row, at, 1);
     if (is_row) {
         for (int c = 0; c < MAXC; c++) {
             free(NULL);
@@ -1885,6 +1900,7 @@ void sheet_delete(Sheet *sh, int is_row, int at)
     int si = 0;
     for (int i = 0; i < B.n; i++)
         if (B.s[i] == sh) si = i;
+    shift_names(si, is_row, at, -1);
     if (is_row) {
         for (int c = 0; c < MAXC; c++)
             cell_free(sh->cells[at][c]);
@@ -1984,6 +2000,8 @@ typedef struct {
 struct BookSnap {
     SnapSheet *s;
     int n, active;
+    Name names[MAXNAMES];
+    int nnames;
 };
 
 BookSnap *book_snap(void)
@@ -1992,6 +2010,8 @@ BookSnap *book_snap(void)
     if (!b) return NULL;
     b->n = B.n;
     b->active = B.active;
+    memcpy(b->names, B.names, sizeof b->names);
+    b->nnames = B.nnames;
     b->s = calloc(B.n ? B.n : 1, sizeof(SnapSheet));
     if (!b->s) {
         free(b);
@@ -2071,6 +2091,8 @@ void book_snap_restore(BookSnap *b)
         }
     }
     B.active = b->active < B.n ? b->active : 0;
+    memcpy(B.names, b->names, sizeof B.names);
+    B.nnames = b->nnames;
     sheet_gen++;
     book_modified = 1;
 }
@@ -2085,4 +2107,62 @@ void book_snap_free(BookSnap *b)
     }
     free(b->s);
     free(b);
+}
+
+/* --------------------------------------------------------- names */
+int name_valid(const char *s)
+{
+    int n = (int)strlen(s), letters = 0, i = 0;
+    if (!n || n > 31 || (!isalpha((unsigned char)*s) && *s != '_')) return 0;
+    for (const char *p = s; *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '_' && *p != '.') return 0;
+    while (isalpha((unsigned char)s[i]))
+        i++, letters++;
+    int digits = i;
+    while (isdigit((unsigned char)s[i]))
+        i++;
+    if (letters <= 3 && i > digits && !s[i]) return 0; /* B12 */
+    return strcasecmp(s, "TRUE") && strcasecmp(s, "FALSE");
+}
+
+int name_find(const char *s)
+{
+    for (int i = 0; i < B.nnames; i++)
+        if (!strcasecmp(B.names[i].name, s)) return i;
+    return -1;
+}
+
+int name_set(const char *s, int sheet, int r1, int c1, int r2, int c2)
+{
+    int i = name_find(s);
+    if (!name_valid(s) || (i < 0 && B.nnames >= MAXNAMES)) return 0;
+    if (i < 0) i = B.nnames++;
+    Name *n = &B.names[i];
+    snprintf(n->name, sizeof n->name, "%s", s);
+    n->sheet = sheet, n->r1 = r1, n->c1 = c1, n->r2 = r2, n->c2 = c2;
+    return 1;
+}
+
+void name_remove(int i)
+{
+    if (i < 0 || i >= B.nnames) return;
+    memmove(&B.names[i], &B.names[i + 1], (--B.nnames - i) * sizeof B.names[0]);
+}
+
+void names_sheet_removed(int idx)
+{
+    for (int i = B.nnames - 1; i >= 0; i--)
+        if (B.names[i].sheet == idx)
+            name_remove(i);
+        else if (B.names[i].sheet > idx)
+            B.names[i].sheet--;
+}
+
+void names_sheets_swapped(int i, int j)
+{
+    for (int k = 0; k < B.nnames; k++)
+        if (B.names[k].sheet == i)
+            B.names[k].sheet = j;
+        else if (B.names[k].sheet == j)
+            B.names[k].sheet = i;
 }

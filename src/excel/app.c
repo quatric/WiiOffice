@@ -96,6 +96,10 @@ enum {
     CMD_FIND,
     CMD_REPLACE,
     CMD_GOTO,
+    CMD_NAMEMENU,
+    CMD_NAMEGO,
+    CMD_NAMEDEF,
+    CMD_NAMEDEL,
     CMD_HELP,
     CMD_AUTOFIT,
     CMD_PASTEVAL,
@@ -509,6 +513,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Enter", "Fill the selection"},
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter this column"},
+    {"Ctrl+F3", "Named ranges"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
     {"Ctrl+Shift+$", "Currency format"},
@@ -540,22 +545,69 @@ static const HelpRow help_rows[] = {
 };
 #define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
 
-static void go_to(const char *s)
+static void select_sheet(int i);
+
+static void go_range(int sheet, int r1, int c1, int r2, int c2)
 {
-    int r, c;
-    char t[16];
-    int n = 0;
-    for (; *s && n < 15; s++)
-        if (*s != ' ' && *s != '$') t[n++] = *s >= 'a' && *s <= 'z' ? *s - 32 : *s;
-    t[n] = 0;
-    if (ref_parse(t, &r, &c) != 0 || r < 0 || c < 0 || r >= MAXR || c >= MAXC) {
-        ui_toast("That is not a cell reference.");
-        return;
-    }
-    ar = sr = r;
-    ac = sc = c;
+    select_sheet(sheet);
+    sr = r1, sc = c1, ar = r2, ac = c2;
     sel_chart = -1;
     want_visible = 1;
+}
+
+/* a cell, a range like B2:C9, or a name; 0 when it is none of those */
+static int go_to_text(const char *s)
+{
+    int k = name_find(s);
+    if (k >= 0) {
+        const Name *n = &B.names[k];
+        if (n->sheet < B.n) go_range(n->sheet, n->r1, n->c1, n->r2, n->c2);
+        return 1;
+    }
+    char t[24], *second;
+    int n = 0, r1, c1, r2, c2;
+    for (; *s && n < 23; s++)
+        if (*s != ' ' && *s != '$') t[n++] = *s >= 'a' && *s <= 'z' ? *s - 32 : *s;
+    t[n] = 0;
+    second = strchr(t, ':');
+    if (second) *second++ = 0;
+    if (ref_parse(t, &r1, &c1) != 0 || r1 < 0 || c1 < 0 || r1 >= MAXR || c1 >= MAXC) return 0;
+    r2 = r1, c2 = c1;
+    if (second && (ref_parse(second, &r2, &c2) != 0 || r2 < 0 || c2 < 0 || r2 >= MAXR || c2 >= MAXC)) return 0;
+    go_range(B.active, r1, c1, r2, c2);
+    return 1;
+}
+
+static void go_to(const char *s)
+{
+    if (!go_to_text(s)) ui_toast("That is not a cell, a range or a name.");
+}
+
+/* the name box: go somewhere, or give the selection a new name */
+static void on_osk_namebox(const char *s)
+{
+    if (!*s || go_to_text(s)) return;
+    if (!name_valid(s)) {
+        ui_toast("A name starts with a letter, has no spaces and is not a cell like B12.");
+        return;
+    }
+    ckpt();
+    if (!name_set(s, B.active, rmin(), cmin(), rmax(), cmax())) {
+        ui_toast("This workbook has all the names it can hold.");
+        return;
+    }
+    book_touch();
+    ui_toast("Name added.");
+}
+
+/* the name that is exactly the selection, or -1 */
+static int name_of_selection(void)
+{
+    for (int i = 0; i < B.nnames; i++) {
+        const Name *n = &B.names[i];
+        if (n->sheet == B.active && n->r1 == rmin() && n->c1 == cmin() && n->r2 == rmax() && n->c2 == cmax()) return i;
+    }
+    return -1;
 }
 
 /* a column as wide as its longest text */
@@ -1078,6 +1130,7 @@ static void move_sheet(int by)
     Sheet *t = B.s[i];
     B.s[i] = B.s[j];
     B.s[j] = t;
+    names_sheets_swapped(i, j);
     sview[j] = sview[i];
     for (int k = 0; k < B.n; k++)
         for (int c = 0; c < B.s[k]->nchart; c++) {
@@ -1869,8 +1922,29 @@ static void do_cmd(int cmd, int arg)
     case CMD_REPLACE:
         ui_osk("Find what", "", 0, 63, on_osk_replace);
         break;
+    case CMD_NAMEMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Name the selection...", CMD_NAMEDEF, 0, 0xFFFFFFFF, 0);
+        if (name_of_selection() >= 0) ui_popup_add("Delete this name", CMD_NAMEDEL, 0, 0xFFFFFFFF, 0);
+        for (int i = 0; i < B.nnames && i < 12; i++)
+            ui_popup_add(B.names[i].name, CMD_NAMEGO, i, 0xFFFFFFFF, 0);
+        break;
+    case CMD_NAMEGO:
+        if (arg >= 0 && arg < B.nnames) go_to(B.names[arg].name);
+        break;
+    case CMD_NAMEDEF:
+        ui_osk("Name for the selected cells", "", 0, 31, on_osk_namebox);
+        break;
+    case CMD_NAMEDEL:
+        if (name_of_selection() >= 0) {
+            ckpt();
+            name_remove(name_of_selection());
+            book_touch();
+            ui_toast("Name deleted.");
+        }
+        break;
     case CMD_GOTO:
-        ui_osk("Go to cell", "", 0, 15, on_osk_goto);
+        ui_osk("Go to cell", "", 0, 31, on_osk_goto);
         break;
     case CMD_HELP:
         help_open = 1;
@@ -2079,6 +2153,7 @@ static void do_cmd(int cmd, int arg)
             }
             B.n--;
             B.s[B.n] = NULL;
+            names_sheet_removed(dead_idx);
             for (int s = 0; s < B.n; s++) {
                 Sheet *sh = B.s[s];
                 for (int k = sh->nchart - 1; k >= 0; k--) {
@@ -2318,6 +2393,11 @@ static void ribbon_draw(void)
         x += 4;
         x0 = x;
         if (ui_btn(x, y, 66, 52, "Goal Seek", 0, 11, 0, 1)) do_cmd(CMD_GOALSEEK, 0);
+        if (ui_btn(x + 74, y, 60, 52, "Names v", 0, 11, 0, 1)) {
+            px_ = x + 74;
+            py_ = y + 52;
+            do_cmd(CMD_NAMEMENU, 0);
+        }
         x += 70;
         ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
@@ -2919,6 +2999,8 @@ static void draw_formula_bar(void)
         ref_str(rmax(), cmax(), b);
         snprintf(nm, sizeof nm, "%s:%s", a, b);
     }
+    if (name_of_selection() >= 0) snprintf(nm, sizeof nm, "%.11s", B.names[name_of_selection()].name);
+    if (ui_btn(4, y + 2, 76, FB_H - 4, "", 0, 11, 0, 1) && !editing) ui_osk("Name or cell", "", 0, 31, on_osk_namebox);
     gfx_rect(4, y + 2, 76, FB_H - 4, C_WHITE);
     gfx_frame(4, y + 2, 76, FB_H - 4, RGB(190, 190, 190));
     gfx_text(0, 12, nm, 8, y + 15, C_TEXT);
@@ -3613,6 +3695,12 @@ static void handle_key(const input_key_event *ev)
             want_visible = 1;
             return;
         }
+    }
+    if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x3C) { /* Ctrl+F3: names */
+        px_ = 200;
+        py_ = 120;
+        do_cmd(CMD_NAMEMENU, 0);
+        return;
     }
     if ((ev->mods & INPUT_MOD_ALT) && ev->code == 0x51) { /* Alt+Down: filter this column */
         px_ = 200;

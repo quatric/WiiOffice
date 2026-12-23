@@ -92,9 +92,18 @@ typedef struct {
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */
 } Sheet;
 
+/* a range that formulas can call by a name */
+#define MAXNAMES 32
+typedef struct {
+    char name[32];
+    s16 sheet, r1, c1, r2, c2;
+} Name;
+
 typedef struct {
     Sheet *s[MAXSHEETS];
     int n, active;
+    Name names[MAXNAMES];
+    int nnames;
 } Book;
 
 extern Book B;
@@ -136,6 +145,13 @@ void sheet_extent(Sheet *sh);
 double date_serial_today(void);
 
 /* undo: sparse whole-book snapshots */
+int name_valid(const char *s); /* a letter or _ first, and not something that reads as a cell */
+int name_find(const char *s);  /* its index, or -1 */
+int name_set(const char *s, int sheet, int r1, int c1, int r2, int c2); /* adds or moves it; 0 when full or invalid */
+void name_remove(int i);
+void names_sheet_removed(int idx);
+void names_sheets_swapped(int i, int j);
+
 typedef struct BookSnap BookSnap;
 BookSnap *book_snap(void);
 void book_snap_restore(BookSnap *s); /* replaces the current book; the snapshot stays valid */
