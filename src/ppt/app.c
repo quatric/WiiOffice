@@ -154,6 +154,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
+    {"Shift+arrows, typing", "Select text, then copy, cut, paste"},
     {"Alt+Shift+D / T", "Type the date, the time"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
@@ -904,35 +905,13 @@ static int text_capable(const Obj *o)
     return o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC && o->type != OB_TABLE;
 }
 
-static void start_edit(int i)
-{
-    Obj *o = &CS()->o[i];
-    if (!text_capable(o)) return;
-    ckpt();
-    edit_obj = i;
-    sel = i;
-    if (!o->np) {
-        SPara base;
-        fmt_default_para(&base, o->ph);
-        if (o->type != OB_TEXT && !o->ph) {
-            base.color = 0xFFFFFF;
-            base.align = AL_C;
-        }
-        SPara *p = obj_add_para(o, "");
-        if (!p) {
-            edit_obj = -1;
-            return;
-        }
-        char *s = p->s;
-        *p = base;
-        p->s = s;
-    }
-    ep = o->np - 1;
-    eidx = strlen(o->p[ep].s);
-}
+/* text picked out with Shift: from `mark` to the caret, within one line of the box */
+static int mark = -1, mark_para, mark_obj;
+
 static void stop_edit(void)
 {
     edit_obj = -1;
+    mark = -1;
 }
 
 static SPara *epara(void)
@@ -984,8 +963,60 @@ static void change_case(void)
     want_thumb = 1;
 }
 
+static char *cut_text; /* what was copied out of a box */
+
+static void start_edit(int i)
+{
+    Obj *o = &CS()->o[i];
+    if (!text_capable(o)) return;
+    ckpt();
+    edit_obj = i;
+    sel = i;
+    mark = -1;
+    if (!o->np) {
+        SPara base;
+        fmt_default_para(&base, o->ph);
+        if (o->type != OB_TEXT && !o->ph) {
+            base.color = 0xFFFFFF;
+            base.align = AL_C;
+        }
+        SPara *p = obj_add_para(o, "");
+        if (!p) {
+            edit_obj = -1;
+            return;
+        }
+        char *s = p->s;
+        *p = base;
+        p->s = s;
+    }
+    ep = o->np - 1;
+    eidx = strlen(o->p[ep].s);
+}
+
+static int marked_text(int *from, int *to)
+{
+    if (edit_obj < 0 || mark < 0 || mark_obj != edit_obj || mark_para != ep) return 0;
+    int n = (int)strlen(CS()->o[edit_obj].p[ep].s), at = mark > n ? n : mark;
+    *from = at < eidx ? at : eidx;
+    *to = at < eidx ? eidx : at;
+    return *to > *from;
+}
+
+static int erase_marked(void)
+{
+    int from, to;
+    if (!marked_text(&from, &to)) return mark = -1, 0;
+    char *t = CS()->o[edit_obj].p[ep].s;
+    memmove(t + from, t + to, strlen(t + to) + 1);
+    eidx = from;
+    mark = -1;
+    deck_modified = 1;
+    return 1;
+}
+
 static void ins_str(const char *t)
 {
+    erase_marked(); /* what is picked out gives way */
     SPara *p = epara();
     int n = strlen(p->s), m = strlen(t);
     char *ns = realloc(p->s, n + m + 1);
@@ -1174,6 +1205,47 @@ static void edit_key(const input_key_event *ev)
         char s[2] = {ev->ch, 0};
         ins_str(s);
     }
+}
+
+/* the keys that pick text out, and those that act on what is picked; 1 when the key is used up */
+static int mark_key(const input_key_event *ev)
+{
+    int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
+    char *t = CS()->o[edit_obj].p[ep].s;
+    int n = (int)strlen(t), from, to;
+    int moves = ev->code == 0x50 || ev->code == 0x4F || ev->code == 0x4A || ev->code == 0x4D;
+    if (shift && moves) {
+        if (mark < 0 || mark_obj != edit_obj || mark_para != ep) mark = eidx, mark_obj = edit_obj, mark_para = ep;
+        if (ev->code == 0x50 && eidx > 0) eidx = ctrl ? word_left(t, eidx) : char_left(t, eidx);
+        if (ev->code == 0x4F && eidx < n) eidx = ctrl ? word_right(t, eidx) : char_right(t, eidx);
+        if (ev->code == 0x4A) eidx = 0;
+        if (ev->code == 0x4D) eidx = n;
+        return 1;
+    }
+    char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+    if (ctrl && c == 'a') {
+        mark = 0, mark_obj = edit_obj, mark_para = ep;
+        eidx = n;
+        return 1;
+    }
+    if (ctrl && (c == 'c' || c == 'x') && marked_text(&from, &to)) {
+        free(cut_text);
+        cut_text = strndup(t + from, to - from);
+        if (c == 'x') ckpt(), erase_marked();
+        return 1;
+    }
+    if (ctrl && c == 'v' && cut_text) {
+        ckpt();
+        ins_str(cut_text);
+        deck_modified = 1;
+        return 1;
+    }
+    if ((ev->code == 0x2A || ev->code == 0x4C) && erase_marked()) return 1;
+    if (ev->code == 0x28 || ev->code == 0x58)
+        erase_marked(); /* then the line breaks as usual */
+    else if (moves || ev->code == 0x52 || ev->code == 0x51 || ev->code == 0x29 || ev->code == 0x2A || ev->code == 0x4C)
+        mark = -1;
+    return 0;
 }
 
 static void on_osk_text(const char *t)
@@ -1856,6 +1928,8 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_COPY:
         if (o) {
+            free(cut_text);
+            cut_text = NULL;
             Obj *held = calloc(CS()->n, sizeof *held);
             if (!held) break;
             for (int i = 0; i < nclip; i++)
@@ -2381,6 +2455,16 @@ static void canvas_draw_and_point(void)
             gfx_text(0, px, t, tx, ty, RGB(140, 140, 140));
         }
     }
+    int from, to;
+    if (edit_obj >= 0 && edit_obj < s->n && s == CS() && marked_text(&from, &to)) {
+        const Obj *o = &s->o[edit_obj];
+        for (int i = from, next; i < to; i = next) {
+            float x0, y0, x1, y1, h;
+            next = char_right(o->p[ep].s, i);
+            if (obj_caret_pos(o, ep, i, &x0, &y0, &h) && obj_caret_pos(o, ep, next, &x1, &y1, &h) && y0 == y1)
+                gfx_rect(sx + (o->x + x0) * k, sy + (o->y + y0) * k, (x1 - x0) * k, h * k, COL(90, 150, 255, 110));
+        }
+    }
     if (edit_obj >= 0 && edit_obj < s->n) { /* caret on empty text still needs to show */
         Obj *o = &s->o[edit_obj];
         int empty = 1;
@@ -2389,7 +2473,7 @@ static void canvas_draw_and_point(void)
         if (empty && blink) {
             float cx, cy, ch;
             if (obj_caret_pos(o, ep, eidx, &cx, &cy, &ch))
-                gfx_rect(sx + cx * k, sy + cy * k, 1.5f, ch * k, RGB(0, 0, 0));
+                gfx_rect(sx + (o->x + cx) * k, sy + (o->y + cy) * k, 1.5f, ch * k, RGB(0, 0, 0));
         }
     }
     Obj *so = SO();
@@ -2446,6 +2530,7 @@ static void canvas_draw_and_point(void)
                     if (obj_hit_text(o, px - o->x, py - o->y, &pa, &ix)) {
                         ep = pa;
                         eidx = ix;
+                        mark = -1;
                     }
                 } else {
                     edit_obj = -1;
@@ -2709,6 +2794,7 @@ static void handle_key(const input_key_event *ev)
             return;
         }
     }
+    if (edit_obj >= 0 && mark_key(ev)) return;
     if (ev->code == 0x3C && (ev->mods & INPUT_MOD_SHIFT)) {
         change_case();
         return;
@@ -2884,6 +2970,7 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x28:
     case 0x58:
+    case 0x3B: /* F2 */
     case 0x3F:
         if (SO() && text_capable(SO())) start_edit(sel);
         return;
