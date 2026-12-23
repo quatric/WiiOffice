@@ -794,7 +794,7 @@ Pos view_to_pos(float x, float absy)
     Ln *l = &p->ln[li];
     float cx = PG.ml + l->cx0 + para_indent(p) + l->x;
     int idx = l->start;
-    for (; idx < l->end; idx++) {
+    for (; idx < l->end && idx < p->len; idx++) {
         if (p->t[idx] == '\n') break;
         float a = adv_at(p, idx, cx - PG.ml - l->cx0 - para_indent(p) - l->x) + ln_stretch(l, p->t[idx], idx);
         if (x < cx + a / 2) break;
@@ -805,7 +805,7 @@ Pos view_to_pos(float x, float absy)
         (!p->tbl || p->ln[li + 1].col == l->col))
         idx--;
     r.p = lo;
-    r.i = idx;
+    r.i = idx > p->len ? p->len : idx; /* the lines may be from before the last edit */
     return r;
 }
 
