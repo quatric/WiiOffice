@@ -138,6 +138,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+X / C / V", "Cut, copy, paste object"},
     {"Ctrl+D", "Duplicate object"},
     {"Ctrl+A / Shift+click", "Select all, or several"},
+    {"Drag a box", "Select what is inside"},
     {"Ctrl+M", "New slide"},
     {"Ctrl+Shift+D", "Duplicate slide"},
     {"Ctrl+Shift+C / V", "Copy, paste formatting"},
@@ -2114,7 +2115,7 @@ static void thumbs_draw(void)
 }
 
 /* canvas interaction */
-enum { D_NONE, D_MOVE, D_SIZE };
+enum { D_NONE, D_MOVE, D_SIZE, D_BOX };
 static int guide_x, guide_y; /* the dragged object is centred on the slide this way */
 static int drag, drag_h;
 static float d_mx, d_my, d_ox, d_oy, d_ow, d_oh;
@@ -2333,10 +2334,26 @@ static void canvas_draw_and_point(void)
                 group_clear();
                 sel = -1;
                 edit_obj = -1;
+                drag = D_BOX; /* drag over several things to select them */
+                d_mx = px;
+                d_my = py;
             }
         }
     }
-    if (drag) {
+    if (drag == D_BOX) {
+        float x1 = fminf(px, d_mx), y1 = fminf(py, d_my), x2 = fmaxf(px, d_mx), y2 = fmaxf(py, d_my);
+        if (ui.held) {
+            gfx_frame(sx + x1 * k, sy + y1 * k, (x2 - x1) * k + 1, (y2 - y1) * k + 1, RGB(80, 150, 240));
+        } else { /* take what lies wholly inside */
+            drag = D_NONE;
+            for (int i = 0; i < s->n; i++) {
+                float x, y, w, h;
+                ob_bounds(&s->o[i], &x, &y, &w, &h);
+                s->o[i].marked = x >= x1 && y >= y1 && x + w <= x2 && y + h <= y2;
+                if (s->o[i].marked && sel < 0) sel = i;
+            }
+        }
+    } else if (drag) {
         Obj *o = SO();
         if (!ui.held || !o)
             drag = D_NONE;
