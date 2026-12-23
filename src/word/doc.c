@@ -1415,7 +1415,16 @@ void ed_pic_scale(float k)
 
 void ed_autocorrect(void)
 {
-    static const char *fix[][2] = {{"teh", "the"},
+    static const char *fix[][2] = {{"(c)", "\u00a9"},
+                                   {"(r)", "\u00ae"},
+                                   {"(tm)", "\u2122"},
+                                   {"->", "\u2192"},
+                                   {"<-", "\u2190"},
+                                   {"--", "\u2014"},
+                                   {"1/2", "\u00bd"},
+                                   {"1/4", "\u00bc"},
+                                   {"3/4", "\u00be"},
+                                   {"teh", "the"},
                                    {"adn", "and"},
                                    {"recieve", "receive"},
                                    {"seperate", "separate"},

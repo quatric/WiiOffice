@@ -2365,9 +2365,15 @@ static void click_in_doc(void)
     if (ui_click && in) {
         Pos p = view_to_pos((mx - page_left()) / zoom, (my - view_y() - 10 + scroll_y) / zoom);
         int dbl = frame - last_click_frame < 25 && p.p == last_pos.p && abs(p.i - last_pos.i) <= 1;
+        static int clicks;
+        clicks = dbl ? clicks + 1 : 1;
         last_click_frame = frame;
         last_pos = p;
-        if (dbl) {
+        if (clicks > 2) { /* a third click takes the whole paragraph */
+            anchor = (Pos){p.p, 0};
+            caret = (Pos){p.p, D.p[p.p].len};
+            dragging = 0;
+        } else if (dbl) {
             Pos e;
             Pos s = word_bounds(p, &e);
             anchor = s;

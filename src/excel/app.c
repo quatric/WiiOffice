@@ -627,23 +627,28 @@ static int name_of_selection(void)
 }
 
 /* a column as wide as its longest text */
-static void autofit(void)
+static void autofit_cols(int from, int to)
 {
     Sheet *sh = SH();
     char t[600];
     ckpt();
-    for (int c = cmin(); c <= cmax() && c < MAXC; c++) {
+    for (int c = from; c <= to && c < MAXC; c++) {
         float w = 0;
         for (int r = 0; r <= sh->maxr; r++) {
             if (!sh->cells[r][c]) continue;
             cell_display(sh, r, c, t, sizeof t);
-            int bold = style_get(sh->cells[r][c]->style).flags & S_B;
-            float tw = gfx_text_w(FACE(0, bold ? 1 : 0, 0), 12, t) + 10;
+            CStyle st = style_get(sh->cells[r][c]->style);
+            int px = st.size ? (14 * st.size + 5) / 11 : 14; /* as cells are drawn */
+            float tw = gfx_text_w(FACE(0, st.flags & S_B ? 1 : 0, 0), px, t) + 10;
             if (tw > w) w = tw;
         }
         if (w > 0) sh->colw[c] = w < 30 ? 30 : w > 400 ? 400 : w;
     }
     book_touch();
+}
+static void autofit(void)
+{
+    autofit_cols(cmin(), cmax());
 }
 
 static void find_next(void)
@@ -3540,6 +3545,15 @@ static void grid_pointer(void)
                 if (x > gx0 + gw) break;
             }
             if (resize >= 0) {
+                static unsigned edge_frame;
+                static int edge_col = -1;
+                if (edge_col == resize && ui.frame - edge_frame < 25) { /* a second click fits it */
+                    edge_col = -1;
+                    autofit_cols(resize, resize);
+                    return;
+                }
+                edge_col = resize;
+                edge_frame = ui.frame;
                 drag = D_COLW;
                 drag_idx = resize;
                 ckpt();
