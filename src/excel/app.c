@@ -48,6 +48,7 @@ enum {
     CMD_ITALIC,
     CMD_UL,
     CMD_STRIKE,
+    CMD_CHARTVALUES,
     CMD_BORDERSET,
     CMD_TEXTSIZE,
     CMD_VALIGN,
@@ -2091,6 +2092,13 @@ static void do_cmd(int cmd, int arg)
     case CMD_FILLRIGHT:
         do_fill(0);
         break;
+    case CMD_CHARTVALUES:
+        if (sel_chart >= 0 && sel_chart < SH()->nchart) {
+            ckpt();
+            SH()->charts[sel_chart].values ^= 1;
+            book_touch();
+        }
+        break;
     case CMD_CHART:
         do_chart(arg);
         break;
@@ -2593,6 +2601,9 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Editing");
     } else if (cur_tab == TAB_INSERT) {
         x0 = x;
+        if (ui_btn(x + 216, y, 50, 56, "Values", 0, 11,
+                   sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].values, sel_chart >= 0))
+            do_cmd(CMD_CHARTVALUES, 0);
         static const char *more[3] = {"Bar", "Area", "Ring"};
         for (int i = 0; i < 3; i++)
             if (ui_btn(x + 170, y + i * 20, 44, 19, more[i], 0, 11, 0, 1)) do_cmd(CMD_CHART, 3 + i);
@@ -2613,7 +2624,7 @@ static void ribbon_draw(void)
             }
             gfx_text(0, 11, cn[i], ui_cx(0, 11, cn[i], bx, 54), y + 50, C_TEXT);
         }
-        x += 218;
+        x += 270;
         ui_group_label(x0, x - x0, "Charts");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2761,6 +2772,14 @@ static double nice_max(double v)
     return n * e;
 }
 
+/* a chart's number, centred over (cx, above) */
+static void chart_label(double v, float cx, float above)
+{
+    char t[24];
+    snprintf(t, sizeof t, v == floor(v) && fabs(v) < 1e9 ? "%.0f" : "%.4g", v);
+    gfx_text(0, 9, t, cx - gfx_text_w(0, 9, t) / 2, above - 2, RGB(30, 30, 30));
+}
+
 static void draw_chart(Chart *ch, float x, float y, float w, float h, int selected)
 {
     if (ch->sheet < 0 || ch->sheet >= B.n || !B.s[ch->sheet]) return;
@@ -2785,7 +2804,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
     if (tpx > 14) tpx = 14;
     gfx_text(0, tpx, title, x + (w - gfx_text_w(0, tpx, title)) / 2, y + tpx + 3, RGB(89, 89, 89));
     float lx = x + 6, ty = y + tpx + 10, lw = (nser > 1 || round) ? 70 : 0;
-    float px0 = x + 34, px1 = x + w - 8 - lw, py0 = ty + 4, py1 = y + h - 20;
+    float px0 = x + 34, px1 = x + w - 8 - lw, py0 = ty + (ch->values ? 13 : 4), py1 = y + h - 20;
     double mx = 0, mn = 0;
     for (int s = 0; s < nser; s++)
         for (int i = 0; i < nrows; i++) {
@@ -2837,6 +2856,16 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
             }
             gfx_poly(hole, n / 2, RGB(255, 255, 255));
         }
+        if (ch->values) {
+            double at = -M_PI / 2;
+            for (int i = 0; i < nrows; i++) {
+                Val v = cell_value(sh, dr1 + i, first);
+                if (v.t != V_NUM || v.n <= 0) continue;
+                double span = v.n / tot * 2 * M_PI, mid = at + span / 2;
+                chart_label(v.n, cx + cosf(mid) * rad * 0.77f, cy + sinf(mid) * rad * 0.77f + 6);
+                at += span;
+            }
+        }
         for (int i = 0; i < nrows && i < 8; i++) {
             char t[40];
             if (ncols > 1)
@@ -2875,6 +2904,9 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
                 float bh = slot * 0.7f / nser;
                 gfx_rect(bx0, py0 + slot * i + slot * 0.15f + bh * s, (float)(v.n / top) * (px1 - bx0), bh,
                          series_col[s % 6]);
+                if (ch->values)
+                    chart_label(v.n, bx0 + (float)(v.n / top) * (px1 - bx0) + 12,
+                                py0 + slot * i + slot * 0.15f + bh * s + bh / 2 + 6);
             }
         }
         gfx_line(bx0, py0, bx0, py1, RGB(166, 166, 166));
@@ -2912,6 +2944,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
                     gfx_rect(bx, py1 - hh, bw, hh, series_col[s % 6]);
                 else
                     gfx_rect(bx, py1, bw, -hh, series_col[s % 6]);
+                if (ch->values) chart_label(v.n, bx + bw / 2, hh >= 0 ? py1 - hh : py1);
             } else {
                 float cx = px0 + slot * i + slot / 2, cy = py1 - hh;
                 if (ch->type == 4 && has_prev) { /* area: fill down to the axis */
@@ -2923,6 +2956,7 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
                     gfx_line(lastx, lasty + 1, cx, cy + 1, series_col[s % 6]);
                 }
                 gfx_rect(cx - 2, cy - 2, 5, 5, series_col[s % 6]);
+                if (ch->values) chart_label(v.n, cx, cy - 3);
                 lastx = cx;
                 lasty = cy;
                 has_prev = 1;

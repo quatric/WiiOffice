@@ -64,6 +64,7 @@ typedef struct {
                      /* a number centred at the foot of every page */
     u32 bg;          /* page colour 0xRRGGBB with the top byte set; 0 is white */
     int border;      /* a box around every page */
+    char footer[80]; /* text centred at the foot of every page */
 } Page;
 
 #define PAGE_GAP  14.0f
@@ -130,6 +131,7 @@ void ed_cut(void);
 void ed_paste(void);
 void ed_set_pagenum(int on);
 void ed_set_header(const char *s);
+void ed_set_footer(const char *s);
 
 #define MAXPICS   24
 

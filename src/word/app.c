@@ -116,6 +116,7 @@ enum {
     CMD_PICTURE,
     CMD_PICSIZE,
     CMD_HEADER,
+    CMD_FOOTER,
     CMD_AUTOCORR,
     CMD_TABLEMENU,
     CMD_LINESP,
@@ -1118,6 +1119,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_HEADER:
         osk_open(7, "Header text", PG.header, 0);
         break;
+    case CMD_FOOTER:
+        osk_open(9, "Footer text", PG.footer, 0);
+        break;
     case CMD_AUTOCORR:
         autocorrect = !autocorrect;
         set_toast(autocorrect ? "AutoCorrect on" : "AutoCorrect off");
@@ -1349,7 +1353,8 @@ static void ribbon_draw(void)
             py_ = TITLE_H + TAB_H + 2;
             do_cmd(CMD_SHADEMENU, 0);
         }
-        x += 364;
+        if (btn(x + 364, y, 60, 56, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
+        x += 428;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
@@ -1697,6 +1702,11 @@ static void doc_draw(void)
             int px = (int)(11 * zoom + 0.5f);
             gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,
                      RGB(89, 89, 89));
+        }
+        if (PG.footer[0]) {
+            int px = (int)(11 * zoom + 0.5f);
+            gfx_text(0, px, PG.footer, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.footer) / 2,
+                     top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom, RGB(89, 89, 89));
         }
         if (PG.pagenum) {
             char num[8];
@@ -2570,6 +2580,9 @@ int main(int argc, char **argv)
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
                         }
+                    } else if (osk_purpose == 9) {
+                        ck(0);
+                        ed_set_footer(buf);
                     } else if (osk_purpose == 7) {
                         ck(0);
                         ed_set_header(buf);

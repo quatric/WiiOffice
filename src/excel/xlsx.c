@@ -689,6 +689,7 @@ static void sx_chars(void *ud, const char *t, int n)
 
 /* ================================================================ charts */
 typedef struct {
+    int values;
     int type;
     char refs[12][96];
     int nrefs;
@@ -715,7 +716,10 @@ static void cx_start(void *ud, const char *el, const char **a)
         c->type = 4;
     else if (!strcmp(l, "doughnutChart"))
         c->type = 5;
-    else if (!strcmp(l, "barDir")) {
+    else if (!strcmp(l, "showVal")) {
+        const char *v = attr(a, "val");
+        if (!v || !strcmp(v, "1") || !strcmp(v, "true")) c->values = 1;
+    } else if (!strcmp(l, "barDir")) {
         for (int i = 0; a[i]; i += 2)
             if (!strcmp(a[i], "val") && !strcmp(a[i + 1], "bar")) c->type = 3;
     } else if (!strcmp(l, "f")) {
@@ -946,6 +950,7 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
         Chart *ch = &sh->charts[sh->nchart++];
         memset(ch, 0, sizeof *ch);
         ch->type = c.type;
+        ch->values = c.values;
         ch->sheet = sheet;
         ch->r1 = r1;
         ch->c1 = c1;
@@ -1238,6 +1243,9 @@ static void write_chart(Buf *b, Chart *ch)
         buf_f(b, ":$%s$%d</c:f></c:numRef></c:val></c:ser>", cn, ch->r2 + 1);
         if (round) break;
     }
+    if (ch->values)
+        buf_s(b, "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/>"
+                 "<c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/></c:dLbls>");
     if (ch->type == 1) buf_s(b, "<c:marker val=\"1\"/>");
     if (ch->type == 5) buf_s(b, "<c:holeSize val=\"55\"/>");
     if (!round) buf_s(b, "<c:axId val=\"111\"/><c:axId val=\"222\"/>");

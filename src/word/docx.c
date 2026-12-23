@@ -480,6 +480,33 @@ static void take_note(int id)
     }
 }
 
+/* the text of every run in a header or footer part */
+static void part_text(const char *xml, char *out, int cap)
+{
+    static const struct {
+        const char *name;
+        char c;
+    } ent[5] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+    int len = 0;
+    for (const char *c = strstr(xml, "<w:t"); c; c = strstr(c, "<w:t")) {
+        c += 4;
+        if (*c != '>' && *c != ' ') continue;
+        c = strchr(c, '>');
+        if (!c) break;
+        if (c[-1] == '/') continue;
+        for (c++; *c && *c != '<' && len < cap - 1;) {
+            int k = 0;
+            while (k < 5 && strncmp(c, ent[k].name, strlen(ent[k].name)))
+                k++;
+            if (k < 5)
+                out[len++] = ent[k].c, c += strlen(ent[k].name);
+            else
+                out[len++] = *c++;
+        }
+    }
+    out[len] = 0;
+}
+
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
@@ -837,36 +864,33 @@ int docx_load(const char *path)
             *e = 0;
             PG.pagenum = 0;
             PG.header[0] = 0;
+            PG.footer[0] = 0;
             if (strstr(sect, "headerReference")) {
                 long hn = 0;
                 u8 *hx = zip_extract(z, zn, "word/header1.xml", &hn);
-                if (hx) { /* the text of its runs */
-                    int len = 0;
-                    for (char *c = strstr((char *)hx, "<w:t"); c; c = strstr(c, "<w:t")) {
-                        c += 4;
-                        if (*c != '>' && *c != ' ') continue;
-                        c = strchr(c, '>');
-                        if (!c) break;
-                        for (c++; *c && *c != '<' && len < (int)sizeof PG.header - 1;) {
-                            if (!strncmp(c, "&amp;", 5))
-                                PG.header[len++] = '&', c += 5;
-                            else if (!strncmp(c, "&lt;", 4))
-                                PG.header[len++] = '<', c += 4;
-                            else if (!strncmp(c, "&gt;", 4))
-                                PG.header[len++] = '>', c += 4;
-                            else
-                                PG.header[len++] = *c++;
-                        }
-                    }
-                    PG.header[len] = 0;
-                    free(hx);
-                }
+                if (hx) part_text((char *)hx, PG.header, sizeof PG.header);
+                free(hx);
             }
             if (strstr(sect, "footerReference")) {
                 long fn = 0;
                 u8 *ft = zip_extract(z, zn, "word/footer1.xml", &fn);
-                for (long i = 0; ft && i + 4 <= fn; i++)
-                    if (!memcmp(ft + i, "PAGE", 4)) PG.pagenum = 1;
+                if (ft) {
+                    if (strstr((char *)ft, "PAGE")) PG.pagenum = 1;
+                    /* a field's last result is not the footer's own words */
+                    for (char *c = strstr((char *)ft, "<w:fldSimple"); c; c = strstr(c, "<w:fldSimple")) {
+                        char *e = strstr(c, "</w:fldSimple>");
+                        if (!e) break;
+                        memset(c, ' ', e - c);
+                        c = e;
+                    }
+                    for (char *c = strstr((char *)ft, "\"separate\""); c; c = strstr(c, "\"separate\"")) {
+                        char *e = strstr(c, "\"end\"");
+                        if (!e) break;
+                        memset(c, ' ', e - c);
+                        c = e;
+                    }
+                    part_text((char *)ft, PG.footer, sizeof PG.footer);
+                }
                 free(ft);
             }
 
@@ -1140,8 +1164,8 @@ int docx_save(const char *path)
         t, sizeof t,
         "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/>",
         PG.header[0] ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
-        PG.pagenum ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20), (int)(PG.h * 20),
-        (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
+        PG.pagenum || PG.footer[0] ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20),
+        (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
     buf_s(&doc, t);
     if (PG.border) {
         buf_s(&doc, "<w:pgBorders w:offsetFrom=\"page\">");
@@ -1187,12 +1211,21 @@ int docx_save(const char *path)
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
         "<w:displayBackgroundShape/></w:settings>";
-    static const char footer[] =
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
-        "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
-        "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"
-        "</w:ftr>";
-    Buf dr = {0}, hd = {0};
+    Buf dr = {0}, hd = {0}, ftr = {0};
+    buf_s(&ftr, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
+    if (PG.footer[0]) {
+        buf_s(&ftr, "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">");
+        buf_esc(&ftr, PG.footer, strlen(PG.footer));
+        buf_s(&ftr, "</w:t></w:r></w:p>");
+    }
+    if (PG.pagenum)
+        buf_s(&ftr,
+              "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r>"
+              "</w:fldSimple></w:p>");
+    else if (!PG.footer[0])
+        buf_s(&ftr, "<w:p/>");
+    buf_s(&ftr, "</w:ftr>");
     buf_s(&dr, drels0);
     for (int i = 0; i < doc_npics; i++) {
         snprintf(
@@ -1253,8 +1286,8 @@ int docx_save(const char *path)
              zip_add(&out, ents, &ne, "word/document.xml", doc.b, doc.n) &&
              zip_add(&out, ents, &ne, "word/_rels/document.xml.rels", dr.b, dr.n) &&
              zip_add(&out, ents, &ne, "word/styles.xml", styles, sizeof styles - 1) &&
-             zip_add(&out, ents, &ne, "word/numbering.xml", num.b, num.n) &&
-             zip_add(&out, ents, &ne, "word/footer1.xml", footer, sizeof footer - 1) &&
+             zip_add(&out, ents, &ne, "word/numbering.xml", num.b, num.n) && !ftr.bad &&
+             zip_add(&out, ents, &ne, "word/footer1.xml", ftr.b, ftr.n) &&
              (buf_s(&notes_xml, "</w:comments>"), !notes_xml.bad) &&
              zip_add(&out, ents, &ne, "word/comments.xml", notes_xml.b, notes_xml.n) &&
              zip_add(&out, ents, &ne, "word/settings.xml", settings, sizeof settings - 1) &&
@@ -1270,6 +1303,7 @@ int docx_save(const char *path)
     ok = ok && file_save(path, out.b, out.n);
     free(dr.b);
     free(hd.b);
+    free(ftr.b);
     free(doc.b);
     free(num.b);
     free(out.b);

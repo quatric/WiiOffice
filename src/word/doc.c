@@ -1368,6 +1368,12 @@ void ed_set_header(const char *s)
     doc_modified = 1;
 }
 
+void ed_set_footer(const char *s)
+{
+    snprintf(PG.footer, sizeof PG.footer, "%s", s);
+    doc_modified = 1;
+}
+
 /* pictures and lists go under a table the caret is in, not inside it */
 static void leave_table(void)
 {
