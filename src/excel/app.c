@@ -131,6 +131,8 @@ enum {
     CMD_HELP,
     CMD_AUTOFIT,
     CMD_PASTEVAL,
+    CMD_PASTEMENU,
+    CMD_PASTEOP,
     CMD_PASTEFMT,
     CMD_SHEETSTEP,
     CMD_SELCOL,
@@ -627,6 +629,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Shift+V", "Paste values"},
+    {"Ctrl+Alt+V", "Paste special"},
     {"Ctrl+Shift+F", "Paste formatting"},
     {"Ctrl+Shift+T", "Paste transposed"},
     {"Ctrl+A", "Select all"},
@@ -2940,6 +2943,49 @@ static const char *func_names[] = {"SUM",         "AVERAGE",   "COUNT",   "MAX",
 
 
 static char csv_names[12][64]; /* the .csv files offered for importing */
+/* add, subtract, multiply or divide the copied numbers into the selected cells; a smaller copy repeats over a larger
+   selection. A formula keeps being one, with the number worked onto it; text is left alone */
+static void paste_op(int op)
+{
+    static const char sign[4] = {'+', '-', '*', '/'};
+    if (!clip.valid) {
+        ui_toast("Copy some numbers first.");
+        return;
+    }
+    Sheet *sh = SH();
+    int h = rmax() - rmin() + 1, w = cmax() - cmin() + 1;
+    if (h < clip.nr) h = clip.nr;
+    if (w < clip.nc) w = clip.nc;
+    ckpt();
+    for (int i = 0; i < h && rmin() + i < MAXR; i++)
+        for (int j = 0; j < w && cmin() + j < MAXC; j++) {
+            const Cell *s = &clip.c[(i % clip.nr) * clip.nc + j % clip.nc];
+            double v;
+            if (s->isf && s->vt == V_NUM)
+                v = s->vn;
+            else if (!s->isf && s->type == V_NUM)
+                v = s->num;
+            else
+                continue;
+            int r = rmin() + i, c = cmin() + j;
+            const Cell *d = sheet_cell(sh, r, c, 0);
+            char t[700];
+            if (d && d->isf && d->text)
+                snprintf(t, sizeof t, "=(%s)%c(%.15g)", d->text, sign[op], v);
+            else if (d && d->type == V_STR)
+                continue;
+            else {
+                double x = d && d->type == V_NUM ? d->num : 0;
+                if (op == 3 && v == 0)
+                    snprintf(t, sizeof t, "=%.15g/0", x); /* shows the error it is */
+                else
+                    snprintf(t, sizeof t, "%.15g", op == 0 ? x + v : op == 1 ? x - v : op == 2 ? x * v : x / v);
+            }
+            sheet_set_input(sh, r, c, t);
+        }
+    book_touch();
+}
+
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -3260,6 +3306,19 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_PASTEFMT:
         paste_format();
+        break;
+    case CMD_PASTEMENU: {
+        static const char *const ops[4] = {"Add", "Subtract", "Multiply", "Divide"};
+        ui_popup_open(px_, py_);
+        ui_popup_add("Values", CMD_PASTEVAL, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Formatting", CMD_PASTEFMT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Transposed", CMD_TRANSPOSE, 0, 0xFFFFFFFF, 0);
+        for (int i = 0; i < 4; i++)
+            ui_popup_add(ops[i], CMD_PASTEOP, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_PASTEOP:
+        paste_op(arg);
         break;
     case CMD_PASTEVAL:
         if (clip.valid) { /* the numbers and text, without their formulas */
@@ -3916,7 +3975,11 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 19, 118, 18, "Remove Duplicates", 0, 10, 0, 1)) do_cmd(CMD_DEDUPE, 0);
         if (ui_btn(x + 119, y, 42, 25, "Split", 0, 11, 0, 1)) do_cmd(CMD_SPLIT, 0);
         if (ui_btn(x + 119, y + 27, 42, 25, "List", 0, 11, list_at(SH(), ar, ac) != NULL, 1)) do_cmd(CMD_LIST, 0);
-        if (ui_btn(x, y + 38, 118, 18, "Paste Transposed", 0, 10, 0, 1)) do_cmd(CMD_TRANSPOSE, 0);
+        if (ui_btn(x, y + 38, 118, 18, "Paste Special v", 0, 10, 0, 1)) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_PASTEMENU, 0);
+        }
         x += 165;
         ui_group_label(x0, x - x0, "Data Tools");
         ui_vsep(x, y, 62);
@@ -5419,6 +5482,12 @@ static void handle_key(const input_key_event *ev)
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
+        if (c == 'v' && (ev->mods & INPUT_MOD_ALT)) { /* paste special, by the active cell */
+            px_ = gfx_w() / 2 - 60;
+            py_ = TITLE_H + TAB_H + 40;
+            do_cmd(CMD_PASTEMENU, 0);
+            return;
+        }
         if (shift && (c == 'f' || c == 't' || c == 'v' || c == 'l' || c == 'e' || c == 'r' || c == 'w')) {
             if (c == 'f')
                 do_cmd(CMD_PASTEFMT, 0);
