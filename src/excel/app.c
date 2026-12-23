@@ -2211,15 +2211,17 @@ static void on_osk_csv(const char *t)
 }
 
 /* ------------------------------------------------------------ editing */
-static void commit_input(const char *txt)
+/* 0 when the cell refuses the entry */
+static int commit_input(const char *txt)
 {
     const PickList *pl = list_at(SH(), ar, ac);
     if (pl && !list_allows(SH(), pl, txt)) {
         refused(pl);
-        return;
+        return 0;
     }
     ckpt();
     sheet_set_input(SH(), ar, ac, txt);
+    return 1;
 }
 /* The editors hold 500 characters. Opening a longer cell in one would cut it, so it is left alone. */
 static int cell_too_long(int r, int c)
@@ -2323,15 +2325,16 @@ static void end_edit(int commit, int dr, int dc)
     editing = 0;
     if (commit) {
         if (rest) snprintf(ebuf, sizeof ebuf, "%s", rest - strlen(ebuf)); /* with its capitals */
-        commit_input(ebuf);
-        if (ebuf[0] != '=' && strchr(ebuf, '\n')) show_breaks(ebuf);
+        if (!commit_input(ebuf))
+            dr = dc = 0; /* stay, to try again */
+        else if (ebuf[0] != '=' && strchr(ebuf, '\n'))
+            show_breaks(ebuf);
     }
     move_active(dr, dc, 0);
 }
 static void on_osk_cell(const char *t)
 {
-    commit_input(t);
-    move_active(1, 0, 0);
+    if (commit_input(t)) move_active(1, 0, 0);
 }
 
 static void apply_style(void (*fn)(CStyle *, int), int arg, int toggle_flag)
