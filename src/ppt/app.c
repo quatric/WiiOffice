@@ -2954,6 +2954,33 @@ static int hit_obj(float px, float py, float k)
     return -1;
 }
 
+/* a selected group is resized by the handles of the box round all of it */
+#define GROUP_SIZE_MAX 64
+static struct {
+    int i;
+    float x, y, w, h;
+} sizing[GROUP_SIZE_MAX]; /* its members as they were when the drag began */
+static int nsizing;
+
+static int group_box(Obj *box)
+{
+    const Obj *o = SO();
+    if (!o || !o->grp || edit_obj >= 0 || !grouped()) return 0;
+    float l = 1e9f, t = 1e9f, r = -1e9f, b = -1e9f;
+    int members = 0;
+    for (int i = 0; i < CS()->n; i++) {
+        const Obj *q = &CS()->o[i];
+        if (q->grp != o->grp) continue;
+        members++;
+        l = fminf(l, fminf(q->x, q->x + q->w));
+        t = fminf(t, fminf(q->y, q->y + q->h));
+        r = fmaxf(r, fmaxf(q->x, q->x + q->w));
+        b = fmaxf(b, fmaxf(q->y, q->y + q->h));
+    }
+    *box = (Obj){.type = OB_RECT, .x = l, .y = t, .w = r - l, .h = b - t};
+    return members > 1;
+}
+
 static void handles(const Obj *o, float hx[8], float hy[8], int *n)
 {
     if (o->type == OB_LINE || o->type == OB_ARROW) {
@@ -3089,7 +3116,12 @@ static void canvas_draw_and_point(void)
         if (so->type != OB_LINE && so->type != OB_ARROW) {
             gfx_frame(sx + x * k - 1, sy + y * k - 1, w * k + 2, h * k + 2, c);
         }
-        handles(so, hx, hy, &nh);
+        Obj box;
+        if (group_box(&box)) {
+            gfx_frame(sx + box.x * k - 3, sy + box.y * k - 3, box.w * k + 6, box.h * k + 6, c);
+            handles(&box, hx, hy, &nh);
+        } else
+            handles(so, hx, hy, &nh);
         for (int i = 0; i < nh; i++) {
             gfx_rect(sx + hx[i] * k - 4, sy + hy[i] * k - 4, 8, 8, C_WHITE);
             gfx_frame(sx + hx[i] * k - 4, sy + hy[i] * k - 4, 8, 8, c);
@@ -3114,6 +3146,19 @@ static void canvas_draw_and_point(void)
             d_oy = so->y;
             d_ow = so->w;
             d_oh = so->h;
+            Obj box;
+            nsizing = 0;
+            if (group_box(&box)) {
+                d_ox = box.x, d_oy = box.y, d_ow = box.w, d_oh = box.h;
+                for (int i = 0; i < CS()->n && nsizing < GROUP_SIZE_MAX; i++) {
+                    const Obj *q = &CS()->o[i];
+                    if (q->grp != so->grp) continue;
+                    sizing[nsizing].i = i;
+                    sizing[nsizing].x = q->x, sizing[nsizing].y = q->y;
+                    sizing[nsizing].w = q->w, sizing[nsizing].h = q->h;
+                    nsizing++;
+                }
+            }
         } else {
             int i = hit_obj(px, py, k);
             int dbl = i >= 0 && i == last_click_obj && ui.frame - last_click_frame < 25;
@@ -3270,6 +3315,8 @@ static void canvas_draw_and_point(void)
             group_move(o->x - was_x, o->y - was_y);
             deck_modified = 1;
         } else if (drag == D_SIZE) {
+            Obj whole = {.type = OB_RECT, .x = d_ox, .y = d_oy, .w = d_ow, .h = d_oh};
+            if (nsizing) o = &whole; /* a group: size its box, then fit the members into it */
             if (o->type == OB_LINE || o->type == OB_ARROW) {
                 if (drag_h == 1) {
                     o->w = floorf(px - o->x + 0.5f);
@@ -3333,6 +3380,14 @@ static void canvas_draw_and_point(void)
                 o->y = y;
                 o->w = x2 - x;
                 o->h = y2 - y;
+            }
+            float kx = nsizing && d_ow > 0.5f ? whole.w / d_ow : 1, ky = nsizing && d_oh > 0.5f ? whole.h / d_oh : 1;
+            for (int i = 0; i < nsizing; i++) {
+                Obj *q = &CS()->o[sizing[i].i];
+                q->x = whole.x + (sizing[i].x - d_ox) * kx;
+                q->y = whole.y + (sizing[i].y - d_oy) * ky;
+                q->w = sizing[i].w * kx;
+                q->h = sizing[i].h * ky;
             }
             deck_modified = 1;
         }
