@@ -91,6 +91,7 @@ enum {
     CMD_DELMENU,
     CMD_DELBLANK,
     CMD_TRIM,
+    CMD_SPILL,
     CMD_SUBTOTAL,
     CMD_AUTOSUM,
     CMD_AUTOMENU,
@@ -3398,6 +3399,22 @@ static void do_cmd(int cmd, int arg)
         ui_toast(msg);
         break;
     }
+    case CMD_SPILL: { /* a list formula's results, out into the cells beside it */
+        static char msg[64];
+        int n = sheet_spill(SH(), ar, ac, 0);
+        if (n > 0) {
+            ckpt();
+            sheet_spill(SH(), ar, ac, 1);
+            book_touch();
+            snprintf(msg, sizeof msg, "Spilled into %d cells.", n);
+        } else
+            snprintf(msg, sizeof msg, "%s",
+                     n == -1   ? "Clear the cells below and to the right first."
+                     : n == -2 ? "That result is too long to spill."
+                               : "Pick a formula that makes a list, like =SEQUENCE(5).");
+        ui_toast(msg);
+        break;
+    }
     case CMD_TRIM: { /* in the selection, or the whole sheet from a single cell */
         int one = rmin() == rmax() && cmin() == cmax();
         int r1 = one ? 0 : rmin(), r2 = one ? MAXR - 1 : rmax(), c1 = one ? 0 : cmin(), c2 = one ? MAXC - 1 : cmax();
@@ -4308,7 +4325,8 @@ static void ribbon_draw(void)
             py_ = y + 52;
             do_cmd(CMD_NAMEMENU, 0);
         }
-        x += 70;
+        if (ui_btn(x + 138, y, 56, 52, "Spill Out", 0, 11, 0, 1)) do_cmd(CMD_SPILL, 0);
+        x += 198;
         ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
         x0 = x;

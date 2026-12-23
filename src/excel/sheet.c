@@ -2300,6 +2300,38 @@ int formula_makes_lists(Sheet *sh, const char *f)
     return list_made;
 }
 
+int sheet_spill(Sheet *sh, int r, int c, int apply)
+{
+    const Cell *x = sheet_cell(sh, r, c, 0);
+    if (!x || !x->isf || !x->text) return 0;
+    char f[480], cell[512];
+    if (strlen(x->text) >= sizeof f) return -2;
+    snprintf(f, sizeof f, "%s", x->text);
+    Parser p = {f, sh, 0, 0};
+    int sp = rng_sp, held = arr_row, rows = 0, cols = 0;
+    Val v = parse_cmp(&p);
+    skip_ws(&p);
+    if (!p.err && !*p.p && v.t == V_RANGE) shape_of(v, &rows, &cols);
+    rng_sp = sp;
+    arr_row = held;
+    if (rows * cols < 2) return 0;
+    if (r + rows > MAXR || c + cols > MAXC || rows * cols > 500) return -2;
+    for (int i = 0; i < rows; i++)
+        for (int j = 0; j < cols; j++) {
+            const Cell *to = sheet_cell(sh, r + i, c + j, 0);
+            if ((i || j) && to && (to->isf || to->type != V_EMPTY)) return -1;
+        }
+    for (int i = 0; apply && i < rows; i++)
+        for (int j = 0; j < cols; j++) {
+            if (cols == 1)
+                snprintf(cell, sizeof cell, "=INDEX(%s,%d)", f, i + 1);
+            else
+                snprintf(cell, sizeof cell, "=INDEX(%s,%d,%d)", f, i + 1, j + 1);
+            sheet_set_input(sh, r + i, c + j, cell);
+        }
+    return rows * cols;
+}
+
 Val cell_value(Sheet *sh, int r, int c)
 {
     Val v;
