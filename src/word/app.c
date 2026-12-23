@@ -2109,6 +2109,13 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                      : f.color ? ((f.color << 8) | 255)
                                : RGB(0, 0, 0));
         if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
+        if (f.flags & F_DSTRIKE) {
+            gfx_rect(pen, base - pt * zoom * 0.3f - 1, adv * zoom, 1, RGB(0, 0, 0));
+            gfx_rect(pen, base - pt * zoom * 0.3f + 1, adv * zoom, 1, RGB(0, 0, 0));
+        }
+        if (f.flags & F_HIDDEN)
+            for (float dx = 0; dx < adv * zoom; dx += 3)
+                gfx_rect(pen + dx, base + 2, 1, 1, RGB(90, 90, 90));
         if (show_marks) {
             u32 grey = RGB(70, 110, 190);
             if (cp == ' ') gfx_rect(pen + adv * zoom / 2 - 1, base - pt * zoom * 0.28f, 2, 2, grey);

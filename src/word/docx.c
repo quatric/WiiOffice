@@ -736,6 +736,16 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->rf.flags |= F_S;
             else
                 s->rf.flags &= ~F_S;
+        } else if (!strcmp(el, "w:dstrike")) {
+            if (onoff(a))
+                s->rf.flags |= F_DSTRIKE;
+            else
+                s->rf.flags &= ~F_DSTRIKE;
+        } else if (!strcmp(el, "w:vanish")) {
+            if (onoff(a))
+                s->rf.flags |= F_HIDDEN;
+            else
+                s->rf.flags &= ~F_HIDDEN;
         } else if (!strcmp(el, "w:smallCaps")) {
             if (onoff(a))
                 s->rf.flags |= F_SMALL;
@@ -1154,6 +1164,8 @@ static void put_rpr(Buf *b, Fmt f)
     if (f.flags & F_CAPS) buf_s(b, "<w:caps/>");
     if (f.flags & F_SMALL) buf_s(b, "<w:smallCaps/>");
     if (f.flags & F_S) buf_s(b, "<w:strike/>");
+    if (f.flags & F_DSTRIKE) buf_s(b, "<w:dstrike/>");
+    if (f.flags & F_HIDDEN) buf_s(b, "<w:vanish/>");
     if (f.flags & F_DBLU)
         buf_s(b, "<w:u w:val=\"double\"/>");
     else if (f.flags & F_U)

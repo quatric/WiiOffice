@@ -21,7 +21,9 @@ enum {
     F_SUB = 64,
     F_CAPS = 128,
     F_SMALL = 256,
-    F_DBLU = 512 /* two lines under it */
+    F_DBLU = 512 /* two lines under it */,
+    F_DSTRIKE = 1024,
+    F_HIDDEN = 2048 /* a file hides it: shown here with dots under it, left off the PDF */
 };
 float char_pt(u32 c, Fmt f); /* fmt_pt, smaller for a letter that small capitals raise */
 

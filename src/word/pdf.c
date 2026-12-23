@@ -45,6 +45,11 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             pdfw_words(o, run, n, face, pt, rx, ry, ink);
             n = 0;
         }
+        if (f.flags & F_HIDDEN) { /* its room stays, its words do not go out */
+            if (n) pdfw_words(o, run, n, face, pt, rx, ry, ink);
+            n = 0;
+            continue;
+        }
         if ((f.flags & F_HL) && cp != '\n') pdfw_box(o, x, top, adv, l->h, hl_colors[f.hl < HL_COUNT ? f.hl : 0]);
         if (((f.flags & F_U) || f.link) && cp != '\n') pdfw_box(o, x, base + 1.5f, adv, 0.7f, col);
         if ((f.flags & F_DBLU) && cp != '\n') {
@@ -52,6 +57,10 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             pdfw_box(o, x, base + 3.5f, adv, 0.6f, col);
         }
         if (f.flags & F_S) pdfw_box(o, x, base - size * 0.3f, adv, 0.7f, col);
+        if (f.flags & F_DSTRIKE) {
+            pdfw_box(o, x, base - size * 0.3f - 1, adv, 0.6f, col);
+            pdfw_box(o, x, base - size * 0.3f + 1, adv, 0.6f, col);
+        }
         if (gap) continue;
         if (!n) face = face_no(f), pt = size, rx = x, ry = by, ink = col;
         run[n++] = pdfw_western(shown_char(cp, f));
