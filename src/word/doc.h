@@ -69,6 +69,8 @@ typedef struct {
 
     u8 tbl;     /* a table row of this many cells, separated by tabs */
     float rowh; /* its height, set by layout */
+    u8 heads;   /* on a table's first row: it is shown again at the top of each page the table runs onto */
+    int repeat; /* set by layout: 1 + the heading row to draw above this one, or 0 */
                 /* its size in points */
     float before, after;
     Ln *ln;
@@ -179,6 +181,7 @@ void ed_style(int st);
 void ed_list(int l);
 void ed_pagebreak(void);
 int ed_text_to_table(void);
+int ed_table_heading(void); /* turns the repeated heading row on or off; 1 when it is now on */
 void ed_table_to_text(void);
 int ed_table_sort(int skip_first); /* the rows by the caret's column; 0 when there is nothing to sort */
 int ed_table_sum(void);            /* the numbers above, written into this cell; 0 when there are none */

@@ -154,6 +154,7 @@ enum {
     CMD_TOTABLE,
     CMD_TOTEXT,
     CMD_ROWSORT,
+    CMD_HEADROW,
     CMD_CELLSUM,
     CMD_LINESP,
     CMD_INDENT,
@@ -1571,6 +1572,7 @@ static void do_cmd(int cmd, int arg)
             popup_add("Table to text", CMD_TOTEXT, 0, 0xFFFFFFFF, 0);
             popup_add("Sort rows", CMD_ROWSORT, 0, 0xFFFFFFFF, 0);
             popup_add("Sort below heading", CMD_ROWSORT, 1, 0xFFFFFFFF, 0);
+            popup_add("Repeat heading row", CMD_HEADROW, 0, 0xFFFFFFFF, 0);
             popup_add("Sum above", CMD_CELLSUM, 0, 0xFFFFFFFF, 0);
         } else {
             for (int i = 0; i < 4; i++)
@@ -1588,6 +1590,10 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         if (!ed_table_sort(arg)) set_toast("There are not two rows to sort.");
         want_scroll = 1;
+        break;
+    case CMD_HEADROW:
+        ck(0);
+        set_toast(ed_table_heading() ? "The first row now repeats on each page." : "The first row no longer repeats.");
         break;
     case CMD_CELLSUM:
         ck(0);
@@ -2409,6 +2415,34 @@ static void running_text(const char *text, float pl, float base)
     if (px > 0) gfx_text(0, px, text, pl + PG.w * zoom / 2 - wide / 2, base, RGB(89, 89, 89));
 }
 
+static void row_borders(const Para *p, float pl)
+{
+    float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
+    float left = pl + (PG.ml + p->ln[0].cx0) * zoom, cw = col_width() / p->tbl * zoom;
+    gfx_rect(left, top, cw * p->tbl, 2, RGB(110, 110, 110));
+    gfx_rect(left, top + high, cw * p->tbl, 2, RGB(110, 110, 110));
+    for (int k = 0; k <= p->tbl; k++)
+        gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
+}
+
+/* the table's heading row, drawn again above the first row of a later page */
+static void draw_heading_again(const Para *p, float pl)
+{
+    int hi = p->repeat - 1;
+    Para *h = &D.p[hi];
+    if (!h->nln) return;
+    float down = p->ln[0].absy - p->ln[0].yoff - h->rowh - (h->ln[0].absy - h->ln[0].yoff);
+    float over = p->ln[0].cx0 - h->ln[0].cx0;
+    for (int li = 0; li < h->nln; li++)
+        h->ln[li].absy += down, h->ln[li].cx0 += over;
+    row_borders(h, pl);
+    Pos none = {0, 0};
+    for (int li = 0; li < h->nln; li++)
+        draw_line(hi, h, li, pl, none, none, 0);
+    for (int li = 0; li < h->nln; li++)
+        h->ln[li].absy -= down, h->ln[li].cx0 -= over;
+}
+
 static void doc_draw(void)
 {
     if (edit_due) edited = caret, edit_due = 0;
@@ -2464,14 +2498,8 @@ static void doc_draw(void)
         if (sy(on_page) > vy + vh) break;
         const Ln *end = &p->ln[p->nln - 1];
         if (PG.two && sy(end->absy + end->h) < vy && sy(p->ln[0].absy + p->ln[0].h) < vy) continue;
-        if (p->tbl) {
-            float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
-            float left = pl + (PG.ml + p->ln[0].cx0) * zoom, cw = col_width() / p->tbl * zoom;
-            gfx_rect(left, top, cw * p->tbl, 2, RGB(110, 110, 110));
-            gfx_rect(left, top + high, cw * p->tbl, 2, RGB(110, 110, 110));
-            for (int k = 0; k <= p->tbl; k++)
-                gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
-        }
+        if (p->repeat) draw_heading_again(p, pl);
+        if (p->tbl) row_borders(p, pl);
         for (int li = 0; li < p->nln; li++) {
             draw_line(pi, p, li, pl, sa, sb, has_sel);
             if (PG.linenums && !p->tbl) {

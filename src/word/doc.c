@@ -672,16 +672,28 @@ void doc_layout(void)
             page++, column = 0;                                                                                        \
         y = 0;                                                                                                         \
     } while (0)
+    int heading = -1; /* the row to repeat, while inside a table that asks for it */
     for (int pi = 0; pi < D.n; pi++) {
         Para *p = &D.p[pi];
         if (p->dirty || !p->nln) para_break(p);
+        p->repeat = 0;
+        if (!p->tbl)
+            heading = -1;
+        else if (!pi || D.p[pi - 1].tbl != p->tbl)
+            heading = p->heads ? pi : -1;
         if (p->pagebreak && (y > 0 || column)) {
             page++;
             y = 0;
             column = 0;
         }
         if (p->tbl) { /* a row stays on one page */
-            if (y + p->rowh > contentH + 0.01f && y > 0) NEXT_COLUMN();
+            if (y + p->rowh > contentH + 0.01f && y > 0) {
+                NEXT_COLUMN();
+                if (heading >= 0 && pi != heading && D.p[heading].rowh + p->rowh <= contentH) {
+                    p->repeat = heading + 1;
+                    y = D.p[heading].rowh;
+                }
+            }
             for (int li = 0; li < p->nln; li++) {
                 p->ln[li].absy = page * (PG.h + PAGE_GAP) + PG.mt + y + p->ln[li].yoff;
                 p->ln[li].cx0 = column * across;
@@ -1953,7 +1965,7 @@ static void make_row(int at, int cols)
         p->t[k] = '\t', p->f[k] = f;
     p->len = cols - 1;
     p->tbl = cols;
-    p->list = p->pic = p->style = p->align = 0;
+    p->list = p->pic = p->style = p->align = p->heads = 0;
     p->before = p->after = 0;
     p->dirty = 1;
 }
@@ -1977,6 +1989,17 @@ void ed_insert_table(int rows, int cols)
 }
 
 /* the selected lines become table rows, cells split at tabs, or at commas when there are no tabs; 0 when none can */
+int ed_table_heading(void)
+{
+    int first = caret.p, cols = D.p[first].tbl;
+    if (!cols) return 0;
+    while (first > 0 && D.p[first - 1].tbl == cols)
+        first--;
+    D.p[first].heads = !D.p[first].heads;
+    doc_modified = 1;
+    return D.p[first].heads;
+}
+
 int ed_text_to_table(void)
 {
     enum { MOST = 8 };

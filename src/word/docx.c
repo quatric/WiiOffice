@@ -308,6 +308,7 @@ typedef struct {
     const char *footxml, *endxml;
     const char *styles; /* styles.xml, for the tab stops a style sets */
     int first_para, cell_idx;
+    int head_row; /* this table row asked to be repeated */
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
@@ -684,8 +685,13 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
     if (!strcmp(el, "w:tr")) {
         s->cell_idx = 0;
+        s->head_row = 0;
         s->row_new = 1;
         s->cell_pars = 0;
+        return;
+    }
+    if (!strcmp(el, "w:tblHeader")) {
+        s->head_row = 1;
         return;
     }
     if (!strcmp(el, "w:tc")) {
@@ -713,7 +719,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->after = 8;
             np->pagebreak = 0;
             np->hr = 0;
-            np->tbl = 0;
+            np->tbl = np->heads = 0;
             np->spread = np->indent = 0;
             np->first = 0;
         }
@@ -1003,6 +1009,7 @@ static void XMLCALL on_end(void *ud, const char *el)
     if (!strcmp(el, "w:tr")) {
         if (s->in_tbl == 1 && s->cell_idx > 0) {
             D.p[caret.p].tbl = s->cell_idx > 63 ? 63 : s->cell_idx;
+            D.p[caret.p].heads = s->head_row;
             D.p[caret.p].before = D.p[caret.p].after = 0;
             D.p[caret.p].dirty = 1;
         }
@@ -1633,6 +1640,7 @@ static int write_table(Buf *b, int first)
         const Para *p = &D.p[i];
         int at = 0;
         buf_s(b, "<w:tr>");
+        if (i == first && p->heads) buf_s(b, "<w:trPr><w:tblHeader/></w:trPr>");
         for (int k = 0; k < cols; k++) {
             int end = at < p->len ? at : p->len;
             while (end < p->len && (p->t[end] != '\t' || k == cols - 1))

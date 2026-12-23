@@ -192,6 +192,16 @@ static int comment_pages(PdfOut *o, int want)
     return n || feet ? page + 1 : 0;
 }
 
+static void row_borders(PdfOut *o, const Para *p, int k)
+{
+    float top = p->ln[0].absy - p->ln[0].yoff - k * (PG.h + PAGE_GAP);
+    float left = PG.ml + p->ln[0].cx0, cw = col_width() / p->tbl;
+    pdfw_box(o, left, top, cw * p->tbl, 0.8f, 0x6E6E6E);
+    pdfw_box(o, left, top + p->rowh, cw * p->tbl, 0.8f, 0x6E6E6E);
+    for (int i = 0; i <= p->tbl; i++)
+        pdfw_box(o, left + cw * i, top, 0.8f, p->rowh, 0x6E6E6E);
+}
+
 static void page_out(PdfOut *o, int k)
 {
     if (PG.bg) pdfw_box(o, 0, 0, PG.w, PG.h, PG.bg & 0xFFFFFF);
@@ -231,14 +241,20 @@ static void page_out(PdfOut *o, int k)
             pdfw_label(o, mark, 9, PG.w - PG.mr + 6, p->ln[0].absy - k * (PG.h + PAGE_GAP) + p->ln[0].asc, 0, 0,
                        0xC55A11);
         }
-        if (p->tbl && page_of(p->ln[0].absy) == k) {
-            float top = p->ln[0].absy - p->ln[0].yoff - k * (PG.h + PAGE_GAP);
-            float left = PG.ml + p->ln[0].cx0, cw = col_width() / p->tbl;
-            pdfw_box(o, left, top, cw * p->tbl, 0.8f, 0x6E6E6E);
-            pdfw_box(o, left, top + p->rowh, cw * p->tbl, 0.8f, 0x6E6E6E);
-            for (int i = 0; i <= p->tbl; i++)
-                pdfw_box(o, left + cw * i, top, 0.8f, p->rowh, 0x6E6E6E);
+        if (p->repeat && page_of(p->ln[0].absy) == k) { /* the table's heading again */
+            int hi = p->repeat - 1;
+            Para *h = &D.p[hi];
+            float down = p->ln[0].absy - p->ln[0].yoff - h->rowh - (h->ln[0].absy - h->ln[0].yoff);
+            float over = p->ln[0].cx0 - h->ln[0].cx0;
+            for (int li = 0; li < h->nln; li++)
+                h->ln[li].absy += down, h->ln[li].cx0 += over;
+            row_borders(o, h, k);
+            for (int li = 0; li < h->nln; li++)
+                line_out(o, hi, h, li, k);
+            for (int li = 0; li < h->nln; li++)
+                h->ln[li].absy -= down, h->ln[li].cx0 -= over;
         }
+        if (p->tbl && page_of(p->ln[0].absy) == k) row_borders(o, p, k);
         for (int li = 0; li < p->nln; li++) {
             if (!p->tbl) lineno++;
             if (page_of(p->ln[li].absy) != k) continue;
