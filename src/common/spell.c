@@ -16,6 +16,13 @@ static int nignored;
 static char user[MAXUSER][SPELL_LEN]; /* the words added to the dictionary */
 static int nuser;
 
+/* what was last said of a word, since every word on the screen is asked about on every frame */
+#define NSEEN 1024
+static struct {
+    char word[SPELL_LEN];
+    char ok;
+} seen[NSEEN];
+
 /* userwords.txt, in the folder the list is in */
 static void user_file(char *out, size_t n)
 {
@@ -75,6 +82,7 @@ int spell_load(void)
         p = end + 1;
     }
     load_user();
+    memset(seen, 0, sizeof seen);
     return nword > 0;
 }
 
@@ -169,10 +177,8 @@ static int slip(const char *s)
     return 0;
 }
 
-int spell_ok(const char *w)
+static int judge(const char *low)
 {
-    char low[SPELL_LEN];
-    if (!nword || !lower_of(w, low)) return 1;
     for (int i = 0; i < nignored; i++)
         if (!strcmp(ignored[i], low)) return 1;
     for (int i = 0; i < nuser; i++)
@@ -180,15 +186,32 @@ int spell_ok(const char *w)
     return !slip(low) && known(low, 0);
 }
 
+int spell_ok(const char *w)
+{
+    char low[SPELL_LEN];
+    if (!nword || !lower_of(w, low)) return 1;
+    unsigned h = 2166136261u;
+    for (const char *p = low; *p; p++)
+        h = (h ^ (unsigned char)*p) * 16777619u;
+    h %= NSEEN;
+    if (strcmp(seen[h].word, low)) {
+        seen[h].ok = (char)judge(low);
+        strcpy(seen[h].word, low);
+    }
+    return seen[h].ok;
+}
+
 void spell_ignore(const char *w)
 {
     char low[SPELL_LEN];
+    memset(seen, 0, sizeof seen);
     if (nignored < MAXIGNORE && lower_of(w, low)) snprintf(ignored[nignored++], SPELL_LEN, "%s", low);
 }
 
 int spell_add(const char *w)
 {
     char low[SPELL_LEN], path[340];
+    memset(seen, 0, sizeof seen);
     if (!lower_of(w, low) || nuser >= MAXUSER) return 0;
     snprintf(user[nuser++], SPELL_LEN, "%s", low);
     user_file(path, sizeof path);
