@@ -2422,6 +2422,30 @@ static void insert_outline(const char *name)
     want_thumb = 1;
 }
 
+/* every slide of another presentation, after the current one */
+static void reuse_slides(const char *name)
+{
+    char from[320];
+    static char t[128];
+    snprintf(from, sizeof from, DOC_DIR "/%s", name);
+    ckpt();
+    int was = deck_dropped, added = deck_reuse(from, cur);
+    if (!added) {
+        ui_toast("No slides could be read from that file.");
+        return;
+    }
+    cur++;
+    sel = edit_obj = -1;
+    deck_modified = 1;
+    want_thumb = 1;
+    if (deck_dropped > was)
+        snprintf(t, sizeof t, "%d slides added. %d item(s) that can't be shown were left out.", added,
+                 deck_dropped - was);
+    else
+        snprintf(t, sizeof t, "%d slide%s added.", added, added == 1 ? "" : "s");
+    ui_toast(t);
+}
+
 /* titles at the margin and the other text indented under them: what Insert Outline reads back */
 static void export_outline(void)
 {
@@ -2719,12 +2743,12 @@ static void do_cmd(int cmd, int arg)
         struct dirent *e;
         while (d && n < 12 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
-            if (e->d_name[0] != '.' && dot && !strcasecmp(dot, ".txt"))
+            if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".pptx")))
                 snprintf(outline_names[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
         if (!n) {
-            ui_toast("Put .txt outlines in the /WiiPoint folder.");
+            ui_toast("Put .txt outlines or .pptx files in the /WiiPoint folder.");
             break;
         }
         ui_popup_open(px_, py_);
@@ -2733,7 +2757,13 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_OUTLINE:
-        if (arg >= 0 && arg < 12) insert_outline(outline_names[arg]);
+        if (arg >= 0 && arg < 12) {
+            const char *dot = strrchr(outline_names[arg], '.');
+            if (dot && !strcasecmp(dot, ".pptx"))
+                reuse_slides(outline_names[arg]);
+            else
+                insert_outline(outline_names[arg]);
+        }
         break;
     case CMD_EXPORTOUTLINE:
         export_outline();
@@ -3600,7 +3630,7 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x + 68, y, 56, 52, "Outline", 0, 11, 0, 1)) {
+        if (ui_btn(x + 68, y, 56, 52, "From File", 0, 11, 0, 1)) {
             px_ = x + 68;
             py_ = y + 52;
             do_cmd(CMD_OUTLINEMENU, 0);

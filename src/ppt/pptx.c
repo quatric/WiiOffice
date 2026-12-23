@@ -988,12 +988,14 @@ static char *read_notes(const char *sx, long n)
     return out;
 }
 
+int pptx_keep_urls; /* slides are being added to a deck whose links must stay */
+
 int pptx_load(const char *path)
 {
     long zn;
     u8 *z = zip_file_read(path, &zn);
     if (!z) return 0;
-    deck_urls_clear();
+    if (!pptx_keep_urls) deck_urls_clear();
     long n;
     int ok = 0;
     u8 *pr = zip_extract(z, zn, "ppt/presentation.xml", &n);

@@ -127,6 +127,38 @@ static int deck_insert(Slide *s, int at)
     return 1;
 }
 
+int deck_reuse(const char *path, int after)
+{
+    Deck mine = DK; /* the loader fills DK, so ours is put by while it does */
+    int modified = deck_modified, dropped = deck_dropped;
+    memset(&DK, 0, sizeof DK);
+    pptx_keep_urls = 1;
+    int ok = pptx_load(path);
+    pptx_keep_urls = 0;
+    Deck theirs = DK;
+    DK = mine;
+    deck_modified = modified;
+    deck_dropped = dropped + (ok ? deck_dropped : 0);
+    int added = 0;
+    float kx = theirs.w > 0 ? DK.w / theirs.w : 1, ky = theirs.h > 0 ? DK.h / theirs.h : 1, k = kx < ky ? kx : ky;
+    for (int i = 0; i < theirs.n; i++) {
+        Slide *s = theirs.s[i];
+        for (int j = 0; ok && j < s->n; j++) { /* a page of another shape: everything moves and sizes with it */
+            Obj *o = &s->o[j];
+            o->x *= kx, o->w *= kx;
+            o->y *= ky, o->h *= ky;
+            for (int q = 0; k != 1 && q < o->np; q++)
+                o->p[q].size2 = (u16)(o->p[q].size2 * k + 0.5f);
+        }
+        if (ok && deck_insert(s, after + 1 + added))
+            added++;
+        else
+            slide_free(s);
+    }
+    free(theirs.s);
+    return added;
+}
+
 Slide *slide_new(int at)
 {
     Slide *s = slide_alloc();

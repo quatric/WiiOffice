@@ -160,5 +160,8 @@ float font_adv(int face, u32 cp, float pt);
 
 int pptx_load(const char *path);
 int pptx_save(const char *path);
+extern int pptx_keep_urls;
+/* the slides of another presentation, put in after slide `after`; how many came, 0 if it could not be read */
+int deck_reuse(const char *path, int after);
 u32 fade_colour(u32 bg); /* 0xRRGGBB at the foot of a faded background */
 #endif
