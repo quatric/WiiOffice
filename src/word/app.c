@@ -141,6 +141,8 @@ enum {
     CMD_FOOTNOTE,
     CMD_NOTEMENU,
     CMD_CAPTION,
+    CMD_CAPMENU,
+    CMD_FIGURES,
     CMD_TABMENU,
     CMD_TABSTOP,
     CMD_CROP,
@@ -1300,7 +1302,7 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_CONTENTS:
         ck(0);
-        if (ed_update_contents())
+        if (ed_update_toc())
             set_toast("Contents updated.");
         else if (!ed_insert_contents())
             set_toast("Give some lines a Heading style first.");
@@ -1636,6 +1638,18 @@ static void do_cmd(int cmd, int arg)
         osk_open(12, id ? "The note (empty removes it)" : arg ? "Endnote" : "Footnote", id ? doc_feet[id - 1] : "", 0);
         break;
     }
+    case CMD_CAPMENU:
+        popup_close();
+        popup_add("Caption...", CMD_CAPTION, 0, 0xFFFFFFFF, 0);
+        popup_add("Table of figures", CMD_FIGURES, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_FIGURES:
+        ck(0);
+        if (ed_update_figures())
+            set_toast("Table of figures updated.");
+        else if (!ed_insert_figures())
+            set_toast("Add some captions first.");
+        break;
     case CMD_CAPTION:
         osk_open(13, "Caption", "", 0);
         break;
@@ -1863,7 +1877,11 @@ static void ribbon_draw(void)
         gfx_text(0, 11, "Page Break", text_cx(0, 11, "Page Break", x, 72), y + 54, C_TEXT);
         x += 76;
         if (btn(x, y, 40, 37, "Blank", 0, 11, 0, 1)) do_cmd(CMD_BLANKPAGE, 0);
-        if (btn(x, y + 38, 40, 18, "Caption", 0, 11, 0, 1)) do_cmd(CMD_CAPTION, 0);
+        if (btn(x, y + 38, 40, 18, "Caption", 0, 11, 0, 1)) {
+            do_cmd(CMD_CAPMENU, 0);
+            px_ = x;
+            py_ = TITLE_H + TAB_H + 2;
+        }
         x += 42;
         group_label(x0, x - x0, "Pages");
         vsep(x, y, 62);

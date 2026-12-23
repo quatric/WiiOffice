@@ -2541,13 +2541,15 @@ int ed_insert_cover(const char *date)
     return 1;
 }
 
+static int contents_line(const Para *p);
+
 /* "Figure 3: ..." as the number it should be, counting down the document; tables are counted apart */
 static void number_captions(const char *kind)
 {
     int count = 0, k = (int)strlen(kind);
     for (int i = 0; i < D.n; i++) {
         Para *p = &D.p[i];
-        if (p->tbl || p->len < k + 3) continue;
+        if (p->tbl || p->len < k + 3 || contents_line(p)) continue; /* a line of the table of figures is no caption */
         int j = 0;
         while (j < k && p->t[j] == (u8)kind[j])
             j++;
@@ -2596,6 +2598,34 @@ int ed_insert_caption(const char *words)
     return 1;
 }
 
+/* a line made by Insert > Caption: "Figure 3: ..." or "Table 2: ..." */
+static int is_caption(const Para *p)
+{
+    for (int w = 0; w < 2; w++) {
+        const char *kind = w ? "Table " : "Figure ";
+        int i = 0;
+        while (kind[i] && i < p->len && p->t[i] == (u8)kind[i])
+            i++;
+        if (kind[i]) continue;
+        int d = i;
+        while (i < p->len && p->t[i] >= '0' && p->t[i] <= '9')
+            i++;
+        return i > d && i < p->len && p->t[i] == ':';
+    }
+    return 0;
+}
+
+static int contents_line(const Para *p);
+
+/* does this paragraph belong in the contents list (figures 0) or in the table of figures (1)? */
+static int listed_in(const Para *p, int figures)
+{
+    if (p->tbl || !p->len || contents_line(p)) return 0;
+    return figures ? is_caption(p) : p->style >= ST_H1;
+}
+
+static const char *const list_title[2] = {"Contents", "Figures"};
+
 /* the lines of a contents list that starts at `at`, one for each of these headings */
 static void number_contents(int at, const int *head, int n)
 {
@@ -2611,7 +2641,7 @@ static void number_contents(int at, const int *head, int n)
             while (len < 80)
                 line[len++] = '.';
             snprintf(line + len, sizeof line - len, " %d", page);
-            D.p[at + 1 + k].indent = q->style - ST_H1;
+            D.p[at + 1 + k].indent = q->style >= ST_H1 ? q->style - ST_H1 : 0;
             set_text(at + 1 + k, line);
         }
         doc_layout();
@@ -2727,12 +2757,12 @@ void ed_spell_replace(const char *with)
     curfmt = was;
 }
 
-int ed_insert_contents(void)
+static int insert_list(int figures)
 {
     enum { MAXH = 40 };
     int head[MAXH], n = 0, any = 0;
     for (int i = 0; i < D.n; i++)
-        any |= D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl;
+        any |= listed_in(&D.p[i], figures);
     if (!any) return 0;
     ed_delete_sel();
     /* the list goes above the line the caret is at the start of, else after it */
@@ -2740,7 +2770,7 @@ int ed_insert_contents(void)
     if (caret.i > 0) ed_newline();
     int at = caret.p;
     for (int i = 0; i < D.n && n < MAXH; i++)
-        if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;
+        if (listed_in(&D.p[i], figures)) head[n++] = i;
     for (int k = 0; k <= n; k++)
         if (!doc_ins_para(at + k)) return 0;
     for (int k = 0; k <= n; k++) {
@@ -2751,7 +2781,7 @@ int ed_insert_contents(void)
     }
     for (int k = 0; k < n; k++)
         if (head[k] >= at) head[k] += n + 1;
-    set_text(at, "Contents");
+    set_text(at, list_title[figures]);
     u16 bold;
     {
         Fmt f = fmt_default();
@@ -2783,26 +2813,26 @@ static int contents_line(const Para *p)
 }
 
 /* rebuilds the first contents list from the headings as they are now; 0 when there is none to update */
-int ed_update_contents(void)
+static int update_list(int figures)
 {
     enum { MAXH = 40 };
     int at = -1, old = 0;
     for (int i = 0; i + 1 < D.n && at < 0; i++) {
         const Para *p = &D.p[i];
-        static const char title[] = "Contents";
+        const char *title = list_title[figures];
         int k = 0;
         while (k < p->len && title[k] && p->t[k] == (u8)title[k])
             k++;
-        if (k == 8 && p->len == 8 && contents_line(&D.p[i + 1])) at = i;
+        if (!title[k] && p->len == k && contents_line(&D.p[i + 1])) at = i;
     }
     if (at < 0) return 0;
     while (at + 1 + old < D.n && contents_line(&D.p[at + 1 + old]))
         old++;
     int head[MAXH], n = 0;
     for (int i = at + 1 + old; i < D.n && n < MAXH; i++) /* headings after the list, then any before it */
-        if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;
+        if (listed_in(&D.p[i], figures)) head[n++] = i;
     for (int i = 0; i < at && n < MAXH; i++)
-        if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;
+        if (listed_in(&D.p[i], figures)) head[n++] = i;
     if (!n) return 0;
     for (; old < n; old++) {
         if (!doc_ins_para(at + 1)) return 0;
@@ -2822,6 +2852,33 @@ int ed_update_contents(void)
     caret = anchor = (Pos){at, 0};
     doc_modified = 1;
     return 1;
+}
+
+int ed_insert_contents(void)
+{
+    return insert_list(0);
+}
+
+int ed_insert_figures(void)
+{
+    return insert_list(1);
+}
+
+/* brings the contents list and the table of figures up to date; 0 when the document has neither */
+int ed_update_contents(void)
+{
+    int contents = update_list(0), figures = update_list(1);
+    return contents || figures;
+}
+
+int ed_update_figures(void)
+{
+    return update_list(1);
+}
+
+int ed_update_toc(void)
+{
+    return update_list(0);
 }
 
 static int para_cmp(const void *a, const void *b)

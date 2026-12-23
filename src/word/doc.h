@@ -219,7 +219,10 @@ extern u8 doc_feet_end[MAXFEET];             /* 1 it is an endnote */
 int doc_foot_add(const char *text, int end); /* its number for Fmt.foot, or 0 */
 void ed_number_feet(void);                   /* makes the numbers in the text run in order */
 int ed_insert_caption(const char *words);
-int ed_update_contents(void);
+int ed_update_contents(void); /* the contents list and the table of figures, as F9 does */
+int ed_update_toc(void);
+int ed_insert_figures(void);
+int ed_update_figures(void);
 int ed_spell_next(char *word, int size); /* selects it; 0 when all are known */
 void ed_spell_replace(const char *with);
 int ed_misspelt(const Para *p, int from, int to, int *start, int *end, int max);
