@@ -65,6 +65,7 @@ enum {
     CMD_BGMENU,
     CMD_BG,
     CMD_NUMBERS,
+    CMD_DATE,
     CMD_FOOTER,
     CMD_SNAPGRID,
     CMD_PICMENU,
@@ -1321,6 +1322,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_SNAPGRID:
         snap_grid = !snap_grid;
         break;
+    case CMD_DATE:
+        ckpt();
+        DK.date = !DK.date;
+        break;
     case CMD_NUMBERS:
         DK.numbers = !DK.numbers;
         deck_modified = 1;
@@ -1766,8 +1771,9 @@ static void ribbon_draw(void)
             do_cmd(CMD_BGMENU, 0);
         }
         x += 100;
-        if (ui_btn(x, y, 66, 25, "Numbers", 0, 11, DK.numbers, 1)) do_cmd(CMD_NUMBERS, 0);
-        if (ui_btn(x, y + 27, 66, 25, "Footer", 0, 11, DK.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
+        if (ui_btn(x, y, 66, 18, "Numbers", 0, 10, DK.numbers, 1)) do_cmd(CMD_NUMBERS, 0);
+        if (ui_btn(x, y + 19, 66, 18, "Footer", 0, 10, DK.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
+        if (ui_btn(x, y + 38, 66, 18, "Date", 0, 10, DK.date, 1)) do_cmd(CMD_DATE, 0);
         x += 70;
         ui_group_label(x0, x - x0, "Slide");
     } else if (cur_tab == TAB_SHOW) {

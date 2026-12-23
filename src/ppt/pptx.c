@@ -703,6 +703,7 @@ static void read_extras(Slide *s, const char *sx, long n)
         if (close && find_in(root, close, " show=\"0\"")) s->hidden = 1;
     }
     if (find_in(sx, end, "type=\"sldNum\"")) DK.numbers = 1;
+    if (find_in(sx, end, "type=\"dt\"")) DK.date = 1;
     const char *ft = find_in(sx, end, "type=\"ftr\""), *stop = ft ? find_in(ft, end, "</p:sp>") : NULL;
     const char *at = stop ? find_in(ft, stop, "<a:t>") : NULL;
     if (at) {
@@ -1435,6 +1436,17 @@ int pptx_save(const char *path)
                   s->n + 3, (long)(DK.h * 12700) - 501650);
             buf_esc(&b, DK.footer, strlen(DK.footer));
             buf_s(&b, "</a:t></a:r></a:p></p:txBody></p:sp>");
+        }
+        if (DK.date) {
+            char d[24];
+            deck_today(d, sizeof d);
+            buf_f(&b,
+                  "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Date\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>"
+                  "<p:nvPr><p:ph type=\"dt\" sz=\"half\" idx=\"10\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm>"
+                  "<a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"1828800\" cy=\"365125\"/></a:xfrm></p:spPr>"
+                  "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id=\"{6F5E2A41-7B13-4C8E-9A44-2D1C5B8E0F37}\" "
+                  "type=\"datetime1\"><a:rPr lang=\"en-US\" sz=\"1200\"/><a:t>%s</a:t></a:fld></a:p></p:txBody></p:sp>",
+                  s->n + 5, (long)(DK.w * 12700 * 0.68f), (long)(DK.h * 12700) - 501650, d);
         }
         if (DK.numbers)
             buf_f(

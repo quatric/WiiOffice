@@ -784,6 +784,7 @@ int docx_load(const char *path)
 
             const char *pz = strstr(sect, "<w:pgSz");
             const char *pm = strstr(sect, "<w:pgMar");
+            PG.border = strstr(sect, "<w:pgBorders") != NULL;
 #define TW(str, key, dst)                                                                                              \
     do {                                                                                                               \
         const char *q = strstr(str, key);                                                                              \
@@ -1018,12 +1019,21 @@ int docx_save(const char *path)
     }
     snprintf(
         t, sizeof t,
-        "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/>",
         PG.header[0] ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
         PG.pagenum ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20), (int)(PG.h * 20),
         (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
     buf_s(&doc, t);
-    buf_s(&doc, "</w:body></w:document>");
+    if (PG.border) {
+        buf_s(&doc, "<w:pgBorders w:offsetFrom=\"page\">");
+        static const char *const side[4] = {"top", "left", "bottom", "right"};
+        for (int i = 0; i < 4; i++) {
+            snprintf(t, sizeof t, "<w:%s w:val=\"single\" w:sz=\"8\" w:space=\"24\" w:color=\"auto\"/>", side[i]);
+            buf_s(&doc, t);
+        }
+        buf_s(&doc, "</w:pgBorders>");
+    }
+    buf_s(&doc, "</w:sectPr></w:body></w:document>");
 
     static const char ct0[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"

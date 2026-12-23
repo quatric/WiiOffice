@@ -95,6 +95,7 @@ enum {
     CMD_HLINE,
     CMD_MARKS,
     CMD_PAGEBG,
+    CMD_PAGEBORDER,
     CMD_SETBG,
     CMD_SAVE,
     CMD_SAVEAS,
@@ -850,6 +851,10 @@ static void do_cmd(int cmd, int arg)
             popup_add(names[i], CMD_SETBG, i ? (int)rgb[i] : 0, (rgb[i] << 8) | 255, 0);
         break;
     }
+    case CMD_PAGEBORDER:
+        PG.border = !PG.border;
+        doc_modified = 1;
+        break;
     case CMD_SETBG:
         PG.bg = arg ? (u32)arg | 0x1000000 : 0;
         doc_modified = 1;
@@ -1311,7 +1316,8 @@ static void ribbon_draw(void)
             py_ = y + 54;
             do_cmd(CMD_PAGEBG, 0);
         }
-        x += 78;
+        if (btn(x + 78, y, 56, 52, "Border", 0, 11, PG.border, 1)) do_cmd(CMD_PAGEBORDER, 0);
+        x += 138;
         vsep(x, y, 62);
         x += 6;
         x0 = x;
@@ -1620,6 +1626,7 @@ static void doc_draw(void)
         if (top > vy + vh || top + PG.h * zoom < vy) continue;
         gfx_rect(pl + 3, top + 3, PG.w * zoom, PG.h * zoom, COL(0, 0, 0, 40));
         gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, PG.bg ? ((PG.bg & 0xFFFFFF) << 8) | 255 : C_WHITE);
+        if (PG.border) gfx_frame(pl + 24 * zoom, top + 24 * zoom, (PG.w - 48) * zoom, (PG.h - 48) * zoom, RGB(0, 0, 0));
         if (PG.header[0]) {
             int px = (int)(11 * zoom + 0.5f);
             gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,

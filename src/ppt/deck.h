@@ -72,6 +72,7 @@ typedef struct {
     float w, h;
     int theme;
     int numbers; /* slide numbers in the corner */
+    int date;    /* today's date along the foot */
     char footer[80];
 } Deck;
 extern Deck DK;
@@ -79,6 +80,7 @@ extern const Theme THEMES[];
 #define NTHEMES 10
 /* how many of a slide's appearing objects are drawn; -1 for all */
 extern int deck_reveal;
+void deck_today(char *out, int n);
 extern float deck_fly; /* how far the object just revealed has come in, 0 to 1 */
 extern int deck_modified;
 extern int deck_dropped; /* unsupported objects dropped on load */

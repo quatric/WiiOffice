@@ -48,6 +48,7 @@ enum {
     CMD_ITALIC,
     CMD_UL,
     CMD_STRIKE,
+    CMD_ASTABLE,
     CMD_FILL,
     CMD_FILLMENU,
     CMD_COLOR,
@@ -1356,6 +1357,26 @@ static void move_active(int dr, int dc, int extend)
     want_visible = 1;
     sel_chart = -1;
 }
+static void end_edit(int commit, int dr, int dc);
+
+/* Enter after tabbing along a row goes back under the cell the tabbing began in */
+static int tab_from = -1, tab_r, tab_c;
+static int tabbing(void)
+{
+    return tab_from >= 0 && tab_r == ar && tab_c == ac;
+}
+static void tab_note(int before)
+{
+    tab_from = before;
+    tab_r = ar, tab_c = ac;
+}
+static void enter_back(int col)
+{
+    ac = sc = col;
+    want_visible = 1;
+    tab_from = -1;
+}
+
 static void end_edit(int commit, int dr, int dc)
 {
     if (!editing) return;
@@ -1401,6 +1422,29 @@ static void apply_style(void (*fn)(CStyle *, int), int arg, int toggle_flag)
         }
     book_touch();
 }
+/* a heading row, banded rows below it and thin borders, over the selection */
+static void format_table(int which)
+{
+    static const u32 head[3] = {0x2F5496, 0x217346, 0xC55A11}, band[3] = {0xD9E1F2, 0xE2EFDA, 0xFCE4D6};
+    Sheet *sh = SH();
+    int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
+    if ((long)(r2 - r1 + 1) * (c2 - c1 + 1) > 4000 && sh->maxr >= 0 && r2 > sh->maxr) r2 = sh->maxr;
+    if (r2 < r1 || which < 0 || which > 2) return;
+    ckpt();
+    for (int r = r1; r <= r2; r++)
+        for (int c = c1; c <= c2; c++) {
+            Cell *x = sheet_cell(sh, r, c, 0);
+            CStyle s = style_get(x ? x->style : 0);
+            s.color = r == r1 ? 0xFFFFFF : 0;
+            s.fill = r == r1 ? head[which] : (r - r1) % 2 ? band[which] : 0xFFFFFF;
+            s.hasfill = 1;
+            s.border = 1;
+            s.flags = r == r1 ? s.flags | S_B : s.flags & ~S_B;
+            sheet_set_style(sh, r, c, style_intern(s));
+        }
+    book_touch();
+}
+
 static void st_flag(CStyle *s, int a)
 {
     if (a > 0)
@@ -2161,6 +2205,12 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < NPRESETS; i++)
             ui_popup_add(presets[i].name, CMD_PRESET, i, presets[i].fill ? presets[i].fill : 0xFFFFFF, 0);
+        ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496FF, 0);
+        ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346FF, 0);
+        ui_popup_add("Table, orange", CMD_ASTABLE, 2, 0xC55A11FF, 0);
+        break;
+    case CMD_ASTABLE:
+        format_table(arg);
         break;
     case CMD_PRESET:
         apply_style(st_preset, arg, 0);
@@ -3543,12 +3593,18 @@ static void edit_key(const input_key_event *ev)
     }
     switch (ev->code) {
     case 0x28:
-    case 0x58:
+    case 0x58: {
+        int back = !shift && tabbing() ? tab_from : -1;
         end_edit(1, shift ? -1 : 1, 0);
+        if (back >= 0) enter_back(back);
         return;
-    case 0x2B:
+    }
+    case 0x2B: {
+        int from = tabbing() ? tab_from : ac;
         end_edit(1, 0, shift ? -1 : 1);
+        tab_note(from);
         return;
+    }
     case 0x29:
         end_edit(0, 0, 0);
         editing = 0;
@@ -3879,12 +3935,18 @@ static void handle_key(const input_key_event *ev)
         want_visible = 1;
         return;
     case 0x28:
-    case 0x58:
+    case 0x58: {
+        int back = !shift && tabbing() ? tab_from : -1;
         move_active(shift ? -1 : 1, 0, 0);
+        if (back >= 0) enter_back(back);
         return;
-    case 0x2B:
+    }
+    case 0x2B: {
+        int from = tabbing() ? tab_from : ac;
         move_active(0, shift ? -1 : 1, 0);
+        tab_note(from);
         return;
+    }
     case 0x4C:
     case 0x2A:
         if (sel_chart >= 0 && sel_chart < SH()->nchart) {

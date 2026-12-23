@@ -1,3 +1,4 @@
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -826,6 +827,13 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     gfx_unclip();
 }
 
+void deck_today(char *out, int n)
+{
+    time_t now = time(NULL);
+    const struct tm *t = localtime(&now);
+    snprintf(out, n, "%d/%d/%d", t->tm_mon + 1, t->tm_mday, t->tm_year + 1900);
+}
+
 void slide_render(const Slide *s, float ox, float oy, float k, int flags, const Obj *editing, int cp, int ci)
 {
     u32 bg = s->bg != COLOR_NONE ? s->bg : THEMES[DK.theme].bg;
@@ -843,6 +851,11 @@ void slide_render(const Slide *s, float ox, float oy, float k, int flags, const 
     int px = (int)(DK.h * k / 30);
     if (DK.footer[0] && px >= 7)
         gfx_text(0, px, DK.footer, ox + px, oy + DK.h * k - px * 0.8f, rgba(THEMES[DK.theme].text));
+    if (DK.date && px >= 7) {
+        char d[24];
+        deck_today(d, sizeof d);
+        gfx_text(0, px, d, ox + DK.w * k * 0.68f, oy + DK.h * k - px * 0.8f, rgba(THEMES[DK.theme].text));
+    }
     if (DK.numbers && px >= 7)
         for (int i = 0; i < DK.n; i++)
             if (DK.s[i] == s) {
