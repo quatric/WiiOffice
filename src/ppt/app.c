@@ -1907,48 +1907,77 @@ static void diagram_box(int type, float x, float y, float w, float h, const char
 }
 
 /* Insert > Diagram: 0 process, 1 hierarchy, 2 list, 3 matrix, 4 pyramid, out of ordinary shapes. Sizes are
-   fractions of the slide, so both slide shapes work. */
+   fractions of the slide, so both slide shapes work. A selected box of two or more lines becomes the diagram, its
+   lines the labels. */
 static void add_diagram(int kind)
 {
+    static const char *const sample[5][5] = {{"Step 1", "Step 2", "Step 3"},
+                                             {"Lead", "One", "Two", "Three"},
+                                             {"One", "Two", "Three"},
+                                             {"One", "Two", "Three", "Four"},
+                                             {"Top", "Middle", "Base"}};
     ckpt();
     edit_obj = -1;
     Slide *s = CS();
+    float x = DK.w * 0.08f, y = DK.h * 0.3f, w = DK.w * 0.84f, h = DK.h * 0.55f;
+    static char own[6][48];
+    const char *label[6];
+    int n = 0;
+    if (sel >= 0 && sel < s->n && s->o[sel].type == OB_TEXT) {
+        char *t = obj_get_text(&s->o[sel]);
+        for (char *at = t; at && *at && n < (kind == 3 ? 4 : 5);) {
+            char *end = strchr(at, '\n');
+            int len = end ? (int)(end - at) : (int)strlen(at);
+            if (len > 47) len = 47;
+            while (len > 0 && ((u8)at[len] & 0xC0) == 0x80) /* not through the middle of a character */
+                len--;
+            if (len > 0) memcpy(own[n], at, len), own[n][len] = 0, label[n] = own[n], n++;
+            at = end ? end + 1 : NULL;
+        }
+        free(t);
+    }
+    if (n >= 2)
+        slide_del_obj(s, sel);
+    else
+        for (n = 0; n < 5 && sample[kind][n]; n++)
+            label[n] = sample[kind][n];
     for (int i = 0; i < s->n; i++)
         s->o[i].marked = 0;
     int first = s->n;
-    float x = DK.w * 0.08f, y = DK.h * 0.3f, w = DK.w * 0.84f, h = DK.h * 0.55f;
-    static const char *const step[3] = {"Step 1", "Step 2", "Step 3"}, *const item[4] = {"One", "Two", "Three", "Four"};
-    if (kind == 0) { /* three steps, an arrow between each */
-        float bw = w * 0.26f, gap = (w - 3 * bw) / 2;
-        for (int i = 0; i < 3; i++) {
-            diagram_box(OB_RRECT, x + i * (bw + gap), y + h * 0.3f, bw, h * 0.4f, step[i]);
-            if (i < 2)
+    if (kind == 0) { /* steps, an arrow between each */
+        float gap = w * 0.33f / n, bw = (w - (n - 1) * gap) / n;
+        for (int i = 0; i < n; i++) {
+            diagram_box(OB_RRECT, x + i * (bw + gap), y + h * 0.3f, bw, h * 0.4f, label[i]);
+            if (i < n - 1)
                 diagram_box(OB_BLOCKARROW, x + i * (bw + gap) + bw + gap * 0.15f, y + h * 0.42f, gap * 0.7f, h * 0.16f,
                             NULL);
         }
-    } else if (kind == 1) { /* one over three */
-        float bw = w * 0.28f, gap = (w - 3 * bw) / 2, bh = h * 0.28f, mid = y + h * 0.5f;
-        diagram_box(OB_RRECT, x + (w - bw) / 2, y, bw, bh, "Lead");
+    } else if (kind == 1) { /* the first over the rest */
+        int under = n - 1;
+        float bw = w * 0.84f / (under < 3 ? 3 : under), gap = under > 1 ? (w - under * bw) / (under - 1) : 0;
+        float bh = h * 0.28f, mid = y + h * 0.5f, x0 = under > 1 ? x : x + (w - bw) / 2;
+        diagram_box(OB_RRECT, x + (w - bw) / 2, y, bw, bh, label[0]);
         diagram_box(OB_LINE, x + w / 2, y + bh, 0, mid - y - bh, NULL);
-        diagram_box(OB_LINE, x + bw / 2, mid, w - bw, 0, NULL);
-        for (int i = 0; i < 3; i++) {
-            float bx = x + i * (bw + gap);
+        if (under > 1) diagram_box(OB_LINE, x + bw / 2, mid, w - bw, 0, NULL);
+        for (int i = 0; i < under; i++) {
+            float bx = x0 + i * (bw + gap);
             diagram_box(OB_LINE, bx + bw / 2, mid, 0, y + h - bh - mid, NULL);
-            diagram_box(OB_RRECT, bx, y + h - bh, bw, bh, item[i]);
+            diagram_box(OB_RRECT, bx, y + h - bh, bw, bh, label[i + 1]);
         }
     } else if (kind == 2) { /* bars, one under the other */
-        for (int i = 0; i < 3; i++)
-            diagram_box(OB_RECT, x, y + i * h * 0.35f, w, h * 0.28f, item[i]);
+        float step = h * 1.04f / (n < 3 ? 3 : n);
+        for (int i = 0; i < n; i++)
+            diagram_box(OB_RECT, x, y + i * step, w, step * 0.8f, label[i]);
     } else if (kind == 3) { /* two by two */
         float bw = w * 0.38f, bh = h * 0.47f;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < n; i++)
             diagram_box(OB_RECT, DK.w / 2 - bw - w * 0.01f + (i % 2) * (bw + w * 0.02f), y + (i / 2) * h * 0.53f, bw,
-                        bh, item[i]);
+                        bh, label[i]);
     } else { /* layers, widest at the foot */
-        static const char *const layer[3] = {"Top", "Middle", "Base"};
-        for (int i = 0; i < 3; i++) {
-            float bw = w * (0.3f + 0.25f * i);
-            diagram_box(OB_RECT, (DK.w - bw) / 2, y + i * h * 0.34f, bw, h * 0.31f, layer[i]);
+        float step = h * 1.02f / n;
+        for (int i = 0; i < n; i++) {
+            float bw = w * (0.3f + (n > 1 ? 0.5f * i / (n - 1) : 0));
+            diagram_box(OB_RECT, (DK.w - bw) / 2, y + i * step, bw, step * 0.9f, label[i]);
         }
     }
     if (s->n > first) sel = first;
