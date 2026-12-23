@@ -79,3 +79,25 @@ int recent_key(int code, int n, int *sel)
     if (*sel < 0) *sel = 0;
     return code == 0x28 || code == 0x58;
 }
+
+int pref_off(const char *dir, const char *name)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s/%s.off", dir, name);
+    FILE *f = fopen(p, "r");
+    if (f) fclose(f);
+    return f != NULL;
+}
+
+void pref_set_off(const char *dir, const char *name, int off)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s/%s.off", dir, name);
+    if (!off) {
+        remove(p);
+        return;
+    }
+    mkdir(dir, 0777);
+    FILE *f = fopen(p, "w");
+    if (f) fclose(f);
+}

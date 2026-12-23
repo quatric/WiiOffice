@@ -4025,6 +4025,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_AUTOCORR:
         autocorrect = !autocorrect;
+        pref_set_off(DOC_DIR, "autocorrect", !autocorrect);
         ui_toast(autocorrect ? "AutoCorrect is on." : "AutoCorrect is off.");
         break;
     case CMD_SPELLPICK:
@@ -7685,6 +7686,7 @@ int main(int argc, char **argv)
     book_reset();
     if (argc > 1 && argv[1] && argv[1][0]) load_from(argv[1]);
 
+    autocorrect = !pref_off(DOC_DIR, "autocorrect");
     while (!quit_req) {
         ui_begin();
         autorecover();

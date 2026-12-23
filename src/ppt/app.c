@@ -3296,6 +3296,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_AUTOFIX:
         autocorrect = !autocorrect;
+        pref_set_off(DOC_DIR, "autocorrect", !autocorrect);
         break;
     case CMD_FINDWHOLE:
         find_whole = !find_whole;
@@ -5421,6 +5422,7 @@ int main(int argc, char **argv)
     deck_reset();
     if (argc > 1 && argv[1] && argv[1][0]) load_from(argv[1]);
 
+    autocorrect = !pref_off(DOC_DIR, "autocorrect");
     while (!quit_req) {
         ui_begin();
         autorecover();

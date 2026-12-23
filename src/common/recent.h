@@ -6,6 +6,9 @@
 
 void recent_add(const char *dir, const char *path);
 void recent_order(const char *dir, char names[][64], int n);
+/* A choice that is kept between sessions, as a file that is there while the thing is switched off */
+int pref_off(const char *dir, const char *name);
+void pref_set_off(const char *dir, const char *name, int off);
 /* 1 when Enter picks the selected file */
 int recent_key(int code, int n, int *sel);
 

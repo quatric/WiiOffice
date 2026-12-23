@@ -1687,6 +1687,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_AUTOCORR:
         autocorrect = !autocorrect;
+        pref_set_off(DOC_DIR, "autocorrect", !autocorrect);
         set_toast(autocorrect ? "AutoCorrect on" : "AutoCorrect off");
         break;
     case CMD_TYPE:
@@ -3407,6 +3408,7 @@ int main(int argc, char **argv)
     undo_checkpoint();
 
     int prev_held = 1; /* a button still held from the launcher is not a click */
+    autocorrect = !pref_off(DOC_DIR, "autocorrect");
     while (!quit_req) {
         INPUT_Update();
         frame++;
