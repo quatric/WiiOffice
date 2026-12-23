@@ -676,10 +676,9 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             else
                 s->rf.flags &= ~F_I;
         } else if (!strcmp(el, "w:u")) {
-            if (onoff(a))
-                s->rf.flags |= F_U;
-            else
-                s->rf.flags &= ~F_U;
+            const char *v = attr(a, "w:val");
+            s->rf.flags &= ~(F_U | F_DBLU);
+            if (onoff(a)) s->rf.flags |= v && !strncmp(v, "double", 6) ? F_DBLU : F_U;
         } else if (!strcmp(el, "w:strike")) {
             if (onoff(a))
                 s->rf.flags |= F_S;
@@ -1092,7 +1091,10 @@ static void put_rpr(Buf *b, Fmt f)
     if (f.flags & F_CAPS) buf_s(b, "<w:caps/>");
     if (f.flags & F_SMALL) buf_s(b, "<w:smallCaps/>");
     if (f.flags & F_S) buf_s(b, "<w:strike/>");
-    if (f.flags & F_U) buf_s(b, "<w:u w:val=\"single\"/>");
+    if (f.flags & F_DBLU)
+        buf_s(b, "<w:u w:val=\"double\"/>");
+    else if (f.flags & F_U)
+        buf_s(b, "<w:u w:val=\"single\"/>");
     if (f.flags & F_HL) buf_s(b, "<w:highlight w:val=\"yellow\"/>");
     if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
     if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");

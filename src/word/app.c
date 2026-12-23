@@ -604,6 +604,7 @@ static const HelpRow help_rows[] = {
     {"Shift+F3", "Change case"},
     {"Ctrl+Shift+A", "All caps"},
     {"Ctrl+Shift+K", "Small caps"},
+    {"Ctrl+Shift+D", "Double underline"},
     {"Ctrl+Space", "Clear formatting"},
     {"Ctrl+Shift+C / V", "Copy, paint format"},
     {"Ctrl+L / E / R / J", "Align / justify"},
@@ -1940,6 +1941,10 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             gfx_glyph(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
                       (float)(int)(by + 0.5f), col);
         }
+        if ((f.flags & F_DBLU) && cp != '\n') {
+            gfx_rect(pen, base + 1.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
+            gfx_rect(pen, base + 3.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
+        }
         if ((f.flags & F_U) && cp != '\n')
             gfx_rect(pen, base + 1.5f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
         if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
@@ -2474,6 +2479,9 @@ static void handle_key(const input_key_event *ev)
                 return;
             case '+':
                 do_cmd(CMD_FLAG, F_SUP);
+                return;
+            case 'd':
+                do_cmd(CMD_FLAG, F_DBLU);
                 return;
             case 'k':
                 do_cmd(CMD_FLAG, F_SMALL);

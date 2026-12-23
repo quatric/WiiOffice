@@ -9,7 +9,18 @@ typedef struct {
     u8 spare[3]; /* formats are compared byte for byte, so no gaps */
     u32 color;
 } Fmt; /* size2 = half-points */
-enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8, F_HL = 16, F_SUP = 32, F_SUB = 64, F_CAPS = 128, F_SMALL = 256 };
+enum {
+    F_B = 1,
+    F_I = 2,
+    F_U = 4,
+    F_S = 8,
+    F_HL = 16,
+    F_SUP = 32,
+    F_SUB = 64,
+    F_CAPS = 128,
+    F_SMALL = 256,
+    F_DBLU = 512 /* two lines under it */
+};
 float char_pt(u32 c, Fmt f); /* fmt_pt, smaller for a letter that small capitals raise */
 
 /* the size text is set at: raised and lowered text is smaller */
