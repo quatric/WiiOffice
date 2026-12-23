@@ -134,6 +134,7 @@ enum {
     CMD_SAVE,
     CMD_SAVEAS,
     CMD_PDF,
+    CMD_PDFNOTES,
     CMD_NEW,
     CMD_OPEN,
     CMD_UPDATE,
@@ -160,7 +161,7 @@ enum {
 static int snap_grid; /* a grid is drawn, and moved objects keep to it */
 static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1, last_tab_frame;
 static char path[256];
-static int pdf_export(const char *file);
+static int pdf_export(const char *file, int notes);
 static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
 static int showing, show_idx;
 static int show_prev, show_t = 1000; /* the slide leaving, and frames into the transition */
@@ -2104,7 +2105,52 @@ static void pdf_slide(PdfOut *o, int page, void *ud)
     gfx_to_pdf(NULL);
 }
 
-static int pdf_export(const char *file)
+/* a notes page, on upright A4: the slide above, its speaker notes wrapped below */
+#define NOTE_PT 12.0f
+static void pdf_notes(PdfOut *o, int page, void *ud)
+{
+    const int *which = ud;
+    const Slide *s = DK.s[which[page]];
+    float k = (595 - 96) / DK.w, high = DK.h * k, page_high = o->high;
+    PDFW_PUT(o, "q %.4f 0 0 %.4f 48 %.2f cm\n", k, k, page_high - 48);
+    o->high = 0; /* the slide's own units, measured down from its top */
+    gfx_to_pdf(o);
+    pdfw_clip(o, 0, 0, DK.w, DK.h);
+    slide_render(s, 0, 0, 1, 0, NULL, 0, 0);
+    gfx_to_pdf(NULL);
+    pdfw_unclip(o);
+    o->high = page_high;
+    PDFW_PUT(o, "Q\n");
+    pdfw_frame(o, 48, 48, 595 - 96, high, 0x808080FF);
+    float y = 48 + high + 30;
+    char line[600];
+    int len = 0, word = 0; /* what is on the line, and where its last word starts */
+    float wide = 0, at_word = 0;
+    for (const char *p = s->notes ? s->notes : ""; y < page_high - 40;) {
+        const char *from = p;
+        u32 cp = *p ? gfx_utf8_next(&p) : 0;
+        if (cp && cp != '\n') {
+            int n = (int)(p - from);
+            if (len + n < (int)sizeof line - 1) memcpy(line + len, from, n), len += n;
+            wide += gfx_adv_em(FACE(0, 0, 0), cp) * NOTE_PT;
+            if (cp == ' ') word = len, at_word = wide;
+            if (wide <= 595 - 96 || cp == ' ') continue;
+        }
+        int cut = cp && cp != '\n' && word ? word : len; /* a wrapped line ends before its last word */
+        char kept = line[cut];
+        line[cut] = 0;
+        pdfw_label(o, line, NOTE_PT, 48, y, 0, 0, 0);
+        line[cut] = kept;
+        memmove(line, line + cut, len - cut);
+        len -= cut;
+        wide = cut == word && len ? wide - at_word : 0;
+        word = 0;
+        y += NOTE_PT * 1.35f;
+        if (!cp) break;
+    }
+}
+
+static int pdf_export(const char *file, int notes)
 {
     static int which[500];
     static PdfPic pics[200];
@@ -2119,7 +2165,8 @@ static int pdf_export(const char *file)
     }
     int reveal = deck_reveal;
     deck_reveal = -1; /* with everything that would appear on a click */
-    int ok = pages && pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics);
+    int ok = pages && (notes ? pdfw_save(file, pages, 595, 842, pdf_notes, which, pics, npics)
+                             : pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics));
     deck_reveal = reveal;
     return ok;
 }
@@ -3033,15 +3080,18 @@ static void do_cmd(int cmd, int arg)
         else
             ui_osk("File name", "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
         break;
+    case CMD_PDFNOTES:
+        do_cmd(CMD_PDF, 1);
+        break;
     case CMD_PDF: { /* beside the presentation, under its name */
         static char out[320], msg[96];
         snprintf(out, sizeof out, "%s", path[0] ? path : DOC_DIR "/Presentation.pptx");
         char *dot = strrchr(out, '.');
         if (dot && !strchr(dot, '/')) *dot = 0;
-        strncat(out, ".pdf", sizeof out - strlen(out) - 1);
+        strncat(out, arg ? " notes.pdf" : ".pdf", sizeof out - strlen(out) - 1);
         mkdir(DOC_DIR, 0777);
         const char *name = strrchr(out, '/');
-        snprintf(msg, sizeof msg, "%s %.60s", pdf_export(out) ? "Saved" : "Could not save", name ? name + 1 : out);
+        snprintf(msg, sizeof msg, "%s %.60s", pdf_export(out, arg) ? "Saved" : "Could not save", name ? name + 1 : out);
         ui_toast(msg);
         break;
     }
@@ -4890,11 +4940,11 @@ static int words_in(const char *s)
 
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info",           "New",        "Open",   "Save", "Save As",
-                                  "Export Outline", "Export PDF", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT,         CMD_NEW, CMD_OPEN,   CMD_SAVE, CMD_SAVEAS,
-                               CMD_EXPORTOUTLINE, CMD_PDF, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 9, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
+    static const char *items[] = {"Info",           "New",        "Open",      "Save",   "Save As",
+                                  "Export Outline", "Export PDF", "Notes PDF", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT,         CMD_NEW, CMD_OPEN,     CMD_SAVE,   CMD_SAVEAS,
+                               CMD_EXPORTOUTLINE, CMD_PDF, CMD_PDFNOTES, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 10, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -4903,7 +4953,8 @@ static void backstage_draw(void)
             bs_page = 2;
             return;
         }
-        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE || c == CMD_PDF) backstage = 0;
+        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE || c == CMD_PDF || c == CMD_PDFNOTES)
+            backstage = 0;
         do_cmd(c, 0);
     }
     float W = gfx_w();

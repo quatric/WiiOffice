@@ -68,10 +68,10 @@ void pdfw_words(PdfOut *o, const u8 *s, int n, int face, float pt, float x, floa
 /* a line of plain UTF-8 text: how 0 starting at x, 1 centred on it, 2 ending at it */
 void pdfw_label(PdfOut *o, const char *utf, float pt, float x, float y, int how, int face, u32 rgb)
 {
-    u8 s[96];
+    u8 s[600];
     int n = 0;
     float wide = 0;
-    for (const u8 *p = (const u8 *)utf; *p && n < 95;) {
+    for (const u8 *p = (const u8 *)utf; *p && n < 599;) {
         u32 c = *p++;
         if (c >= 0xC0) {
             int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
