@@ -351,6 +351,15 @@ static void draw_page(PdfOut *o, int k, void *ud)
     float y = EDGE + j->hh;
     float th = j->th && j->row0[down] >= sh->trow + sh->ntrows ? j->th : 0; /* not where they are already */
     float tw = j->tw && j->col0[across] >= sh->tcol + sh->ntcols ? j->tw : 0;
+    float over = 0; /* how far the page's cells move right to sit in the middle */
+    if (sh->centred) {
+        float used = j->hw + tw;
+        for (int c = j->col0[across]; c <= c1; c++)
+            used += col_pt(sh, c);
+        over = fmaxf(0, (j->w - 2 * EDGE - used) / 2);
+        PDFW_PUT(o, "q 1 0 0 1 %.2f 0 cm\n", over);
+        o->shift = over;
+    }
     if (th)
         for (int r = sh->trow; r < sh->trow + sh->ntrows; y += row_pt(sh, r), r++)
             if (row_pt(sh, r)) row_out(o, j, r, sh->trow, sh->trow + sh->ntrows - 1, j->col0[across], c1, tw, y);
@@ -386,6 +395,8 @@ static void draw_page(PdfOut *o, int k, void *ud)
         o->high = high;
         PDFW_PUT(o, "Q\nQ\n");
     }
+    if (sh->centred) PDFW_PUT(o, "Q\n");
+    o->shift = 0;
     if (j->scale < 1) {
         PDFW_PUT(o, "Q\n");
         o->high = paper;

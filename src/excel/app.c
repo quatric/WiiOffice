@@ -1980,6 +1980,7 @@ static void duplicate_sheet(void)
     to->turned = from->turned, to->fit = from->fit, to->grid_print = from->grid_print;
     to->note_print = from->note_print;
     to->head_print = from->head_print;
+    to->centred = from->centred;
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
     to->nlinks = from->nlinks;
@@ -3980,9 +3981,16 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(SH()->grid_print ? "Print gridlines: on" : "Print gridlines", CMD_AREA, 8, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->note_print ? "Print comments: on" : "Print comments", CMD_AREA, 9, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->head_print ? "Print headings: on" : "Print headings", CMD_AREA, 10, 0xFFFFFFFF, 0);
+        ui_popup_add(SH()->centred ? "Centre on page: on" : "Centre on page", CMD_AREA, 11, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
         ckpt();
+        if (arg == 11) {
+            SH()->centred = !SH()->centred;
+            book_touch();
+            ui_toast(SH()->centred ? "PDF pages will be centred" : "PDF pages will start at the left");
+            break;
+        }
         if (arg == 10) {
             SH()->head_print = !SH()->head_print;
             book_touch();

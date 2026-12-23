@@ -233,6 +233,7 @@ void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url)
 {
     if (!o->links || !url[0] || url[0] == '#' || w <= 0) return;
     float k = o->zoom > 0 ? o->zoom : 1, low = (o->high - y - h) * k;
+    x += o->shift;
     PDFW_PUT(o->links,
              "<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [%.2f %.2f %.2f %.2f] /A << /S /URI /URI (", x * k,
              low, (x + w) * k, low + h * k);
@@ -297,6 +298,7 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
         page.n = 0;
         page.clipped = 0;
         page.zoom = 0;
+        page.shift = 0;
         links.n = 0;
         draw(&page, k, ud);
         pdfw_unclip(&page);

@@ -15,6 +15,7 @@ typedef struct PdfOut {
     int npics, clipped;
     struct PdfOut *links; /* the page's clickable areas, as they are collected */
     float zoom;           /* what the drawing is being shrunk by, when it is; 0 is not at all */
+    float shift;          /* how far right it is being moved, for the clickable areas */
 } PdfOut;
 
 typedef struct PdfPic {
