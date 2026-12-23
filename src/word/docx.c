@@ -807,6 +807,34 @@ static void XMLCALL on_chars(void *ud, const char *t, int n)
     if (s->in_t) buf_put(&s->text, t, n);
 }
 
+/* Word stores a text box twice (mc:Choice and mc:Fallback) in the middle of a paragraph. Here the
+ * second copy goes, and the box's paragraphs follow the paragraph that held it. */
+static void lift_textboxes(char *x)
+{
+    for (char *a; (a = strstr(x, "<mc:Fallback>"));) {
+        char *b = strstr(a, "</mc:Fallback>");
+        if (!b) break;
+        b += 14;
+        memmove(a, b, strlen(b) + 1);
+    }
+    for (char *end, *from = x; (end = strstr(from, "</w:txbxContent>"));) {
+        char *open = NULL, *q = from;
+        while ((q = strstr(q, "<w:txbxContent>")) && q < end)
+            open = q, q++;
+        char *after = end + 16, *close = strstr(after, "</w:p>");
+        if (!open || !close) break;
+        close += 6;
+        size_t inner = end - (open + 15), tail = close - after;
+        char *keep = malloc(inner);
+        if (!keep) break;
+        memcpy(keep, open + 15, inner);
+        memmove(open, after, tail);
+        memcpy(open + tail, keep, inner);
+        memmove(open + tail + inner, close, strlen(close) + 1);
+        free(keep);
+    }
+}
+
 int docx_load(const char *path)
 {
     long zn;
@@ -818,6 +846,8 @@ int docx_load(const char *path)
         free(z);
         return 0;
     }
+    lift_textboxes((char *)xml);
+    xn = (long)strlen((char *)xml);
     doc_reset();
     RS s;
     memset(&s, 0, sizeof s);
