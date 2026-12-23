@@ -173,8 +173,8 @@ void ed_autocorrect(void);
 #define CELL_PAD 4.0f
 void ed_insert_table(int rows, int cols);
 void ed_table_tab(int back); /* to the next or previous cell, growing the table */
-void ed_table_row(int add);  /* a row below this one, or this one gone */
-void ed_table_col(int add);  /* a column after the caret's cell, or its column gone */
+void ed_table_row(int add);  /* 0 delete, 1 below or right, 2 above or left */
+void ed_table_col(int add);  /* 0 delete, 1 below or right, 2 above or left */
 void ed_table_remove(void);  /* tidy the word just finished */
 void ed_set_margins(float t, float b, float l, float r);
 void ed_set_page(float w, float h);

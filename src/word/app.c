@@ -142,6 +142,8 @@ enum {
     CMD_JUMP,
     CMD_TABLE,
     CMD_ROWADD,
+    CMD_ROWABOVE,
+    CMD_COLLEFT,
     CMD_ROWDEL,
     CMD_COLADD,
     CMD_COLDEL,
@@ -1312,8 +1314,10 @@ static void do_cmd(int cmd, int arg)
         static const int code[4] = {202, 303, 404, 805};
         popup_close();
         if (D.p[caret.p].tbl) {
+            popup_add("Insert row above", CMD_ROWABOVE, 0, 0xFFFFFFFF, 0);
             popup_add("Insert row below", CMD_ROWADD, 0, 0xFFFFFFFF, 0);
             popup_add("Delete row", CMD_ROWDEL, 0, 0xFFFFFFFF, 0);
+            popup_add("Insert column left", CMD_COLLEFT, 0, 0xFFFFFFFF, 0);
             popup_add("Insert column right", CMD_COLADD, 0, 0xFFFFFFFF, 0);
             popup_add("Delete column", CMD_COLDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
@@ -1350,6 +1354,15 @@ static void do_cmd(int cmd, int arg)
     case CMD_TABLE:
         ck(0);
         ed_insert_table(arg / 100, arg % 100);
+        want_scroll = 1;
+        break;
+    case CMD_ROWABOVE:
+    case CMD_COLLEFT:
+        ck(0);
+        if (cmd == CMD_ROWABOVE)
+            ed_table_row(2);
+        else
+            ed_table_col(2);
         want_scroll = 1;
         break;
     case CMD_ROWADD:

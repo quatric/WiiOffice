@@ -1696,9 +1696,10 @@ void ed_table_row(int add)
     int cols = D.p[caret.p].tbl;
     if (!cols) return;
     if (add) {
-        if (!doc_ins_para(caret.p + 1)) return;
-        make_row(caret.p + 1, cols);
-        caret.p++;
+        int at = caret.p + (add != 2); /* 2 is above */
+        if (!doc_ins_para(at)) return;
+        make_row(at, cols);
+        caret.p = at;
     } else {
         if (D.n < 2) return;
         doc_del_para(caret.p);
@@ -1836,13 +1837,14 @@ void ed_table_col(int add)
             ;
         if (add) {
             if (!para_reserve(p, p->len + 2)) continue;
+            if (add == 2) e = s; /* to the left: the wall goes where this cell begins */
             u16 f = e ? p->f[e - 1] : fmt_intern(fmt_default());
             memmove(p->t + e + 1, p->t + e, (p->len - e) * sizeof *p->t);
             memmove(p->f + e + 1, p->f + e, (p->len - e) * sizeof *p->f);
             p->t[e] = '\t', p->f[e] = f;
             p->len++;
             p->tbl = cols + 1;
-            if (r == caret.p) at = e + 1;
+            if (r == caret.p) at = add == 2 ? e : e + 1;
         } else {
             /* the last column takes the wall before it, any other the one after */
             int from = k == cols - 1 && s ? s - 1 : s, to = k == cols - 1 ? e : e + 1;
