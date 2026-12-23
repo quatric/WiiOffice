@@ -533,6 +533,7 @@ static const HelpRow help_rows[] = {
     {"Up / Down, Enter", "Pick a file (Open)"},
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
+    {"Ctrl+Alt+V", "Paste text without formatting"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / G / H", "Find, next, replace"},
     {"F4", "Replace this match, find next"},
@@ -2130,6 +2131,12 @@ static void handle_key(const input_key_event *ev)
             modal_resolve(2); /* Esc: Cancel */
         else if (ev->ch == 'd' || ev->ch == 'D' || ev->ch == 'n' || ev->ch == 'N')
             modal_resolve(1); /* Don't Save */
+        return;
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x19) { /* Ctrl+Alt+V */
+        ck(0);
+        ed_paste_text();
+        want_scroll = 1;
         return;
     }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x10) { /* Ctrl+Alt+M */

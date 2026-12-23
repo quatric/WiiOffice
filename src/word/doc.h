@@ -138,6 +138,7 @@ void ed_pagebreak(void);
 void ed_copy(void);
 void ed_cut(void);
 void ed_paste(void);
+void ed_paste_text(void); /* the words only, taking the looks of where they land */
 void ed_set_pagenum(int on);
 void ed_set_header(const char *s);
 void ed_set_footer(const char *s);

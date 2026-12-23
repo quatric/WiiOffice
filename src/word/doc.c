@@ -1737,7 +1737,7 @@ void ed_cut(void)
     ed_delete_sel();
 }
 
-void ed_paste(void)
+static void paste(int plain)
 {
     if (!clip_n) return;
     ed_delete_sel();
@@ -1754,11 +1754,21 @@ void ed_paste(void)
         }
         for (int i = 0; i < clip_len[k]; i++) {
             u32 c = clip_t[k][i] == '\t' && D.p[caret.p].tbl ? ' ' : clip_t[k][i]; /* no new cells */
-            if (!raw_insert(caret, c, clip_f[k][i])) break;
+            if (!raw_insert(caret, c, plain ? fmt_intern(curfmt) : clip_f[k][i])) break;
             caret.i++;
         }
     }
     anchor = caret;
+}
+
+void ed_paste(void)
+{
+    paste(0);
+}
+
+void ed_paste_text(void)
+{
+    paste(1);
 }
 
 int doc_sel_words(void)
