@@ -31,7 +31,7 @@ enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
 enum { AL_L, AL_C, AL_R };
 enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8 };
 enum { VA_TOP, VA_MID, VA_BOT };
-enum { TR_NONE, TR_FADE, TR_PUSH, TR_WIPE, TR_COVER, TR_ZOOM, TR_SPLIT };
+enum { TR_NONE, TR_FADE, TR_PUSH, TR_WIPE, TR_COVER, TR_ZOOM, TR_SPLIT, TR_BLINDS };
 
 typedef struct {
     char *s;

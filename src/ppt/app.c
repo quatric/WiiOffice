@@ -3014,11 +3014,11 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Slide");
     } else if (cur_tab == TAB_SHOW) {
         x0 = x;
-        static const char *tn[7] = {"None", "Fade", "Push", "Wipe", "Cover", "Zoom", "Split"};
-        for (int i = 0; i < 7; i++)
-            if (ui_btn(x + (i % 4) * 46, y + (i / 4) * 28, 44, 26, tn[i], 0, 11, DK.s[cur]->trans == i, 1))
+        static const char *tn[8] = {"None", "Fade", "Push", "Wipe", "Cover", "Zoom", "Split", "Blinds"};
+        for (int i = 0; i < 8; i++)
+            if (ui_btn(x + (i % 3) * 61, y + (i / 3) * 19, 59, 18, tn[i], 0, 10, DK.s[cur]->trans == i, 1))
                 do_cmd(CMD_TRANS, i);
-        if (ui_btn(x + 138, y + 28, 44, 26, "All", 0, 11, 0, 1)) do_cmd(CMD_TRANSALL, 0);
+        if (ui_btn(x + 122, y + 38, 59, 18, "All", 0, 10, 0, 1)) do_cmd(CMD_TRANSALL, 0);
         x += 186;
         ui_group_label(x0, x - x0, "Transition");
         ui_vsep(x, y, 62);
@@ -4228,6 +4228,15 @@ static void show_run(void)
             gfx_rect(0, 0, W, H, RGB(0, 0, 0));
             show_slide(show_idx, 0);
             gfx_unclip();
+        } else if (tr == TR_BLINDS) { /* five slats opening downwards */
+            if (from >= 0) show_slide(from, 0);
+            float slat = H / 5;
+            for (int i = 0; i < 5; i++) {
+                gfx_clip(0, (int)(i * slat), (int)W, (int)(slat * e) + 1);
+                gfx_rect(0, 0, W, H, RGB(0, 0, 0));
+                show_slide(show_idx, 0);
+                gfx_unclip();
+            }
         } else if (tr == TR_WIPE) {
             if (from >= 0) show_slide(from, 0);
             gfx_clip(0, 0, (int)(e * W) + 1, (int)H);

@@ -987,11 +987,12 @@ int pptx_load(const char *path)
                 if (b.found == 1) s->bg = b.bg;
                 s->fade = b.grad;
                 /* the transition is a short element of its own: look for it in the text */
-                static const char *const tr[6] = {"<p:fade", "<p:push", "<p:wipe", "<p:cover", "<p:zoom", "<p:split"};
+                static const char *const tr[7] = {"<p:fade", "<p:push",  "<p:wipe",  "<p:cover",
+                                                  "<p:zoom", "<p:split", "<p:blinds"};
                 for (long at = 0; at + 14 < bn; at++)
                     if (!memcmp(sx + at, "<p:transition", 13)) {
                         for (long k = at; k + 7 < bn && k < at + 200; k++)
-                            for (int t = 0; t < 6; t++)
+                            for (int t = 0; t < 7; t++)
                                 if (k + (long)strlen(tr[t]) <= bn && !memcmp(sx + k, tr[t], strlen(tr[t])))
                                     s->trans = t + 1;
                         break;
@@ -1637,8 +1638,8 @@ int pptx_save(const char *path)
                 s->n + 2, (long)(DK.w * 12700) - 1600200, (long)(DK.h * 12700) - 501650, i + 1);
         buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
         if (s->trans) {
-            static const char *const kind[6] = {"fade", "push", "wipe", "cover", "zoom", "split"};
-            if (s->trans <= 6) buf_f(&b, "<p:transition><p:%s/></p:transition>", kind[s->trans - 1]);
+            static const char *const kind[7] = {"fade", "push", "wipe", "cover", "zoom", "split", "blinds"};
+            if (s->trans <= 7) buf_f(&b, "<p:transition><p:%s/></p:transition>", kind[s->trans - 1]);
         }
         put_timing(&b, s);
         buf_s(&b, "</p:sld>");
