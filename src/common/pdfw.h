@@ -49,6 +49,14 @@ void pdfw_unclip(PdfOut *o);
 void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn);
 /* makes the box open the address when clicked; places within a document are left alone */
 void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url);
+/* a bookmark: its words as code points, how deep it sits (0 outermost), and where it leads */
+typedef struct {
+    const u32 *t;
+    int len, level, page;
+    float y; /* points up from the foot of the page */
+} PdfMark;
+/* the bookmarks of the next pdfw_save, which forgets them again; they are read, not copied */
+void pdfw_outline(const PdfMark *marks, int n);
 /* writes pages of one size, drawn by draw(); picture i is shown with "/Ii Do". 0 when it could not be written */
 int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *o, int page, void *ud), void *ud,
               const PdfPic *pics, int npics);

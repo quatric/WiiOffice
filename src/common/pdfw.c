@@ -244,20 +244,83 @@ void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url)
     pdfw_add(o->links, ") >> >>\n", 7);
 }
 
+static const PdfMark *marks;
+static int nmarks;
+
+void pdfw_outline(const PdfMark *m, int n)
+{
+    marks = m;
+    nmarks = n;
+}
+
+/* the bookmark that m[i] sits under, or -1 */
+static int mark_parent(int i)
+{
+    for (int j = i - 1; j >= 0; j--)
+        if (marks[j].level < marks[i].level) return j;
+    return -1;
+}
+
+/* the outline's root at id `root`, the bookmarks in the objects after it */
+static void outline_out(PdfOut *f, long *at, int root, int first_page)
+{
+    for (int i = -1; i < nmarks; i++) {
+        int id = root + 1 + i, first = -1, last = -1, under = 0;
+        for (int j = i + 1; j < nmarks; j++) {
+            if (i >= 0 && marks[j].level <= marks[i].level) break;
+            under++;
+            if (mark_parent(j) != i) continue;
+            if (first < 0) first = j;
+            last = j;
+        }
+        at[id] = (long)f->n;
+        PUT(f, "%d 0 obj\n<<", id);
+        if (i < 0)
+            PUT(f, " /Type /Outlines");
+        else {
+            int up = mark_parent(i), prev = -1, next = -1;
+            for (int j = 0; j < nmarks; j++) {
+                if (j == i || mark_parent(j) != up) continue;
+                if (j < i) prev = j;
+                if (j > i && next < 0) next = j;
+            }
+            PUT(f, " /Title <FEFF");
+            for (int k = 0; k < marks[i].len; k++) {
+                u32 c = marks[i].t[k];
+                if (c >= 0x10000)
+                    PUT(f, "%04X%04X", (unsigned)(0xD800 + ((c - 0x10000) >> 10)),
+                        (unsigned)(0xDC00 + ((c - 0x10000) & 0x3FF)));
+                else
+                    PUT(f, "%04X", (unsigned)(c < 32 ? ' ' : c));
+            }
+            PUT(f, "> /Parent %d 0 R /Dest [%d 0 R /XYZ 0 %.2f 0]", root + 1 + up, first_page + 2 * marks[i].page,
+                marks[i].y);
+            if (prev >= 0) PUT(f, " /Prev %d 0 R", root + 1 + prev);
+            if (next >= 0) PUT(f, " /Next %d 0 R", root + 1 + next);
+        }
+        if (first >= 0) PUT(f, " /First %d 0 R /Last %d 0 R /Count %d", root + 1 + first, root + 1 + last, under);
+        PUT(f, " >>\nendobj\n");
+    }
+}
+
 int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *, int, void *), void *ud,
               const PdfPic *pics, int npics)
 {
     static const char *const faces[8] = {"Helvetica",   "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
                                          "Times-Roman", "Times-Bold",     "Times-Italic",      "Times-BoldItalic"};
     /* 1 catalog, 2 page list, 3 resources, 4..11 faces, then pictures, then a page and its drawing for each */
-    int first_pic = 12, first_page = first_pic + npics, total = first_page + 2 * pages;
+    int first_pic = 12, first_page = first_pic + npics, root = first_page + 2 * pages;
+    int total = root + (nmarks ? nmarks + 1 : 0);
     long *at = calloc(total, sizeof *at);
     PdfOut f = {0}, page = {0}, links = {0};
     page.high = h;
     page.links = &links;
     page.pics = pics;
     page.npics = npics;
-    if (!at) return 0;
+    if (!at) {
+        nmarks = 0;
+        return 0;
+    }
     PUT(&f, "%%PDF-1.4\n%%\xe2\xe3\xcf\xd3\n");
 #define BEGIN(id)                                                                                                      \
     do {                                                                                                               \
@@ -266,7 +329,9 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     } while (0)
 #define END() PUT(&f, "\nendobj\n")
     BEGIN(1);
-    PUT(&f, "<< /Type /Catalog /Pages 2 0 R >>");
+    PUT(&f, "<< /Type /Catalog /Pages 2 0 R");
+    if (nmarks) PUT(&f, " /Outlines %d 0 R /PageMode /UseOutlines", root);
+    PUT(&f, " >>");
     END();
     BEGIN(2);
     PUT(&f, "<< /Type /Pages /Count %d /Kids [", pages);
@@ -318,6 +383,7 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
         PUT(&f, "endstream");
         END();
     }
+    if (nmarks) outline_out(&f, at, root, first_page);
     long xref = (long)f.n;
     PUT(&f, "xref\n0 %d\n0000000000 65535 f \n", total);
     for (int i = 1; i < total; i++)
@@ -333,5 +399,6 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     free(f.s);
     free(page.s);
     free(links.s);
+    nmarks = 0;
     return ok;
 }

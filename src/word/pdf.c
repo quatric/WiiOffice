@@ -265,5 +265,15 @@ int pdf_save(const char *path)
     doc_layout();
     for (int i = 0; i < doc_npics; i++)
         pics[i] = (PdfPic){doc_pics[i].data, doc_pics[i].n};
+    static PdfMark heads[200]; /* the headings, as bookmarks */
+    int n = 0;
+    for (int pi = 0; pi < D.n && n < 200; pi++) {
+        const Para *p = &D.p[pi];
+        if (p->style < ST_H1 || p->style > ST_H3 || !p->len || !p->nln || p->tbl) continue;
+        int page = page_of(p->ln[0].absy);
+        float y = PG.h - (p->ln[0].absy - page * (PG.h + PAGE_GAP));
+        heads[n++] = (PdfMark){p->t, p->len, p->style - ST_H1, page, y};
+    }
+    pdfw_outline(heads, n);
     return pdfw_save(path, doc_pages + comment_pages(NULL, 0), PG.w, PG.h, draw_page, NULL, pics, doc_npics);
 }
