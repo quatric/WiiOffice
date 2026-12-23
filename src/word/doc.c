@@ -2533,6 +2533,61 @@ int ed_insert_cover(const char *date)
     return 1;
 }
 
+/* "Figure 3: ..." as the number it should be, counting down the document; tables are counted apart */
+static void number_captions(const char *kind)
+{
+    int count = 0, k = (int)strlen(kind);
+    for (int i = 0; i < D.n; i++) {
+        Para *p = &D.p[i];
+        if (p->tbl || p->len < k + 3) continue;
+        int j = 0;
+        while (j < k && p->t[j] == (u8)kind[j])
+            j++;
+        if (j < k || p->t[k] != ' ') continue;
+        int from = k + 1, to = from;
+        while (to < p->len && p->t[to] >= '0' && p->t[to] <= '9')
+            to++;
+        if (to == from || to >= p->len || p->t[to] != ':') continue;
+        char num[12];
+        int len = snprintf(num, sizeof num, "%d", ++count), was = to - from;
+        u16 fid = p->f[from];
+        if (!para_reserve(p, p->len - was + len)) return;
+        memmove(p->t + from + len, p->t + to, (p->len - to) * sizeof *p->t);
+        memmove(p->f + from + len, p->f + to, (p->len - to) * sizeof *p->f);
+        for (j = 0; j < len; j++)
+            p->t[from + j] = (u8)num[j], p->f[from + j] = fid;
+        p->len += len - was;
+        p->dirty = 1;
+    }
+}
+
+/* a numbered line under the picture or table the caret is in */
+int ed_insert_caption(const char *words)
+{
+    int at = caret.p, table = D.p[at].tbl != 0;
+    while (table && at + 1 < D.n && D.p[at + 1].tbl)
+        at++;
+    if (!doc_ins_para(++at)) return 0;
+    Para *p = &D.p[at];
+    p->style = ST_NORMAL;
+    p->list = p->tbl = p->pic = p->pagebreak = p->indent = 0;
+    p->align = D.p[at - 1].pic ? D.p[at - 1].align : AL_LEFT;
+    const char *kind = table ? "Table" : "Figure";
+    char line[NOTELEN];
+    snprintf(line, sizeof line, "%s 1: %s", kind, words);
+    Fmt was = curfmt, small = fmt_default();
+    small.flags |= F_I;
+    small.size2 = 18;
+    curfmt = small;
+    caret = anchor = (Pos){at, 0};
+    ed_insert_utf8(line);
+    curfmt = was;
+    number_captions(kind);
+    caret = anchor = (Pos){at, D.p[at].len};
+    doc_modified = 1;
+    return 1;
+}
+
 int ed_insert_contents(void)
 {
     enum { MAXH = 40 };

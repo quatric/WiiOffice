@@ -135,6 +135,7 @@ enum {
     CMD_CROPMENU,
     CMD_ALTTEXT,
     CMD_FOOTNOTE,
+    CMD_CAPTION,
     CMD_TABMENU,
     CMD_TABSTOP,
     CMD_CROP,
@@ -1571,6 +1572,9 @@ static void do_cmd(int cmd, int arg)
         osk_open(12, id ? "The note (empty removes it)" : arg ? "Endnote" : "Footnote", id ? doc_feet[id - 1] : "", 0);
         break;
     }
+    case CMD_CAPTION:
+        osk_open(13, "Caption", "", 0);
+        break;
     case CMD_ALTTEXT:
         if (D.p[caret.p].pic)
             osk_open(11, "What the picture shows, for those who cannot see it", doc_pics[D.p[caret.p].pic - 1].alt, 0);
@@ -1794,7 +1798,8 @@ static void ribbon_draw(void)
         icon_pagebreak(x + 21, y + 4);
         gfx_text(0, 11, "Page Break", text_cx(0, 11, "Page Break", x, 72), y + 54, C_TEXT);
         x += 76;
-        if (btn(x, y, 40, 56, "Blank", 0, 11, 0, 1)) do_cmd(CMD_BLANKPAGE, 0);
+        if (btn(x, y, 40, 37, "Blank", 0, 11, 0, 1)) do_cmd(CMD_BLANKPAGE, 0);
+        if (btn(x, y + 38, 40, 18, "Caption", 0, 11, 0, 1)) do_cmd(CMD_CAPTION, 0);
         x += 42;
         group_label(x0, x - x0, "Pages");
         vsep(x, y, 62);
@@ -3439,6 +3444,9 @@ int main(int argc, char **argv)
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
                         }
+                    } else if (osk_purpose == 13) {
+                        ck(0);
+                        if (buf[0] && !ed_insert_caption(buf)) set_toast("There is no room for a caption.");
                     } else if (osk_purpose == 12) {
                         int id = ed_foot_here();
                         ck(0);
