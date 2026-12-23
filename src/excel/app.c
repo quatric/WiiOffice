@@ -603,6 +603,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Tab, in a formula", "Take the function suggested"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
+    {"Ctrl+5", "Strikethrough"},
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
     {"Ctrl+;", "Today's date"},
