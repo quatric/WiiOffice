@@ -151,6 +151,7 @@ enum {
     CMD_DIAGRAM,
     CMD_LINKMENU,
     CMD_LINK,
+    CMD_TURNPIC,
     CMD_SHAPEMENU
 };
 
@@ -2843,6 +2844,7 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add("Clear formatting", CMD_CLEARFMT, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Cut object", CMD_CUTOBJ, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Copy object", CMD_COPY, 0, 0xFFFFFFFF, 0);
+            if (SO()->type == OB_PIC) ui_popup_add("Rotate picture", CMD_TURNPIC, 0, 0xFFFFFFFF, 0);
             if (SO()->type != OB_TABLE) ui_popup_add("On click in the show...", CMD_LINKMENU, 0, 0xFFFFFFFF, 0);
         }
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
@@ -2866,6 +2868,18 @@ static void do_cmd(int cmd, int arg)
             SO()->link = arg;
             deck_modified = 1;
             ui_toast(arg ? "A click on it in the slide show goes there." : "Clicks on it just move on.");
+        }
+        break;
+    case CMD_TURNPIC:
+        if (o && o->type == OB_PIC) {
+            ckpt();
+            Obj *pic = SO();
+            float cx = pic->x + pic->w / 2, cy = pic->y + pic->h / 2, side = pic->w;
+            pic->w = pic->h, pic->h = side; /* a quarter turn about its middle */
+            pic->x = cx - pic->w / 2, pic->y = cy - pic->h / 2;
+            pic->turn = (pic->turn + 1) & 3;
+            deck_modified = 1;
+            want_thumb = 1;
         }
         break;
     case CMD_CUTOBJ:

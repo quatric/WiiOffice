@@ -198,12 +198,21 @@ static Pic *pic_of(const u8 *data, long n)
     return old;
 }
 
-int image_draw(const u8 *data, long n, float x, float y, float w, float h)
+int image_draw_turned(const u8 *data, long n, float x, float y, float w, float h, int turn)
 {
     Pic *p = pic_of(data, n);
     if (!p || !p->tex || !p->tex->data) return 0;
-    GRRLIB_DrawImg(x, y, p->tex, 0, w / p->tex->w, h / p->tex->h, 0xFFFFFFFF);
+    turn &= 3;
+    float ow = turn & 1 ? h : w, oh = turn & 1 ? w : h; /* its size before turning */
+    /* it turns about its top left corner, which lands on a different corner of the box each time */
+    GRRLIB_DrawImg(x + (turn == 1 || turn == 2 ? w : 0), y + (turn >= 2 ? h : 0), p->tex, 90 * turn, ow / p->tex->w,
+                   oh / p->tex->h, 0xFFFFFFFF);
     return 1;
+}
+
+int image_draw(const u8 *data, long n, float x, float y, float w, float h)
+{
+    return image_draw_turned(data, n, x, y, w, h, 0);
 }
 
 int image_size(const u8 *data, long n, int *w, int *h)

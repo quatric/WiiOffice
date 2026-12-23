@@ -5,6 +5,8 @@
 
 /* draw the picture held in these file bytes into the box; 0 when it cannot be read */
 int image_draw(const u8 *data, long n, float x, float y, float w, float h);
+/* the same, turned so many quarter turns clockwise; x, y, w, h is the box it ends up in */
+int image_draw_turned(const u8 *data, long n, float x, float y, float w, float h, int turn);
 /* the picture's size in pixels; 0 when it cannot be read */
 int image_size(const u8 *data, long n, int *w, int *h);
 void image_flush(void);

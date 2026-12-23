@@ -157,7 +157,7 @@ typedef struct {
     const char *part;
     int nopics, skip, kind, cur;
     int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end, in_lnSpc;
-    int flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
+    int quarter, flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
         p_has_text;
     int cx_set;
     /* groups: how places inside each open one map onto the slide */
@@ -285,7 +285,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->cur = p->sl->n - 1;
         o->xid = 0;
         p->kind = t == OB_TEXT ? 1 : t == OB_LINE ? 2 : 3;
-        p->flipH = p->flipV = p->istx = p->arrow = p->geom_line = p->ctr = p->anchor_set = p->drop_obj = 0;
+        p->quarter = p->flipH = p->flipV = p->istx = p->arrow = p->geom_line = p->ctr = p->anchor_set = p->drop_obj = 0;
         o->fill = COLOR_NONE;
         o->line = COLOR_NONE;
         o->linew = 1;
@@ -315,7 +315,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
     } else if (!strcmp(el, "spPr"))
         p->in_spPr = 1;
     else if (!strcmp(el, "xfrm") && p->in_spPr) {
-        const char *v = attr(a, "flipH");
+        const char *v = attr(a, "rot");
+        long rot = v ? strtol(v, NULL, 10) : 0;
+        p->quarter = rot % 5400000 ? 0 : (int)(rot / 5400000 % 4 + 4) % 4;
+        v = attr(a, "flipH");
         p->flipH = v && v[0] == '1';
         v = attr(a, "flipV");
         p->flipV = v && v[0] == '1';
@@ -554,6 +557,14 @@ static void sl_end(void *ud, const char *el0)
                 o->y = o->y * p->grp[p->ngrp].sy + p->grp[p->ngrp].ty;
                 o->w *= p->grp[p->ngrp].sx;
                 o->h *= p->grp[p->ngrp].sy;
+            }
+            if (o->type == OB_PIC && p->quarter && o->w > NOXF / 2 && o->h > NOXF / 2) {
+                o->turn = p->quarter;
+                if (o->turn & 1) { /* the file gives the box before turning, about the same middle */
+                    float cx = o->x + o->w / 2, cy = o->y + o->h / 2, side = o->w;
+                    o->w = o->h, o->h = side;
+                    o->x = cx - o->w / 2, o->y = cy - o->h / 2;
+                }
             }
             if (o->type == OB_LINE && p->arrow) o->type = OB_ARROW;
             if (o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC)
@@ -1139,7 +1150,16 @@ static void put_xfrm(Buf *b, const Obj *o)
         h = -h;
         fv = 1;
     }
-    buf_f(b, "<a:xfrm%s%s><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>",
+    char rot[24] = "";
+    if (o->type == OB_PIC && o->turn) {
+        snprintf(rot, sizeof rot, " rot=\"%d\"", o->turn * 5400000);
+        if (o->turn & 1) { /* the box as it was before turning */
+            float cx = x + w / 2, cy = y + h / 2, side = w;
+            w = h, h = side;
+            x = cx - w / 2, y = cy - h / 2;
+        }
+    }
+    buf_f(b, "<a:xfrm%s%s%s><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>", rot,
           fh ? " flipH=\"1\"" : "", fv ? " flipV=\"1\"" : "", (long)(x * EMU), (long)(y * EMU), (long)(w * EMU),
           (long)(h * EMU));
 }
