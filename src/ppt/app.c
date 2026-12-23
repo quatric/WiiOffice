@@ -4884,6 +4884,12 @@ static void show_run(void)
     u32 secs = (ui.frame - show_start) / 60;
     snprintf(t, sizeof t, "%u:%02u    %d/%d", (unsigned)(secs / 60), (unsigned)(secs % 60), show_idx + 1, DK.n);
     gfx_text(0, 11, t, W - gfx_text_w(0, 11, t) - 10, H - 8, RGB(110, 110, 110));
+    const char *ts = ui_toast_get(); /* there is no status bar here to show a message in */
+    if (ts) {
+        float tw = gfx_text_w(0, 16, ts);
+        gfx_rect((W - tw) / 2 - 10, H - 62, tw + 20, 28, COL(0, 0, 0, 200));
+        gfx_text(0, 16, ts, (W - tw) / 2, H - 43, RGB(255, 235, 150));
+    }
     if (show_all) all_draw(); /* over everything else */
 }
 
