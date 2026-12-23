@@ -828,4 +828,14 @@ void slide_render(const Slide *s, float ox, float oy, float k, int flags, const 
         if (s->o[i].anim && deck_reveal >= 0 && shown++ >= deck_reveal) continue;
         obj_render(&s->o[i], ox, oy, k, flags, &s->o[i] == editing, cp, ci);
     }
+    int px = (int)(DK.h * k / 30);
+    if (DK.numbers && px >= 7)
+        for (int i = 0; i < DK.n; i++)
+            if (DK.s[i] == s) {
+                char t[12];
+                snprintf(t, sizeof t, "%d", i + 1);
+                gfx_text(0, px, t, ox + DK.w * k - gfx_text_w(0, px, t) - px, oy + DK.h * k - px * 0.8f,
+                         rgba(THEMES[DK.theme].text));
+                break;
+            }
 }

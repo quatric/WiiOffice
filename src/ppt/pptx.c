@@ -700,6 +700,7 @@ static void read_extras(Slide *s, const char *sx, long n)
         const char *close = find_in(root, end, ">");
         if (close && find_in(root, close, " show=\"0\"")) s->hidden = 1;
     }
+    if (find_in(sx, end, "type=\"sldNum\"")) DK.numbers = 1;
     const char *tm = find_in(sx, end, "<p:timing");
     for (const char *t = tm; t && (t = find_in(t, end, "<p:spTgt spid=\""));) {
         t += 15;
@@ -1390,6 +1391,15 @@ int pptx_save(const char *path)
             } else
                 put_obj(&b, o, k + 2, 0);
         }
+        if (DK.numbers)
+            buf_f(
+                &b,
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Slide Number\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/>"
+                "</p:cNvSpPr><p:nvPr><p:ph type=\"sldNum\" sz=\"quarter\" idx=\"12\"/></p:nvPr></p:nvSpPr><p:spPr>"
+                "<a:xfrm><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"1219200\" cy=\"365125\"/></a:xfrm></p:spPr>"
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"r\"/><a:fld id=\"{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}\" "
+                "type=\"slidenum\"><a:rPr lang=\"en-US\" sz=\"1200\"/><a:t>%d</a:t></a:fld></a:p></p:txBody></p:sp>",
+                s->n + 2, (long)(DK.w * 12700) - 1600200, (long)(DK.h * 12700) - 501650, i + 1);
         buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
         if (s->trans) {
             static const char *const kind[6] = {"fade", "push", "wipe", "cover", "zoom", "split"};

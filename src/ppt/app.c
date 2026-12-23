@@ -63,6 +63,7 @@ enum {
     CMD_THEME,
     CMD_BGMENU,
     CMD_BG,
+    CMD_NUMBERS,
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_NOTES,
@@ -1241,6 +1242,10 @@ static void do_cmd(int cmd, int arg)
         DK.theme = arg;
         deck_modified = 1;
         break;
+    case CMD_NUMBERS:
+        DK.numbers = !DK.numbers;
+        deck_modified = 1;
+        break;
     case CMD_BGMENU:
         ui_popup_open(px_, py_);
         ui_popup_add("Theme Default", CMD_BG, COLOR_NONE, THEMES[DK.theme].bg, 0);
@@ -1680,6 +1685,8 @@ static void ribbon_draw(void)
             do_cmd(CMD_BGMENU, 0);
         }
         x += 100;
+        if (ui_btn(x, y, 66, 52, "Numbers", 0, 11, DK.numbers, 1)) do_cmd(CMD_NUMBERS, 0);
+        x += 70;
         ui_group_label(x0, x - x0, "Slide");
     } else if (cur_tab == TAB_SHOW) {
         x0 = x;

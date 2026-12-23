@@ -357,6 +357,8 @@ typedef struct {
     Sheet *sh;
     int rule; /* the conditional format being read, or -1 */
     Rule pend;
+    int in_formula; /* the number a highlight rule compares with */
+    Buf cf;
     SS *ss;
     u16 *xf2style;
     int nxf;
@@ -417,7 +419,14 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.type = !strcmp(t, "dataBar") ? RULE_BAR : RULE_SCALE;
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "cellIs")) {
+            const char *op = attr(a, "operator");
+            if (op && (!strcmp(op, "greaterThan") || !strcmp(op, "lessThan")))
+                x->pend.type = !strcmp(op, "greaterThan") ? RULE_GT : RULE_LT;
         }
+    } else if (!strcmp(l, "formula") && x->rule >= 0 && x->pend.type >= RULE_GT) {
+        x->in_formula = 1;
+        buf_clear(&x->cf);
     } else if (!strcmp(l, "col")) {
         int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
         double w = (v = attr(a, "width")) ? atof(v) : 0;
@@ -475,7 +484,17 @@ static void sx_end(void *ud, const char *el)
     const char *l = local(el);
     if (!strcmp(l, "v"))
         x->in_v = 0;
-    else if (!strcmp(l, "f"))
+    else if (!strcmp(l, "formula") && x->in_formula) {
+        x->in_formula = 0;
+        char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
+        double v = strtod(txt, &end);
+        /* a rule that compares with another cell or a formula is not one this can draw */
+        if (x->rule >= 0 && end != txt && !*end && x->sh->nrule < MAXRULES) {
+            x->pend.val = v;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+        }
+        x->rule = -1;
+    } else if (!strcmp(l, "f"))
         x->in_f = 0;
     else if (!strcmp(l, "t"))
         x->in_t = 0;
@@ -538,7 +557,9 @@ static void sx_end(void *ud, const char *el)
 static void sx_chars(void *ud, const char *t, int n)
 {
     SX *x = ud;
-    if (x->in_v)
+    if (x->in_formula)
+        buf_put(&x->cf, t, n);
+    else if (x->in_v)
         buf_put(&x->v, t, n);
     else if (x->in_f)
         buf_put(&x->f, t, n);
@@ -995,6 +1016,7 @@ int xlsx_load(const char *path)
         free(x->v.b);
         free(x->f.b);
         free(x->t.b);
+        free(x->cf.b);
         free(x);
         ok = 1;
     }
@@ -1181,7 +1203,10 @@ int xlsx_save(const char *path)
     }
     buf_s(
         &stx,
-        "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>");
+        "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"2\">"
+        "<dxf><font><color rgb=\"FF9C0006\"/></font><fill><patternFill><bgColor rgb=\"FFFFC7CE\"/></patternFill></fill></dxf>"
+        "<dxf><font><color rgb=\"FF006100\"/></font><fill><patternFill><bgColor rgb=\"FFC6EFCE\"/></patternFill></fill></dxf>"
+        "</dxfs></styleSheet>");
 
     buf_s(
         &ct,
@@ -1299,6 +1324,13 @@ int xlsx_save(const char *path)
             ref_str(q->r1, q->c1, p1);
             ref_str(q->r2, q->c2, p2);
             buf_f(&sx, "<conditionalFormatting sqref=\"%s:%s\">", p1, p2);
+            if (q->type == RULE_GT || q->type == RULE_LT) {
+                buf_f(&sx,
+                      "<cfRule type=\"cellIs\" dxfId=\"%d\" priority=\"%d\" operator=\"%s\"><formula>%.15g</formula>"
+                      "</cfRule></conditionalFormatting>",
+                      q->type == RULE_GT ? 1 : 0, i + 1, q->type == RULE_GT ? "greaterThan" : "lessThan", q->val);
+                continue;
+            }
             buf_f(
                 &sx,
                 q->type == RULE_BAR

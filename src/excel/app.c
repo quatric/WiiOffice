@@ -952,6 +952,26 @@ static void on_osk_goal(const char *s)
 
 static float px_, py_;
 
+static u8 rule_kind;
+
+static void on_osk_rule(const char *s)
+{
+    char *end;
+    double v = strtod(s, &end);
+    Sheet *sh = SH();
+    if (end == s) {
+        ui_toast("Type a number.");
+        return;
+    }
+    if (sh->nrule >= MAXRULES) {
+        ui_toast("This sheet has all the rules it can hold.");
+        return;
+    }
+    ckpt();
+    sh->rules[sh->nrule++] = (Rule){rmin(), cmin(), rmax(), cmax(), rule_kind, v};
+    book_touch();
+}
+
 /* AutoFilter: the first filled cell of the column is its heading */
 static char filter_vals[14][40];
 static int filter_col, filter_head;
@@ -1866,6 +1886,12 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_RULE: {
         Sheet *sh = SH();
+        if (arg == RULE_GT || arg == RULE_LT) {
+            rule_kind = (u8)arg;
+            ui_osk(arg == RULE_GT ? "Highlight cells greater than" : "Highlight cells less than", "", 0, 24,
+                   on_osk_rule);
+            break;
+        }
         ckpt();
         if (arg < 0) { /* take away the ones touching the selection */
             int k = 0;
@@ -2291,7 +2317,9 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 80, 18, "Data Bars", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_BAR);
         if (ui_btn(x, y + 19, 80, 18, "Colour Scale", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_SCALE);
         if (ui_btn(x, y + 38, 80, 18, "Clear Colours", 0, 10, 0, 1)) do_cmd(CMD_RULE, -1);
-        x += 84;
+        if (ui_btn(x + 82, y, 62, 28, "Over...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_GT);
+        if (ui_btn(x + 82, y + 30, 62, 28, "Under...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_LT);
+        x += 148;
         ui_group_label(x0, x - x0, "Conditional");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2589,7 +2617,10 @@ static void draw_grid(void)
                 Val v = r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 ? cell_value(sh, r, c) : (Val){V_EMPTY};
                 if (v.t == V_NUM) {
                     float k = hi > lo ? (float)((v.n - lo) / (hi - lo)) : 0.5f;
-                    if (q->type == RULE_BAR) {
+                    if (q->type == RULE_GT || q->type == RULE_LT) {
+                        if (q->type == RULE_GT ? v.n > q->val : v.n < q->val)
+                            gfx_rect(x, y, cw(c), rh(r), q->type == RULE_GT ? RGB(198, 239, 206) : RGB(255, 199, 206));
+                    } else if (q->type == RULE_BAR) {
                         float from = lo > 0 ? 0 : lo;
                         float w = hi > from ? (float)((v.n - from) / (hi - from)) : 0;
                         gfx_rect(x + 1, y + 2, (cw(c) - 3) * w, rh(r) - 4, RGB(155, 187, 230));

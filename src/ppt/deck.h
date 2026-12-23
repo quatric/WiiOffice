@@ -70,6 +70,7 @@ typedef struct {
     int n, cap;
     float w, h;
     int theme;
+    int numbers; /* slide numbers in the corner */
 } Deck;
 extern Deck DK;
 extern const Theme THEMES[];

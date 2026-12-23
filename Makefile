@@ -32,7 +32,7 @@ else
 APPINC := -Isrc/$(APP)
 SRCDIRS := common $(APP)
 endif
-CFLAGS := -g -O2 -Wall $(MACHDEP) -Isrc/common $(APPINC) \
+CFLAGS := -g -O2 -Wall $(MACHDEP) -MMD -MP -Isrc/common $(APPINC) \
           -I$(V)/libwiiinput/include -I$(V)/libwiiosk/include -I$(V)/libwiiupdate/include \
           -I$(LIBOGC_INC) -I$(PORTLIBS)/include -I$(PORTLIBS)/include/freetype2
 LDFLAGS := -g $(MACHDEP) -Wl,-Map,$(BUILD)/$(TARGET).map
@@ -53,6 +53,8 @@ $(BUILD)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	@echo $(notdir $<)
 	@$(CC) $(CFLAGS) -c $< -o $@
+# a changed header rebuilds everything that includes it
+-include $(OFILES:.o=.d)
 
 # Homebrew Channel layout
 package: $(TARGET).dol
