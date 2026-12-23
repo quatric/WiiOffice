@@ -1699,11 +1699,19 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_DUPOBJ:
         if (o) {
-            group_clear();
-            o->marked = 0;
             ckpt();
             edit_obj = -1;
-            add_clone(o, 20, 20);
+            if (!grouped()) {
+                group_clear();
+                add_clone(o, 20, 20);
+                break;
+            }
+            for (int i = 0, n = CS()->n; i < n; i++) { /* the copies become the selection */
+                if (!CS()->o[i].marked) continue;
+                CS()->o[i].marked = 0;
+                add_clone(&CS()->o[i], 20, 20);
+                if (CS()->n > n) CS()->o[CS()->n - 1].marked = 1;
+            }
         }
         break;
     case CMD_COPY:
