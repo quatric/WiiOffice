@@ -989,21 +989,13 @@ int pptx_load(const char *path)
                     o->y = src->y;
                     o->w = src->w;
                     o->h = src->h;
-                } else if (o->ph == PH_TITLE) {
-                    o->x = 66;
-                    o->y = 28;
-                    o->w = DK.w - 132;
-                    o->h = 100;
-                } else if (o->ph == PH_SUBTITLE) {
-                    o->x = 120;
-                    o->y = 284;
-                    o->w = DK.w - 240;
-                    o->h = 130;
-                } else if (o->ph == PH_BODY) {
-                    o->x = 66;
-                    o->y = 138;
-                    o->w = DK.w - 132;
-                    o->h = DK.h - 180;
+                } else if (o->ph == PH_TITLE || o->ph == PH_SUBTITLE || o->ph == PH_BODY) {
+                    /* where a 960 x 540 slide has them, in proportion to this one */
+                    float kx = DK.w / 960.f, ky = DK.h / 540.f;
+                    o->x = (o->ph == PH_SUBTITLE ? 120 : 66) * kx;
+                    o->y = (o->ph == PH_TITLE ? 28 : o->ph == PH_SUBTITLE ? 284 : 138) * ky;
+                    o->w = (o->ph == PH_SUBTITLE ? 720 : 828) * kx;
+                    o->h = (o->ph == PH_TITLE ? 100 : o->ph == PH_SUBTITLE ? 130 : 360) * ky;
                 } else {
                     o->x = 100;
                     o->y = 100;
