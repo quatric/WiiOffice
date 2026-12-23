@@ -133,6 +133,8 @@ enum {
     CMD_PICTURE,
     CMD_PICSIZE,
     CMD_CROPMENU,
+    CMD_TABMENU,
+    CMD_TABSTOP,
     CMD_CROP,
     CMD_HEADER,
     CMD_LINK,
@@ -1537,6 +1539,26 @@ static void do_cmd(int cmd, int arg)
     case CMD_PICTURE:
         add_picture(arg);
         break;
+    case CMD_TABMENU: {
+        static const char *const how[4] = {"Right, at the margin", "Right, with dots", "Centre, in the middle",
+                                           "Clear tab stops"};
+        pn = 0;
+        for (int i = 0; i < 4; i++)
+            popup_add(how[i], CMD_TABSTOP, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_TABSTOP: {
+        int across = (int)(col_width() * 20);
+        ck(0);
+        if (arg == 3)
+            ed_tab_stop(-1, 0, 0);
+        else if (arg == 2)
+            ed_tab_stop(across / 2, TAB_CENTER, 0);
+        else
+            ed_tab_stop(across, TAB_RIGHT, arg == 1);
+        set_toast(arg == 3 ? "Tab stops cleared." : "Press Tab to reach the new stop.");
+        break;
+    }
     case CMD_CROPMENU: {
         static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",
                                            "Show it all again"};
@@ -1851,7 +1873,12 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (btn(x, y, 56, 52, "Two", 0, 11, PG.two, 1)) do_cmd(CMD_COLUMNS, 0);
+        if (btn(x, y, 56, 25, "Two", 0, 11, PG.two, 1)) do_cmd(CMD_COLUMNS, 0);
+        if (btn(x, y + 27, 56, 25, "Tabs v", 0, 11, D.p[caret.p].tabs != 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_TABMENU, 0);
+        }
         x += 60;
         group_label(x0, x - x0, "Columns");
         vsep(x, y, 62);

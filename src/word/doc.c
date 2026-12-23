@@ -1644,6 +1644,29 @@ void ed_toggle_box(void)
     }
 }
 
+void ed_tab_stop(int pos, int kind, int lead)
+{
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    for (int pi = a.p; pi <= b.p && pi < D.n; pi++) {
+        Para *p = &D.p[pi];
+        if (p->tbl) continue; /* a tab there is the wall between two cells */
+        TabSet t = {0};
+        if (pos >= 0) {
+            if (p->tabs) { /* keep the others */
+                const TabSet *was = &doc_tabs[p->tabs - 1];
+                for (int k = 0; k < was->n && t.n < MAXSTOPS - 1; k++)
+                    if (abs(was->pos[k] - pos) > 20)
+                        t.pos[t.n] = was->pos[k], t.kind[t.n] = was->kind[k], t.lead[t.n] = was->lead[k], t.n++;
+            }
+            t.pos[t.n] = pos, t.kind[t.n] = kind, t.lead[t.n] = lead, t.n++;
+        }
+        p->tabs = tabset_add(&t);
+        p->dirty = 1;
+    }
+    doc_modified = 1;
+}
+
 void ed_toggle_line(void)
 {
     if (D.p[caret.p].tbl) return;

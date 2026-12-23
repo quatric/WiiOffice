@@ -208,7 +208,9 @@ typedef struct {
     s16 pos[MAXSTOPS];                    /* twentieths of a point from the left margin */
 } TabSet;
 extern TabSet doc_tabs[MAXTABSETS];
-int tabset_add(const TabSet *t);                  /* 1 + its place, 0 when empty or out of room */
+int tabset_add(const TabSet *t);
+/* gives the selected paragraphs one more stop, this far (twentieths of a point) from the margin; -1 clears them */
+void ed_tab_stop(int pos, int kind, int lead);    /* 1 + its place, 0 when empty or out of room */
 int tab_leader(const Para *p, int i, float xcur); /* what fills the tab at i, which starts xcur into its line */
 float tab_adv(const Para *p, int i, float xcur);  /* and how far it reaches */
 extern char doc_authors[MAXNOTES][AUTHORLEN];     /* empty: written here */
