@@ -76,6 +76,8 @@ enum {
     CMD_PASTE,
     CMD_FIND,
     CMD_FINDNEXT,
+    CMD_FINDCASE,
+    CMD_FINDWHOLE,
     CMD_REPLACE,
     CMD_COUNT,
     CMD_COMMENT,
@@ -575,14 +577,23 @@ static u32 lower(u32 c)
     return c >= 'A' && c <= 'Z' ? c + 32 : c;
 }
 
+static int find_case, find_whole; /* Find minds capitals, and only takes whole words */
+
+static int word_char(u32 c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c < 0x2000);
+}
+
 /* the first match at or after `from` in that paragraph, -1 for none */
 static int find_in(const Para *p, int from, const u32 *s, int n)
 {
     for (int i = from; i + n <= p->len; i++) {
         int k = 0;
-        while (k < n && lower(p->t[i + k]) == lower(s[k]))
+        while (k < n && (find_case ? p->t[i + k] == s[k] : lower(p->t[i + k]) == lower(s[k])))
             k++;
-        if (k == n) return i;
+        if (k < n) continue;
+        if (find_whole && ((i > 0 && word_char(p->t[i - 1])) || (i + n < p->len && word_char(p->t[i + n])))) continue;
+        return i;
     }
     return -1;
 }
@@ -853,6 +864,14 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_FIND:
         osk_open(3, "Find", find_s, 0);
+        break;
+    case CMD_FINDCASE:
+        find_case = !find_case;
+        set_toast(find_case ? "Find now minds capitals." : "Find ignores capitals.");
+        break;
+    case CMD_FINDWHOLE:
+        find_whole = !find_whole;
+        set_toast(find_whole ? "Find now takes whole words only." : "Find takes parts of words too.");
         break;
     case CMD_FINDNEXT:
         if (find_s[0])
@@ -1451,7 +1470,9 @@ static void ribbon_draw(void)
                 icon_selectall(bx + 19, y + 12);
             gfx_text(0, 11, en[i], text_cx(0, 11, en[i], bx, 60), y + 54, C_TEXT);
         }
-        x += 188;
+        if (btn(x + 186, y, 46, 26, "Aa =", 0, 11, find_case, 1)) do_cmd(CMD_FINDCASE, 0);
+        if (btn(x + 186, y + 28, 46, 26, "Word", 0, 11, find_whole, 1)) do_cmd(CMD_FINDWHOLE, 0);
+        x += 236;
         group_label(x0, x - x0, "Editing");
         vsep(x, y, 62);
         x += 6;
