@@ -234,6 +234,20 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         double z = (x - mean) / sd;
         NUMRET(cum ? 0.5 * erfc(-z / sqrt(2.0)) : exp(-z * z / 2) / (sd * sqrt(2 * M_PI)));
     }
+    if (IS("CONFIDENCE") || IS("CONFIDENCE.NORM")) { /* half the width of the interval around a mean */
+        WANT(3);
+        double alpha = ARG(0), sd = ARG(1), size = floor(ARG(2));
+        if (alpha <= 0 || alpha >= 1 || sd <= 0 || size < 1) RET(verr("#NUM!"));
+        double lo = 0, hi = 40;
+        for (int i = 0; i < 80; i++) {
+            double mid = (lo + hi) / 2;
+            if (erfc(mid / sqrt(2)) > alpha) /* both tails beyond mid */
+                lo = mid;
+            else
+                hi = mid;
+        }
+        NUMRET(lo * sd / sqrt(size));
+    }
     if (IS("NORM.INV") || IS("NORMINV") || IS("NORM.S.INV") || IS("NORMSINV")) {
         int std = IS("NORM.S.INV") || IS("NORMSINV");
         WANT(std ? 1 : 3);
@@ -1182,7 +1196,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         free(l.v);
         RET(v);
     }
-    if (IS("CORREL") || IS("RSQ") || IS("SLOPE") || IS("INTERCEPT") || IS("COVAR") || IS("STEYX")) {
+    if (IS("CORREL") || IS("PEARSON") || IS("RSQ") || IS("SLOPE") || IS("INTERCEPT") || IS("COVAR") || IS("STEYX")) {
         WANT(2);
         Fit f = fit_of(a[0], a[1]);
         if (IS("COVAR")) RET(f.n ? vnum(f.sxy / f.n) : verr("#DIV/0!"));
@@ -1538,6 +1552,37 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         double pay = payment(r, np, pv, fv), g = pow(1 + r, per - 1);
         double owed = r ? pv * g + pay * (g - 1) / r : pv + pay * (per - 1);
         NUMRET(IS("IPMT") ? -owed * r : pay + owed * r);
+    }
+    if (IS("CUMIPMT") || IS("CUMPRINC")) {
+        WANT(6);
+        double r = ARG(0), np = ARG(1), pv = ARG(2), from = ceil(ARG(3)), to = floor(ARG(4)), type = ARG(5);
+        if (r <= 0 || np <= 0 || pv <= 0 || from < 1 || to < from || to > np || to > 100000 || (type != 0 && type != 1))
+            RET(verr("#NUM!"));
+        double pay = -pv * r / (1 - pow(1 + r, -np)) / (type ? 1 + r : 1), owed = pv, sum = 0;
+        for (int i = 1; i <= (int)to; i++) {
+            /* owed is what is left after the last payment; paid in advance, the first one is all loan */
+            double interest = type && i == 1 ? 0 : -owed * r;
+            double principal = pay - interest;
+            if (i >= (int)from) sum += IS("CUMIPMT") ? interest : principal;
+            owed += principal;
+        }
+        NUMRET(sum);
+    }
+    if (IS("DB")) { /* declining balance at a fixed rate, rounded to three places as the other spreadsheets do */
+        WANT(4);
+        double cost = ARG(0), salvage = ARG(1), life = floor(ARG(2)), per = floor(ARG(3)), month = n > 4 ? floor(ARG(4)) : 12;
+        if (cost < 0 || salvage < 0 || life <= 0 || per < 1 || month < 1 || month > 12 || per > life + (month < 12) ||
+            per > 10000)
+            RET(verr("#NUM!"));
+        if (cost == 0) NUMRET(0);
+        double rate = floor((1 - pow(salvage / cost, 1 / life)) * 1000 + 0.5) / 1000;
+        double total = cost * rate * month / 12, take = total;
+        for (int i = 2; i <= (int)per; i++) {
+            take = (cost - total) * rate;
+            if (i == (int)life + 1) take = take * (12 - month) / 12;
+            total += take;
+        }
+        NUMRET(take);
     }
     if (IS("DDB")) {
         WANT(4);
