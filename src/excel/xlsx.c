@@ -331,6 +331,20 @@ static int map_numfmt(Styles *s, int id)
     case 43:
     case 44:
         return NF_CURRENCY;
+    case 11:
+    case 48:
+        return NF_SCI;
+    case 12:
+    case 13:
+        return NF_FRACTION;
+    case 18:
+    case 19:
+    case 20:
+    case 21:
+    case 45:
+    case 46:
+    case 47:
+        return NF_TIME;
     case 14:
     case 15:
     case 16:
@@ -342,7 +356,11 @@ static int map_numfmt(Styles *s, int id)
         if (s->nfm[i].id == id) {
             const char *c = s->nfm[i].code;
             if (strchr(c, '%')) return strchr(c, '.') ? NF_PERCENT2 : NF_PERCENT0;
+            if (strstr(c, "mmmm")) return NF_LONGDATE;
             if (strstr(c, "yy") || strstr(c, "mmm") || strstr(c, "dd")) return NF_DATE;
+            if (strstr(c, "h:") || strstr(c, "mm:ss")) return NF_TIME;
+            if (strstr(c, "E+")) return NF_SCI;
+            if (strstr(c, "?/")) return NF_FRACTION;
             if (strchr(c, '$')) return NF_CURRENCY;
             if (strstr(c, "#,##0.00")) return NF_THOUSANDS2;
             if (strstr(c, "#,##0")) return NF_THOUSANDS;
@@ -1039,7 +1057,7 @@ int xlsx_load(const char *path)
 /* ================================================================ save */
 static int nf_to_id(int nf)
 {
-    static const int m[NF_COUNT] = {0, 2, 3, 9, 164, 10, 14, 1, 4};
+    static const int m[NF_COUNT] = {0, 2, 3, 9, 164, 10, 14, 1, 4, 20, 11, 165, 12};
     return m[nf];
 }
 
@@ -1147,7 +1165,9 @@ int xlsx_save(const char *path)
     buf_s(
         &stx,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
-    buf_s(&stx, "<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"&quot;$&quot;#,##0.00\"/></numFmts>");
+    buf_s(
+        &stx,
+        "<numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"&quot;$&quot;#,##0.00\"/><numFmt numFmtId=\"165\" formatCode=\"d mmmm yyyy\"/></numFmts>");
     buf_f(&stx, "<fonts count=\"%d\">", nst);
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);

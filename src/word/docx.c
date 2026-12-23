@@ -296,7 +296,7 @@ typedef struct {
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
-    int style, align, list, pbbefore;
+    int style, align, list, pbbefore, pbdr, hr;
     int depth_skip;     /* inside w:instrText / drawing etc. */
     const char *numxml; /* word/numbering.xml, for bullet vs. numbered lists */
     Buf text;
@@ -457,6 +457,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->before = 0;
             np->after = 8;
             np->pagebreak = 0;
+            np->hr = 0;
             np->tbl = 0;
             np->spread = np->indent = 0;
         }
@@ -469,6 +470,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->align = AL_LEFT;
         s->list = 0;
         s->pbbefore = 0;
+        s->pbdr = s->hr = 0;
         s->base = fmt_default();
         curfmt = s->base;
         return;
@@ -520,6 +522,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->list = num_kind(s->numxml, v);
         } else if (!strcmp(el, "w:pageBreakBefore"))
             s->pbbefore = 1;
+        else if (!strcmp(el, "w:pBdr"))
+            s->pbdr = 1;
+        else if (s->pbdr && !strcmp(el, "w:bottom"))
+            s->hr = !attr(a, "w:val") || (strcmp(attr(a, "w:val"), "nil") && strcmp(attr(a, "w:val"), "none"));
         else if (!strcmp(el, "w:rPr"))
             s->in_rpr = 1;
         return;
@@ -634,6 +640,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->align = s->align;
         p->list = s->list;
         p->pagebreak = s->pbbefore;
+        p->hr = s->hr;
         return;
     }
     if (!strcmp(el, "w:t")) {
@@ -868,6 +875,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"%d\"/></w:numPr>", p->list);
         buf_s(b, t);
     }
+    if (p->hr) buf_s(b, "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/></w:pBdr>");
     snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);
     if (p->spread) {

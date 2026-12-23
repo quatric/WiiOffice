@@ -92,6 +92,7 @@ enum {
     CMD_REDO,
     CMD_SELALL,
     CMD_SORT,
+    CMD_HLINE,
     CMD_SAVE,
     CMD_SAVEAS,
     CMD_NEW,
@@ -832,6 +833,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_REPLACE:
         osk_open(4, "Find", find_s, 0);
         break;
+    case CMD_HLINE:
+        ck(0);
+        ed_toggle_line();
+        break;
     case CMD_SORT:
         ck(0);
         if (!ed_sort_paras()) set_toast("Tables, pictures and page breaks cannot be sorted.");
@@ -1266,7 +1271,8 @@ static void ribbon_draw(void)
             py_ = TITLE_H + TAB_H + 2;
         }
         if (btn(x + 186, y, 60, 56, "Contents", 0, 11, 0, 1)) do_cmd(CMD_CONTENTS, 0);
-        x += 248;
+        if (btn(x + 250, y, 44, 56, "Line", 0, 11, 0, 1)) do_cmd(CMD_HLINE, 0);
+        x += 298;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
@@ -1585,6 +1591,11 @@ static void doc_draw(void)
         }
         for (int li = 0; li < p->nln; li++)
             draw_line(pi, p, li, pl, sa, sb, has_sel);
+        if (p->hr) {
+            const Ln *last = &p->ln[p->nln - 1];
+            gfx_rect(pl + PG.ml * zoom, sy(last->absy + last->h) + 2, (PG.w - PG.ml - PG.mr) * zoom, 2,
+                     RGB(90, 90, 90));
+        }
     }
     /* caret */
     float cx, cy, ch;

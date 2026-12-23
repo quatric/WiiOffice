@@ -712,6 +712,9 @@ static int raw_split(Pos at)
     a->len = at.i;
     a->dirty = b->dirty = 1;
     b->pagebreak = 0;
+    /* cut in two, the line stays under the lower half; Enter at the end leaves it where it is */
+    b->hr = rest ? a->hr : 0;
+    if (rest) a->hr = 0;
     doc_modified = 1;
     return 1;
 }
@@ -1289,6 +1292,13 @@ void ed_pagebreak(void)
     if (D.p[caret.p].tbl) return; /* a row cannot be split */
     ed_newline();
     D.p[caret.p].pagebreak = 1;
+    touch(caret.p);
+}
+
+void ed_toggle_line(void)
+{
+    if (D.p[caret.p].tbl) return;
+    D.p[caret.p].hr = !D.p[caret.p].hr;
     touch(caret.p);
 }
 

@@ -171,6 +171,21 @@ void sheet_set_style(Sheet *sh, int r, int c, u16 st)
     if (x) x->style = st;
 }
 
+/* "14:05" or "14:05:30", as a part of a day */
+static int parse_time(const char *s, double *out)
+{
+    int h, m, sec = 0, used = 0;
+    if (sscanf(s, "%2d:%2d%n", &h, &m, &used) != 2) return 0;
+    if (s[used] == ':') {
+        int more = 0;
+        if (sscanf(s + used, ":%2d%n", &sec, &more) != 1) return 0;
+        used += more;
+    }
+    if (s[used] || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 59) return 0;
+    *out = (h * 3600 + m * 60 + sec) / 86400.0;
+    return 1;
+}
+
 static int parse_number(const char *s, double *out, int *pct)
 {
     char *e;
@@ -221,6 +236,14 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
             x->type = V_EMPTY;
         } else {
             x->type = V_EMPTY;
+        }
+    } else if (parse_time(txt, &v)) {
+        x->type = V_NUM;
+        x->num = v;
+        if (!style_get(x->style).numfmt) {
+            CStyle s = style_get(x->style);
+            s.numfmt = NF_TIME;
+            x->style = style_intern(s);
         }
     } else if (txt[0] != '\'' && parse_number(txt, &v, &pct)) {
         x->type = V_NUM;
@@ -313,6 +336,41 @@ static void fmt_num(double v, int nf, char *out, int n)
     case NF_PERCENT2:
         snprintf(t, sizeof t, "%.2f%%", v * 100);
         break;
+    case NF_TIME: {
+        double day = v - floor(v);
+        int mins = (int)(day * 1440 + 0.5) % 1440;
+        snprintf(t, sizeof t, "%d:%02d", mins / 60, mins % 60);
+        break;
+    }
+    case NF_SCI:
+        snprintf(t, sizeof t, "%.2E", v);
+        break;
+    case NF_LONGDATE: {
+        static const char *const month[12] = {"January", "February", "March",     "April",   "May",      "June",
+                                              "July",    "August",   "September", "October", "November", "December"};
+        int y, m, d;
+        serial_to_ymd(v, &y, &m, &d);
+        snprintf(t, sizeof t, "%d %s %d", d, month[(m - 1) % 12], y);
+        break;
+    }
+    case NF_FRACTION: { /* the closest fraction with up to two digits below */
+        double whole = floor(fabs(v)), part = fabs(v) - whole, best = 1;
+        int num = 0, den = 1;
+        for (int q = 1; q < 100; q++) {
+            int p = (int)(part * q + 0.5);
+            double off = fabs(part - (double)p / q);
+            if (off < best - 1e-12) best = off, num = p, den = q;
+        }
+        if (num == den) whole++, num = 0;
+        const char *sign = v < 0 && (whole || num) ? "-" : "";
+        if (!num)
+            snprintf(t, sizeof t, "%s%.0f", sign, whole);
+        else if (!whole)
+            snprintf(t, sizeof t, "%s%d/%d", sign, num, den);
+        else
+            snprintf(t, sizeof t, "%s%.0f %d/%d", sign, whole, num, den);
+        break;
+    }
     case NF_DATE: {
         int y, m, d;
         serial_to_ymd(v, &y, &m, &d);
@@ -1065,8 +1123,16 @@ static Val fn_text(Val v, const char *f)
         return vstr(t);
     }
     int nf = NF_GENERAL;
-    if (strchr(f, 'y') || strchr(f, 'd'))
+    if (strstr(f, "mmmm"))
+        nf = NF_LONGDATE;
+    else if (strchr(f, 'y') || strchr(f, 'd'))
         nf = NF_DATE;
+    else if (strchr(f, 'h'))
+        nf = NF_TIME;
+    else if (strstr(f, "E+") || strstr(f, "e+"))
+        nf = NF_SCI;
+    else if (strchr(f, '?'))
+        nf = NF_FRACTION;
     else {
         int pct = strchr(f, '%') != NULL, comma = strchr(f, ',') != NULL, dec = 0;
         const char *dot = strchr(f, '.');

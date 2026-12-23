@@ -514,6 +514,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+$", "Currency format"},
     {"Ctrl+Shift+%", "Percent format"},
     {"Ctrl+Shift+#", "Date format"},
+    {"Ctrl+Shift+@ / ^", "Time, scientific format"},
     {"Ctrl+Shift+L E R", "Align left, centre, right"},
     {"Ctrl+Space", "Select column"},
     {"Shift+Space", "Select row"},
@@ -1349,10 +1350,12 @@ static void st_numfmt(CStyle *s, int a)
 }
 static void st_dec(CStyle *s, int a)
 {
-    static const int more[NF_COUNT] = {NF_2DEC,     NF_2DEC, NF_THOUSANDS2, NF_PERCENT2,  NF_CURRENCY,
-                                       NF_PERCENT2, NF_DATE, NF_2DEC,       NF_THOUSANDS2};
-    static const int less[NF_COUNT] = {NF_GENERAL,  NF_INT,  NF_THOUSANDS, NF_PERCENT0, NF_CURRENCY,
-                                       NF_PERCENT0, NF_DATE, NF_INT,       NF_THOUSANDS};
+    static const int more[NF_COUNT] = {NF_2DEC,     NF_2DEC,     NF_THOUSANDS2, NF_PERCENT2,   NF_CURRENCY,
+                                       NF_PERCENT2, NF_DATE,     NF_2DEC,       NF_THOUSANDS2, NF_TIME,
+                                       NF_SCI,      NF_LONGDATE, NF_FRACTION};
+    static const int less[NF_COUNT] = {NF_GENERAL,  NF_INT,      NF_THOUSANDS, NF_PERCENT0,  NF_CURRENCY,
+                                       NF_PERCENT0, NF_DATE,     NF_INT,       NF_THOUSANDS, NF_TIME,
+                                       NF_SCI,      NF_LONGDATE, NF_FRACTION};
     s->numfmt = a > 0 ? more[s->numfmt] : less[s->numfmt];
 }
 
@@ -1698,9 +1701,9 @@ static const u32 palette[8] = {0xFFFF00, 0x92D050, 0x00B0F0, 0xFFC000, 0xFF0000,
 static const char *palette_names[8] = {"Yellow", "Light Green", "Light Blue", "Orange", "Red", "Gray", "Blue", "Peach"};
 static const u32 fpalette[8] = {0x000000, 0xC00000, 0xED7D31, 0x548235, 0x2F5496, 0x7030A0, 0x7F7F7F, 0xFF0000};
 static const char *fpalette_names[8] = {"Automatic", "Dark Red", "Orange", "Green", "Blue", "Purple", "Gray", "Red"};
-static const char *nf_names[NF_COUNT] = {"General",      "Number (0.00)", "Comma (#,##0)",
-                                         "Percent (0%)", "Currency ($)",  "Percent (0.00%)",
-                                         "Date",         "Integer (0)",   "Comma (#,##0.00)"};
+static const char *nf_names[NF_COUNT] = {
+    "General",     "Number (0.00)",    "Comma (#,##0)", "Percent (0%)", "Currency ($)", "Percent (0.00%)", "Date",
+    "Integer (0)", "Comma (#,##0.00)", "Time",          "Scientific",   "Long date",    "Fraction"};
 static const char *func_names[] = {"SUM",     "AVERAGE", "COUNT",   "MAX", "MIN", "IF",  "ROUND", "CONCAT",
                                    "VLOOKUP", "SUMIF",   "COUNTIF", "AND", "OR",  "LEN", "TODAY", "IFERROR"};
 
@@ -3555,6 +3558,12 @@ static void handle_key(const input_key_event *ev)
             return;
         case '#':
             do_cmd(CMD_NUMFMT, NF_DATE);
+            return;
+        case '@':
+            do_cmd(CMD_NUMFMT, NF_TIME);
+            return;
+        case '^':
+            do_cmd(CMD_NUMFMT, NF_SCI);
             return;
         case '+':
         case '=':

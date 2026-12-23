@@ -64,6 +64,7 @@ enum {
     CMD_BGMENU,
     CMD_BG,
     CMD_NUMBERS,
+    CMD_FOOTER,
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_NOTES,
@@ -673,6 +674,13 @@ static void look_paste(void)
         o->p[i].flags = look.flags, o->p[i].align = look.align, o->p[i].font = look.font;
         o->p[i].size2 = look.size2, o->p[i].color = look.color;
     }
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
+static void on_osk_footer(const char *s)
+{
+    snprintf(DK.footer, sizeof DK.footer, "%s", s);
     deck_modified = 1;
     want_thumb = 1;
 }
@@ -1296,6 +1304,9 @@ static void do_cmd(int cmd, int arg)
         DK.theme = arg;
         deck_modified = 1;
         break;
+    case CMD_FOOTER:
+        ui_osk("Footer on every slide", DK.footer, 0, sizeof DK.footer - 1, on_osk_footer);
+        break;
     case CMD_NUMBERS:
         DK.numbers = !DK.numbers;
         deck_modified = 1;
@@ -1739,7 +1750,8 @@ static void ribbon_draw(void)
             do_cmd(CMD_BGMENU, 0);
         }
         x += 100;
-        if (ui_btn(x, y, 66, 52, "Numbers", 0, 11, DK.numbers, 1)) do_cmd(CMD_NUMBERS, 0);
+        if (ui_btn(x, y, 66, 25, "Numbers", 0, 11, DK.numbers, 1)) do_cmd(CMD_NUMBERS, 0);
+        if (ui_btn(x, y + 27, 66, 25, "Footer", 0, 11, DK.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
         x += 70;
         ui_group_label(x0, x - x0, "Slide");
     } else if (cur_tab == TAB_SHOW) {

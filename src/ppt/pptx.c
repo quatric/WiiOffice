@@ -701,6 +701,23 @@ static void read_extras(Slide *s, const char *sx, long n)
         if (close && find_in(root, close, " show=\"0\"")) s->hidden = 1;
     }
     if (find_in(sx, end, "type=\"sldNum\"")) DK.numbers = 1;
+    const char *ft = find_in(sx, end, "type=\"ftr\""), *stop = ft ? find_in(ft, end, "</p:sp>") : NULL;
+    const char *at = stop ? find_in(ft, stop, "<a:t>") : NULL;
+    if (at) {
+        static const struct {
+            const char *code;
+            char c;
+        } ent[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+        int len = 0;
+        for (at += 5; at < stop && *at != '<' && len < (int)sizeof DK.footer - 1;) {
+            int k = 0;
+            while (k < 5 && strncmp(at, ent[k].code, strlen(ent[k].code)))
+                k++;
+            DK.footer[len++] = k < 5 ? ent[k].c : *at;
+            at += k < 5 ? strlen(ent[k].code) : 1;
+        }
+        DK.footer[len] = 0;
+    }
     const char *tm = find_in(sx, end, "<p:timing");
     for (const char *t = tm; t && (t = find_in(t, end, "<p:spTgt spid=\""));) {
         t += 15;
@@ -1390,6 +1407,16 @@ int pptx_save(const char *path)
                 rid++;
             } else
                 put_obj(&b, o, k + 2, 0);
+        }
+        if (DK.footer[0]) {
+            buf_f(&b,
+                  "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Footer\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>"
+                  "<p:nvPr><p:ph type=\"ftr\" sz=\"quarter\" idx=\"11\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm>"
+                  "<a:off x=\"381000\" y=\"%ld\"/><a:ext cx=\"5486400\" cy=\"365125\"/></a:xfrm></p:spPr>"
+                  "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1200\"/><a:t>",
+                  s->n + 3, (long)(DK.h * 12700) - 501650);
+            buf_esc(&b, DK.footer, strlen(DK.footer));
+            buf_s(&b, "</a:t></a:r></a:p></p:txBody></p:sp>");
         }
         if (DK.numbers)
             buf_f(

@@ -829,6 +829,8 @@ void slide_render(const Slide *s, float ox, float oy, float k, int flags, const 
         obj_render(&s->o[i], ox, oy, k, flags, &s->o[i] == editing, cp, ci);
     }
     int px = (int)(DK.h * k / 30);
+    if (DK.footer[0] && px >= 7)
+        gfx_text(0, px, DK.footer, ox + px, oy + DK.h * k - px * 0.8f, rgba(THEMES[DK.theme].text));
     if (DK.numbers && px >= 7)
         for (int i = 0; i < DK.n; i++)
             if (DK.s[i] == s) {

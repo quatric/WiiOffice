@@ -19,6 +19,10 @@ enum {
     NF_DATE,
     NF_INT,
     NF_THOUSANDS2,
+    NF_TIME,
+    NF_SCI,
+    NF_LONGDATE,
+    NF_FRACTION,
     NF_COUNT
 };
 enum { S_B = 1, S_I = 2, S_U = 4, S_WRAP = 8 };
