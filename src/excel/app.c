@@ -94,6 +94,7 @@ enum {
     CMD_SPILL,
     CMD_TRACE,
     CMD_SUBTOTAL,
+    CMD_SUMMARY,
     CMD_AUTOSUM,
     CMD_AUTOMENU,
     CMD_SORT,
@@ -1710,6 +1711,107 @@ static void hide_rc(int is_row, int hide)
             ac = sc = at;
     }
     book_touch();
+}
+
+static int by_key(const void *x, const void *y)
+{
+    const char *a = x, *b = y;
+    char *ea, *eb;
+    double na = strtod(a, &ea), nb = strtod(b, &eb);
+    if (!*ea && !*eb) return (na > nb) - (na < nb);
+    return strcasecmp(a, b);
+}
+
+/* Data > Summary: a new sheet with the sum, count and average of the last column for each thing named in the first,
+   as formulas, so it keeps up with the table. r1 holds the headings. */
+static void summarize(void)
+{
+    Sheet *from = SH();
+    int one = rmin() == rmax() && cmin() == cmax();
+    int r1 = one ? 0 : rmin(), r2 = one ? from->maxr : rmax(), c1 = one ? 0 : cmin(), c2 = one ? from->maxc : cmax();
+    if (r2 > from->maxr) r2 = from->maxr;
+    if (r2 <= r1 || c2 <= c1 || strchr(from->name, '\'')) {
+        ui_toast("Select headings, a column of names and, last, a column of numbers.");
+        return;
+    }
+    if (B.n >= MAXSHEETS) {
+        ui_toast("The workbook is full.");
+        return;
+    }
+    static char keys[500][64];
+    int n = 0;
+    for (int r = r1 + 1; r <= r2 && n < 500; r++) {
+        char t[64];
+        Val v = cell_value(from, r, c1);
+        if (v.t == V_NUM)
+            snprintf(t, sizeof t, "%.15g", v.n);
+        else
+            cell_display(from, r, c1, t, sizeof t);
+        int k = 0;
+        while (k < n && strcasecmp(keys[k], t))
+            k++;
+        if (t[0] && t[0] != '=' && k == n) snprintf(keys[n++], sizeof keys[0], "%s", t);
+    }
+    if (!n) {
+        ui_toast("There are no names to group by.");
+        return;
+    }
+    qsort(keys, n, sizeof keys[0], by_key);
+    ckpt();
+    char name[32], h[2][48], f[160], whose[48], cols[2][64];
+    snprintf(name, sizeof name, "Summary");
+    for (int k = 2, i = 0; i < B.n; i++)
+        if (!strcasecmp(B.s[i]->name, name)) snprintf(name, sizeof name, "Summary %d", k++), i = -1;
+    cell_display(from, r1, c1, h[0], sizeof h[0]);
+    cell_display(from, r1, c2, h[1], sizeof h[1]);
+    snprintf(whose, sizeof whose, "'%s'!", from->name);
+    for (int k = 0; k < 2; k++) {
+        char a1[12];
+        col_name(k ? c2 : c1, a1);
+        snprintf(cols[k], sizeof cols[k], "%s%s%d:%s%d", whose, a1, r1 + 2, a1, r2 + 1);
+    }
+    Sheet *to = book_add_sheet(name);
+    if (!to) return;
+    sheet_set_input(to, 0, 0, h[0][0] ? h[0] : "Name");
+    snprintf(f, sizeof f, "Sum of %s", h[1]);
+    sheet_set_input(to, 0, 1, f);
+    sheet_set_input(to, 0, 2, "Count");
+    sheet_set_input(to, 0, 3, "Average");
+    for (int k = 0; k < n; k++) {
+        int row = k + 2;
+        sheet_set_input(to, k + 1, 0, keys[k]);
+        snprintf(f, sizeof f, "=SUMIF(%s,A%d,%s)", cols[0], row, cols[1]);
+        sheet_set_input(to, k + 1, 1, f);
+        snprintf(f, sizeof f, "=COUNTIF(%s,A%d)", cols[0], row);
+        sheet_set_input(to, k + 1, 2, f);
+        snprintf(f, sizeof f, "=IFERROR(AVERAGEIF(%s,A%d,%s),0)", cols[0], row, cols[1]);
+        sheet_set_input(to, k + 1, 3, f);
+    }
+    sheet_set_input(to, n + 1, 0, "Grand Total");
+    snprintf(f, sizeof f, "=SUM(B2:B%d)", n + 1);
+    sheet_set_input(to, n + 1, 1, f);
+    snprintf(f, sizeof f, "=SUM(C2:C%d)", n + 1);
+    sheet_set_input(to, n + 1, 2, f);
+    snprintf(f, sizeof f, "=IFERROR(AVERAGE(%s),0)", cols[1]);
+    sheet_set_input(to, n + 1, 3, f);
+    for (int k = 0; k < 8; k++) { /* the headings and the totals in bold */
+        Cell *x = sheet_cell(to, k < 4 ? 0 : n + 1, k % 4, 0);
+        if (!x) continue;
+        CStyle st = style_get(x->style);
+        st.flags |= S_B;
+        x->style = style_intern(st);
+    }
+    to->colw[0] = to->colw[1] = 130;
+    sview[B.active].top = top_row;
+    sview[B.active].left = left_col;
+    sview[B.active].ar = ar;
+    sview[B.active].ac = ac;
+    B.active = B.n - 1;
+    ar = ac = sr = sc = top_row = left_col = 0;
+    sel_chart = -1;
+    editing = 0;
+    book_touch();
+    ui_toast("Summary made on a new sheet.");
 }
 
 static void duplicate_sheet(void)
@@ -3369,6 +3471,9 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Cells, shift left", CMD_SHIFTCELLS, 2, 0xFFFFFFFF, 0);
         ui_popup_add("Blank rows", CMD_DELBLANK, 0, 0xFFFFFFFF, 0);
         break;
+    case CMD_SUMMARY:
+        summarize();
+        break;
     case CMD_SUBTOTAL: { /* the selected table, or the whole sheet from a single cell */
         int one = rmin() == rmax() && cmin() == cmax();
         int r1 = one ? 0 : rmin(), r2 = one ? MAXR - 1 : rmax(), c1 = one ? 0 : cmin(), c2 = one ? MAXC - 1 : cmax();
@@ -4368,6 +4473,12 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 38, 80, 18, "Subtotal", 0, 10, 0, 1)) do_cmd(CMD_SUBTOTAL, 0);
         x += 84;
         ui_group_label(x0, x - x0, "Clear");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 66, 52, "Summary", 0, 11, 0, 1)) do_cmd(CMD_SUMMARY, 0);
+        x += 70;
+        ui_group_label(x0, x - x0, "Analyze");
         ui_vsep(x, y, 62);
         x += 6;
         x0 = x;
