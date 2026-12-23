@@ -1251,6 +1251,7 @@ Pos word_bounds(Pos p, Pos *end)
 
 void ed_move(int dir, int extend)
 {
+    doc_layout(); /* a key before this one in the same frame may have changed the text */
     Para *p = &D.p[caret.p];
     float x, y, h;
     int keepgoal = 0;
