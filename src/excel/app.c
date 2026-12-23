@@ -109,6 +109,8 @@ enum {
     CMD_CSVMENU,
     CMD_CSVFILE,
     CMD_PICTURE,
+    CMD_CROPMENU,
+    CMD_CROP,
     CMD_FUNC,
     CMD_FUNCMENU,
     CMD_ZOOM,
@@ -2811,6 +2813,36 @@ static void place_object(Chart ch, int x, int y)
     book_touch();
 }
 
+/* side 0 to 3 is left, top, right, bottom and takes a twentieth more off it; 4 puts it all back. The box follows, so
+   what stays does not stretch. */
+static void crop_picture(Chart *ch, int side)
+{
+    int d[4];
+    memcpy(d, ch->crop, sizeof d);
+    float wide = 1 - (d[0] + d[2]) / 100000.0f, high = 1 - (d[1] + d[3]) / 100000.0f;
+    if (wide <= 0.05f || high <= 0.05f) wide = high = 1;
+    float fw = ch->w / wide, fh = ch->h / high; /* the box the whole picture would fill */
+    float x0 = ch->x - d[0] / 100000.0f * fw, y0 = ch->y - d[1] / 100000.0f * fh;
+    if (side == 4) {
+        if (!(d[0] || d[1] || d[2] || d[3])) return;
+    } else if ((side & 1 ? high : wide) < 0.15f) {
+        ui_toast("That is as far as it crops.");
+        return;
+    }
+    ckpt();
+    if (side == 4)
+        memset(d, 0, sizeof d);
+    else
+        d[side] += 5000;
+    memcpy(ch->crop, d, sizeof d);
+    ch->x = (int)(x0 + d[0] / 100000.0f * fw + 0.5f), ch->y = (int)(y0 + d[1] / 100000.0f * fh + 0.5f);
+    ch->w = (int)(fw * (1 - (d[0] + d[2]) / 100000.0f) + 0.5f);
+    ch->h = (int)(fh * (1 - (d[1] + d[3]) / 100000.0f) + 0.5f);
+    if (ch->x < 0) ch->x = 0;
+    if (ch->y < 0) ch->y = 0;
+    book_touch();
+}
+
 static void paste_object(void)
 {
     Chart ch = obj_clip.ch;
@@ -3334,11 +3366,13 @@ static void picture_menu(void)
             snprintf(pic_names[n++], 64, "%s", e->d_name);
     }
     if (d) closedir(d);
-    if (!n) {
+    int picked = sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].type == CHART_PICTURE;
+    if (!n && !picked) {
         ui_toast("Put .png or .jpg pictures in the /WiiExcel folder.");
         return;
     }
     ui_popup_open(px_, py_);
+    if (picked) ui_popup_add("Crop...", CMD_CROPMENU, 0, 0xFFFFFFFF, 0);
     for (int i = 0; i < n; i++)
         ui_popup_add(pic_names[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
 }
@@ -3992,6 +4026,18 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_PICTURE:
         insert_picture(arg);
+        break;
+    case CMD_CROPMENU: {
+        static const char *const how[5] = {"Trim the left", "Trim the top", "Trim the right", "Trim the bottom",
+                                           "Show it all again"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 5; i++)
+            ui_popup_add(how[i], CMD_CROP, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_CROP:
+        if (sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].type == CHART_PICTURE)
+            crop_picture(&SH()->charts[sel_chart], arg);
         break;
     case CMD_FUNC: {
         char t[40];
@@ -4867,8 +4913,8 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Editing");
     } else if (cur_tab == TAB_INSERT) {
         x0 = x;
-        if (ui_btn(x + 216, y, 50, 56, "Values", 0, 11,
-                   sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].values, sel_chart >= 0))
+        int charted = sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].type != CHART_PICTURE;
+        if (ui_btn(x + 216, y, 50, 56, "Values", 0, 11, charted && SH()->charts[sel_chart].values, charted))
             do_cmd(CMD_CHARTVALUES, 0);
         static const char *more[4] = {"Bar", "Area", "Ring", "XY"};
         for (int i = 0; i < 4; i++)
@@ -4890,7 +4936,7 @@ static void ribbon_draw(void)
             }
             gfx_text(0, 11, cn[i], ui_cx(0, 11, cn[i], bx, 54), y + 50, C_TEXT);
         }
-        x += 218;
+        x += 268; /* past Values, which only a chart can use */
         if (ui_btn(x, y, 50, 56, "Picture", 0, 11, 0, 1)) {
             px_ = x;
             py_ = y + 56;
