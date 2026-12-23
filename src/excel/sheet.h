@@ -84,7 +84,8 @@ enum {
     RULE_EQ,
     RULE_TOP,
     RULE_BOTTOM /* the val largest or smallest */,
-    RULE_BLANK
+    RULE_BLANK,
+    RULE_UNIQUE
 };
 typedef struct {
     s16 r1, c1, r2, c2;

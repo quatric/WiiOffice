@@ -575,6 +575,10 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.type = above && (above[0] == '0' || above[0] == 'f') ? RULE_BELOW : RULE_ABOVE;
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "uniqueValues")) {
+            x->pend.type = RULE_UNIQUE;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+            x->rule = -1;
         } else if (x->rule >= 0 && t && !strcmp(t, "containsBlanks")) {
             x->pend.type = RULE_BLANK;
             x->sh->rules[x->sh->nrule++] = x->pend;
@@ -1700,6 +1704,11 @@ int xlsx_save(const char *path)
                       "<cfRule type=\"containsBlanks\" dxfId=\"2\" priority=\"%d\"><formula>LEN(TRIM(%s))=0</formula>"
                       "</cfRule></conditionalFormatting>",
                       i + 1, p1);
+                continue;
+            }
+            if (q->type == RULE_UNIQUE) {
+                buf_f(&sx, "<cfRule type=\"uniqueValues\" dxfId=\"1\" priority=\"%d\"/></conditionalFormatting>",
+                      i + 1);
                 continue;
             }
             if (q->type == RULE_DUP) {

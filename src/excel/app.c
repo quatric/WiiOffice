@@ -3648,6 +3648,7 @@ static void do_cmd(int cmd, int arg)
     case CMD_RULEMENU:
         ui_popup_open(px_, py_);
         ui_popup_add("Repeated values", CMD_RULE, RULE_DUP, 0xFFFFFFFF, 0);
+        ui_popup_add("Unique values", CMD_RULE, RULE_UNIQUE, 0xFFFFFFFF, 0);
         ui_popup_add("Above average", CMD_RULE, RULE_ABOVE, 0xFFFFFFFF, 0);
         ui_popup_add("Below average", CMD_RULE, RULE_BELOW, 0xFFFFFFFF, 0);
         ui_popup_add("Top 10", CMD_RULE, RULE_TOP, 0xFFFFFFFF, 0);
@@ -4889,7 +4890,7 @@ static void draw_grid(void)
     /* conditional colouring */
     for (int i = 0; i < sh->nrule; i++) {
         const Rule *q = &sh->rules[i];
-        if (q->type == RULE_DUP) {
+        if (q->type == RULE_DUP || q->type == RULE_UNIQUE) {
             static u32 keys[MAXR * 8]; /* what the range holds, sorted, so that a repeat is two neighbours */
             int n = 0;
             for (int r = q->r1; r <= q->r2; r++)
@@ -4904,8 +4905,9 @@ static void draw_grid(void)
                 for (int c = first_col(); c <= lastc; c = next_col(c)) {
                     u32 k = r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 ? value_key(sh, r, c) : 0;
                     const u32 *at = k ? bsearch(&k, keys, n, sizeof *keys, key_order) : NULL;
-                    if (at && ((at > keys && at[-1] == k) || (at + 1 < keys + n && at[1] == k)))
-                        gfx_rect(x, y, cw(c), rh(r), RGB(255, 199, 206));
+                    int twice = at && ((at > keys && at[-1] == k) || (at + 1 < keys + n && at[1] == k));
+                    if (at && twice == (q->type == RULE_DUP))
+                        gfx_rect(x, y, cw(c), rh(r), twice ? RGB(255, 199, 206) : RGB(198, 239, 206));
                     x += cw(c);
                 }
                 y += rh(r);
