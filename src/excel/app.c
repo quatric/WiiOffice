@@ -1987,6 +1987,7 @@ static void duplicate_sheet(void)
     memcpy(to->cbreak, from->cbreak, sizeof to->cbreak);
     to->paper = from->paper;
     to->afilter[0] = from->afilter[0], to->nafilter = from->nafilter;
+    memcpy(to->protect, from->protect, sizeof to->protect);
     memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);

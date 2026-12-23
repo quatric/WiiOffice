@@ -3995,6 +3995,7 @@ typedef struct {
     u8 paper;
     Merge afilter[1];
     int nafilter;
+    char protect[512];
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4051,6 +4052,7 @@ BookSnap *book_snap(void)
         memcpy(d->cbreak, sh->cbreak, sizeof d->cbreak);
         d->paper = sh->paper;
         d->afilter[0] = sh->afilter[0], d->nafilter = sh->nafilter;
+        memcpy(d->protect, sh->protect, sizeof d->protect);
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
@@ -4118,6 +4120,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->cbreak, d->cbreak, sizeof sh->cbreak);
         sh->paper = d->paper;
         sh->afilter[0] = d->afilter[0], sh->nafilter = d->nafilter;
+        memcpy(sh->protect, d->protect, sizeof sh->protect);
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;

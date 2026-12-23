@@ -33,7 +33,16 @@ enum {
     NF_NEGRED, /* thousands, with a loss in red and brackets */
     NF_COUNT
 };
-enum { S_B = 1, S_I = 2, S_U = 4, S_WRAP = 8, S_STRIKE = 16, S_SHRINK = 32, S_DBLU = 64 /* two lines under it */ };
+enum {
+    S_B = 1,
+    S_I = 2,
+    S_U = 4,
+    S_WRAP = 8,
+    S_STRIKE = 16,
+    S_SHRINK = 32,
+    S_DBLU = 64 /* two lines under it */,
+    S_OPEN = 128 /* a file lets it be typed in when its sheet is protected */
+};
 enum { V_EMPTY, V_NUM, V_STR, V_BOOL, V_ERR, V_RANGE };
 
 typedef struct {
@@ -142,6 +151,7 @@ typedef struct {
     u8 paper;                      /* a file's paper number: 1 Letter, 5 Legal, 8 A3, 9 or 0 A4 */
     Merge afilter[1];              /* the range a file puts filter arrows on */
     int nafilter;
+    char protect[512]; /* how a file protects the sheet, written back as it was; not enforced here */
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;

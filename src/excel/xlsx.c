@@ -247,6 +247,7 @@ typedef struct {
 typedef struct {
     int numfmt, font, fill, border;
     u8 align, wrap, valign, indent, shrink;
+    int open; /* not locked */
 } XXf;
 /* as many as the editor keeps (1024), plus the two fills every file starts with */
 #define MAXXF 1026
@@ -347,6 +348,9 @@ static void st_start(void *ud, const char *el, const char **a)
         if ((v = attr(a, "fillId"))) x->fill = atoi(v);
         if ((v = attr(a, "borderId"))) x->border = atoi(v);
         s->in_xf = 1;
+    } else if (s->in_xf && !strcmp(l, "protection")) {
+        const char *locked = attr(a, "locked");
+        if (locked && (!strcmp(locked, "0") || !strcmp(locked, "false"))) s->xf[s->nxf].open = 1;
     } else if (s->in_xf && !strcmp(l, "alignment")) {
         XXf *x = &s->xf[s->nxf];
         const char *h = attr(a, "horizontal"), *w = attr(a, "wrapText");
@@ -626,6 +630,20 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "oddHeader") || !strcmp(l, "oddFooter")) {
         x->in_band = l[3] == 'H' ? 1 : 2;
         buf_clear(&x->cf);
+    } else if (!strcmp(l, "sheetProtection")) {
+        char *to = x->sh->protect;
+        size_t most = sizeof x->sh->protect, have = 0;
+        for (int i = 0; a[i] && a[i + 1]; i += 2) {
+            Buf v = {0};
+            buf_esc(&v, a[i + 1], strlen(a[i + 1]));
+            int n = snprintf(to + have, most - have, " %s=\"%.*s\"", a[i], (int)v.n, v.b ? (char *)v.b : "");
+            free(v.b);
+            if (n < 0 || (size_t)n >= most - have) { /* half a password would lock the sheet for good */
+                snprintf(to, most, " sheet=\"1\"");
+                break;
+            }
+            have += n;
+        }
     } else if (!strcmp(l, "autoFilter")) {
         const char *ref = attr(a, "ref"), *colon = ref ? strchr(ref, ':') : NULL;
         char first[12];
@@ -1392,6 +1410,7 @@ int xlsx_load(const char *path)
                 cs.border = st->borders[x->border];
             if (x->wrap) cs.flags |= S_WRAP;
             if (x->shrink) cs.flags |= S_SHRINK;
+            if (x->open) cs.flags |= S_OPEN;
             cs.align = x->align;
             cs.valign = x->valign;
             cs.indent = x->indent;
@@ -1920,6 +1939,7 @@ int xlsx_save(const char *path)
             if (s.valign) buf_s(&stx, s.valign == 1 ? " vertical=\"top\"" : " vertical=\"center\"");
             buf_s(&stx, "/>");
         }
+        if (s.flags & S_OPEN) buf_s(&stx, "<protection locked=\"0\"/>");
         buf_s(&stx, "</xf>");
     }
     buf_s(
@@ -2055,6 +2075,7 @@ int xlsx_save(const char *path)
             buf_s(&sx, "</row>");
         }
         buf_s(&sx, "</sheetData>");
+        if (sh->protect[0]) buf_f(&sx, "<sheetProtection%s/>", sh->protect);
         if (sh->nafilter) {
             const Merge *m = &sh->afilter[0];
             char p1[12], p2[12];
