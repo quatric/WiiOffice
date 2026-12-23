@@ -135,6 +135,7 @@ enum {
     CMD_SAVEAS,
     CMD_PDF,
     CMD_PDFNOTES,
+    CMD_PDFHAND,
     CMD_NEW,
     CMD_OPEN,
     CMD_UPDATE,
@@ -2105,6 +2106,22 @@ static void pdf_slide(PdfOut *o, int page, void *ud)
     gfx_to_pdf(NULL);
 }
 
+/* a slide drawn onto an upright page, w wide with its top left corner at x, y, and framed */
+static void pdf_thumb(PdfOut *o, const Slide *s, float x, float y, float w)
+{
+    float k = w / DK.w, high = DK.h * k, page_high = o->high;
+    PDFW_PUT(o, "q %.4f 0 0 %.4f %.2f %.2f cm\n", k, k, x, page_high - y);
+    o->high = 0; /* the slide's own units, measured down from its top */
+    gfx_to_pdf(o);
+    pdfw_clip(o, 0, 0, DK.w, DK.h);
+    slide_render(s, 0, 0, 1, 0, NULL, 0, 0);
+    gfx_to_pdf(NULL);
+    pdfw_unclip(o);
+    o->high = page_high;
+    PDFW_PUT(o, "Q\n");
+    pdfw_frame(o, x, y, w, high, 0x808080FF);
+}
+
 /* Notes pages, on upright A4: the slide above with its speaker notes wrapped below, the rest of long notes on
    pages of their own */
 #define NOTE_PT    12.0f
@@ -2166,17 +2183,7 @@ static void pdf_notes(PdfOut *o, int page, void *ud)
         note_lines(o, s->notes, from, note_room(60), 60);
         return;
     }
-    float k = (595 - 96) / DK.w, high = DK.h * k, page_high = o->high;
-    PDFW_PUT(o, "q %.4f 0 0 %.4f 48 %.2f cm\n", k, k, page_high - 48);
-    o->high = 0; /* the slide's own units, measured down from its top */
-    gfx_to_pdf(o);
-    pdfw_clip(o, 0, 0, DK.w, DK.h);
-    slide_render(s, 0, 0, 1, 0, NULL, 0, 0);
-    gfx_to_pdf(NULL);
-    pdfw_unclip(o);
-    o->high = page_high;
-    PDFW_PUT(o, "Q\n");
-    pdfw_frame(o, 48, 48, 595 - 96, high, 0x808080FF);
+    pdf_thumb(o, s, 48, 48, 595 - 96);
     note_lines(o, s->notes, 0, note_room(note_top()), note_top());
 }
 
@@ -2195,9 +2202,24 @@ static int note_pages(const int *which, int n)
     return pages;
 }
 
+/* handouts: six slides to an upright A4 page, numbered */
+static void pdf_handout(PdfOut *o, int page, void *ud)
+{
+    const int *which = ud;
+    float w = (595 - 3 * 36) / 2.f, high = DK.h * w / DK.w;
+    if (high > 220) w *= 220 / high, high = 220;
+    for (int i = 0; i < 6 && which[page * 6 + i] >= 0; i++) {
+        float x = i % 2 ? 595 - 36 - w : 36, y = 48 + (i / 2) * 256;
+        pdf_thumb(o, DK.s[which[page * 6 + i]], x, y, w);
+        char num[12];
+        snprintf(num, sizeof num, "%d", which[page * 6 + i] + 1);
+        pdfw_label(o, num, 9, x + w / 2, y + high + 16, 1, 0, 0x595959);
+    }
+}
+
 static int pdf_export(const char *file, int notes)
 {
-    static int which[500];
+    static int which[506];
     static PdfPic pics[200];
     int pages = 0, npics = 0;
     for (int i = 0; i < DK.n && pages < 500; i++) {
@@ -2208,10 +2230,13 @@ static int pdf_export(const char *file, int notes)
             if (o->type == OB_PIC && o->img) pics[npics++] = (PdfPic){o->img, o->imgn};
         }
     }
+    for (int i = pages; i < pages + 6; i++)
+        which[i] = -1;
     int reveal = deck_reveal;
     deck_reveal = -1; /* with everything that would appear on a click */
-    int ok = pages && (notes ? pdfw_save(file, note_pages(which, pages), 595, 842, pdf_notes, NULL, pics, npics)
-                             : pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics));
+    int ok = pages && (notes == 2 ? pdfw_save(file, (pages + 5) / 6, 595, 842, pdf_handout, which, pics, npics)
+                       : notes    ? pdfw_save(file, note_pages(which, pages), 595, 842, pdf_notes, NULL, pics, npics)
+                                  : pdfw_save(file, pages, DK.w, DK.h, pdf_slide, which, pics, npics));
     deck_reveal = reveal;
     return ok;
 }
@@ -3129,6 +3154,9 @@ static void do_cmd(int cmd, int arg)
         else
             ui_osk("File name", "Presentation1.pptx", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_name);
         break;
+    case CMD_PDFHAND:
+        do_cmd(CMD_PDF, 2);
+        break;
     case CMD_PDFNOTES:
         do_cmd(CMD_PDF, 1);
         break;
@@ -3137,7 +3165,7 @@ static void do_cmd(int cmd, int arg)
         snprintf(out, sizeof out, "%s", path[0] ? path : DOC_DIR "/Presentation.pptx");
         char *dot = strrchr(out, '.');
         if (dot && !strchr(dot, '/')) *dot = 0;
-        strncat(out, arg ? " notes.pdf" : ".pdf", sizeof out - strlen(out) - 1);
+        strncat(out, arg == 2 ? " handouts.pdf" : arg ? " notes.pdf" : ".pdf", sizeof out - strlen(out) - 1);
         mkdir(DOC_DIR, 0777);
         const char *name = strrchr(out, '/');
         snprintf(msg, sizeof msg, "%s %.60s", pdf_export(out, arg) ? "Saved" : "Could not save", name ? name + 1 : out);
@@ -4989,11 +5017,11 @@ static int words_in(const char *s)
 
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info",           "New",        "Open",      "Save",   "Save As",
-                                  "Export Outline", "Export PDF", "Notes PDF", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT,         CMD_NEW, CMD_OPEN,     CMD_SAVE,   CMD_SAVEAS,
-                               CMD_EXPORTOUTLINE, CMD_PDF, CMD_PDFNOTES, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 10, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
+    static const char *items[] = {"Info",       "New",       "Open",         "Save",   "Save As", "Export Outline",
+                                  "Export PDF", "Notes PDF", "Handouts PDF", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT, CMD_NEW,      CMD_OPEN,    CMD_SAVE,   CMD_SAVEAS, CMD_EXPORTOUTLINE,
+                               CMD_PDF,   CMD_PDFNOTES, CMD_PDFHAND, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 11, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -5002,7 +5030,8 @@ static void backstage_draw(void)
             bs_page = 2;
             return;
         }
-        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE || c == CMD_PDF || c == CMD_PDFNOTES)
+        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE || c == CMD_PDF || c == CMD_PDFNOTES ||
+            c == CMD_PDFHAND)
             backstage = 0;
         do_cmd(c, 0);
     }
