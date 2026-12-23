@@ -1983,6 +1983,62 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (f.n < 2 || !f.sxx) RET(verr("#DIV/0!"));
         NUMRET(f.my + f.sxy / f.sxx * (x - f.mx));
     }
+    if (IS("TREND") || IS("GROWTH")) { /* (known ys, known xs, one new x): the fitted line, or growth curve */
+        WANT(3);
+        double x = ARG(2);
+        if (e) RET(verr("#VALUE!"));
+        if (IS("TREND")) {
+            Fit f = fit_of(a[0], a[1]);
+            if (f.n < 2 || !f.sxx) RET(verr("#DIV/0!"));
+            NUMRET(f.my + f.sxy / f.sxx * (x - f.mx));
+        }
+        int cells = size_of(a[0]) < size_of(a[1]) ? size_of(a[0]) : size_of(a[1]), m = 0;
+        double mx = 0, my = 0, sxx = 0, sxy = 0, px, py;
+        for (int i = 0; i < cells; i++) {
+            if (!num_at(a[1], i, &px) || !num_at(a[0], i, &py)) continue;
+            if (py <= 0) RET(verr("#NUM!"));
+            double dx = px - mx, dy = log(py) - my;
+            m++;
+            mx += dx / m, my += dy / m;
+            sxx += dx * (px - mx), sxy += dx * (log(py) - my);
+        }
+        if (m < 2 || !sxx) RET(verr("#DIV/0!"));
+        NUMRET(exp(my + sxy / sxx * (x - mx)));
+    }
+    if (IS("MDETERM")) {
+        WANT(1);
+        int side = 1;
+        if (a[0].t == V_RANGE) {
+            Rng g = rng_stack[(int)a[0].n];
+            side = g.r2 - g.r1 + 1;
+            if (g.c2 - g.c1 + 1 != side) RET(verr("#VALUE!"));
+        }
+        if (side > 12) RET(verr("#NUM!"));
+        double m[12][12], det = 1;
+        for (int i = 0; i < side * side; i++)
+            if (!num_at(a[0], i, &m[i / side][i % side])) RET(verr("#VALUE!"));
+        for (int c = 0; c < side; c++) { /* clear below the diagonal, biggest pivot first */
+            int best = c;
+            for (int r = c + 1; r < side; r++)
+                if (fabs(m[r][c]) > fabs(m[best][c])) best = r;
+            if (fabs(m[best][c]) < 1e-12) NUMRET(0);
+            if (best != c) {
+                for (int k = 0; k < side; k++) {
+                    double t = m[c][k];
+                    m[c][k] = m[best][k], m[best][k] = t;
+                }
+                det = -det;
+            }
+            det *= m[c][c];
+            for (int r = c + 1; r < side; r++) {
+                double by = m[r][c] / m[c][c];
+                for (int k = c; k < side; k++)
+                    m[r][k] -= by * m[c][k];
+            }
+        }
+        NUMRET(det);
+    }
+    if (IS("SHEETS")) NUMRET(B.n);
     if (IS("MAXA") || IS("MINA")) { /* TRUE counts as 1 and text as 0 */
         double best = 0;
         int any = 0;
