@@ -352,6 +352,28 @@ static void text_spread(int face, int px, char *line, float x, float y, float wi
     }
 }
 
+/* text broken into lines that fit a cell, each aligned as the cell is */
+static void text_wrapped(int face, int px, const char *t, float x, float y, float w, float h, int align, u32 col)
+{
+    for (float ly = y + px; *t && ly < y + h + px; ly += px + 2) {
+        char line[128];
+        int n = wrap_line(face, px, &t, w - 6, line, sizeof line);
+        line[n] = 0;
+        if (align == AL_BOTH && *t && t[-1] != '\n') { /* not the last of a paragraph */
+            text_spread(face, px, line, x + 3, ly, w - 6, col);
+            continue;
+        }
+        while (n && line[n - 1] == ' ')
+            line[--n] = 0;
+        float at = x + 3;
+        if (align == AL_CENTER || align == AL_ACROSS)
+            at = x + (w - gfx_text_w(face, px, line)) / 2;
+        else if (align == AL_RIGHT)
+            at = x + w - 3 - gfx_text_w(face, px, line);
+        gfx_text(face, px, line, at, ly, col);
+    }
+}
+
 static float cw(int c)
 {
     return SH()->colw[c] * zoom;
@@ -5605,18 +5627,7 @@ static void draw_grid(void)
                     else if (st.valign == 0 && st.size)
                         base = y + h - spx * 0.25f - 1;
                     if ((st.flags & S_WRAP) || (st.align == AL_BOTH && !num)) {
-                        const char *p = t;
-                        float ly = y + spx;
-                        while (*p && ly < y + h + spx) {
-                            char line[128];
-                            int n = wrap_line(face, spx, &p, w - 6, line, sizeof line);
-                            line[n] = 0;
-                            if (st.align == AL_BOTH && *p && p[-1] != '\n') /* not the last of a paragraph */
-                                text_spread(face, spx, line, x + 3, ly, w - 6, col);
-                            else
-                                gfx_text(face, spx, line, x + 3, ly, col);
-                            ly += spx + 2;
-                        }
+                        text_wrapped(face, spx, t, x, y, w, h, st.align, col);
                     } else
                         gfx_text(face, spx, t, cx, base, col);
                     if ((st.flags & (S_U | S_DBLU)) || linked) gfx_rect(cx, base + 1.5f, tw, 1, col);
@@ -5651,8 +5662,11 @@ static void draw_grid(void)
                    : st.align == AL_RIGHT                         ? mx0 + mw - 3 - tw - st.indent * 9.0f
                                                                   : mx0 + 3 + st.indent * 9.0f;
         gfx_clip(fmaxf(mx0, gx0), my0, fminf(mw, gx0 + gw - mx0), mh);
-        gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f,
-                 st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
+        u32 ink = st.color ? (st.color << 8) | 255 : RGB(0, 0, 0);
+        if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM)
+            text_wrapped(face, spx, t, mx0, my0, mw, mh, st.align, ink);
+        else
+            gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f, ink);
         gfx_clip(gx0, gy0, gw, gh);
     }
     if (!editing && has_choices(sh) && row_shown(ar) && col_shown(ac)) { /* the arrow beside a list cell */
