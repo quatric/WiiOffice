@@ -213,6 +213,7 @@ static const HelpRow help_rows[] = {
     {"S", "Show speaker notes"},
     {"D or remote 2", "Draw with the pen"},
     {"C", "Change the pen colour"},
+    {"Backspace", "Undo the last line drawn"},
     {"E", "Erase the drawing"},
     {"A", "Advance by itself"},
     {"Home / End", "First, last slide"},
@@ -4173,6 +4174,11 @@ static void show_input(void)
             }
             if (ev.ch == 'd' || ev.ch == 'D') {
                 pen_on = !pen_on;
+                continue;
+            }
+            if (ev.code == 0x2A && pen_on && ink_n) { /* Backspace: take back the last line drawn */
+                while (ink_n && !ink[--ink_n].start)
+                    ;
                 continue;
             }
             if (ev.ch == 'c' || ev.ch == 'C') {
