@@ -1930,14 +1930,10 @@ static void decimal_comma(char *t)
     *w = 0;
 }
 
-int csv_load(const char *path)
+/* type the file's rows into the sheet with its top left at r0, c0; how many rows it filled */
+static int csv_read(const u8 *d, long n, Sheet *sh, int r0, int c0)
 {
-    long n;
-    u8 *d = zip_file_read(path, &n);
-    if (!d) return 0;
-    book_reset();
-    Sheet *sh = B.s[0];
-    int r = 0, c = 0;
+    int r = 0, c = 0, rows = 0;
     Buf f = {0};
     int q = 0;
     long i0 = (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) ? 3 : 0; /* skip UTF-8 BOM */
@@ -1965,9 +1961,10 @@ int csv_load(const char *path)
         else if (ch != '\r')
             buf_put(&f, &d[i], 1);
         if (end_field || end_row) {
-            if (f.n > 0 && r < MAXR && c < MAXC) {
+            if (f.n > 0 && r0 + r < MAXR && c0 + c < MAXC) {
                 if (sep == ';') decimal_comma((char *)f.b);
-                sheet_set_input(sh, r, c, (char *)f.b);
+                sheet_set_input(sh, r0 + r, c0 + c, (char *)f.b);
+                rows = r + 1;
             } else if (f.n > 0)
                 book_dropped++;
             f.n = 0;
@@ -1982,11 +1979,33 @@ int csv_load(const char *path)
         }
     }
     free(f.b);
+    return rows;
+}
+
+int csv_load(const char *path)
+{
+    long n;
+    u8 *d = zip_file_read(path, &n);
+    if (!d) return 0;
+    book_reset();
+    csv_read(d, n, B.s[0], 0, 0);
     free(d);
-    sheet_extent(sh);
+    sheet_extent(B.s[0]);
     book_modified = 0;
     sheet_gen++;
     return 1;
+}
+
+int csv_import(const char *path, Sheet *sh, int r, int c)
+{
+    long n;
+    u8 *d = zip_file_read(path, &n);
+    if (!d) return -1;
+    int rows = csv_read(d, n, sh, r, c);
+    free(d);
+    sheet_extent(sh);
+    book_touch();
+    return rows;
 }
 
 int csv_save(const char *path)

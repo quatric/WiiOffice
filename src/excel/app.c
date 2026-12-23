@@ -97,6 +97,8 @@ enum {
     CMD_FILLRIGHT,
     CMD_CHART,
     CMD_PICMENU,
+    CMD_CSVMENU,
+    CMD_CSVFILE,
     CMD_PICTURE,
     CMD_FUNC,
     CMD_FUNCMENU,
@@ -2917,6 +2919,7 @@ static const char *func_names[] = {"SUM",         "AVERAGE",   "COUNT",   "MAX",
                                    "NUMBERVALUE", "HYPERLINK", "TODAY",   "IFERROR"};
 
 
+static char csv_names[12][64]; /* the .csv files offered for importing */
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -3113,6 +3116,32 @@ static void do_cmd(int cmd, int arg)
     case CMD_CHART:
         do_chart(arg);
         break;
+    case CMD_CSVMENU: {
+        DIR *d = opendir(DOC_DIR);
+        int n = 0;
+        struct dirent *e;
+        while (d && n < 12 && (e = readdir(d))) {
+            const char *dot = strrchr(e->d_name, '.');
+            if (e->d_name[0] != '.' && dot && !strcasecmp(dot, ".csv")) snprintf(csv_names[n++], 64, "%s", e->d_name);
+        }
+        if (d) closedir(d);
+        if (!n) {
+            ui_toast("Put .csv files in the /WiiExcel folder.");
+            break;
+        }
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < n; i++)
+            ui_popup_add(csv_names[i], CMD_CSVFILE, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_CSVFILE: {
+        char p[300];
+        if (arg < 0 || arg >= 12) break;
+        snprintf(p, sizeof p, DOC_DIR "/%s", csv_names[arg]);
+        ckpt();
+        if (csv_import(p, SH(), ar, ac) < 0) ui_toast("Could not read that file.");
+        break;
+    }
     case CMD_PICMENU:
         picture_menu();
         break;
@@ -3850,7 +3879,12 @@ static void ribbon_draw(void)
         ui_group_label(x0, x - x0, "Conditional");
         ui_vsep(x, y, 62);
         x += 4;
-        if (ui_btn(x, y, 66, 52, "Comment", 0, 11, note_at(ar, ac) != NULL, 1)) do_cmd(CMD_NOTE, 0);
+        if (ui_btn(x, y, 66, 25, "Comment", 0, 11, note_at(ar, ac) != NULL, 1)) do_cmd(CMD_NOTE, 0);
+        if (ui_btn(x, y + 27, 66, 25, "Import CSV", 0, 10, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_CSVMENU, 0);
+        }
         x += 68;
         ui_vsep(x, y, 62);
         x += 6;
