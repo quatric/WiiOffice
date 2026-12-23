@@ -161,6 +161,9 @@ typedef struct {
 Val cell_value(Sheet *sh, int r, int c);
 void val_text(const Val *v, u8 numfmt, char *out, int n); /* display string */
 void cell_display(Sheet *sh, int r, int c, char *out, int n);
+/* Flash Fill: works out how the typed cells of column c come from the columns to their left, and fills the rest.
+ * Returns how many cells it filled; 0 when there is no pattern to follow. r is any row of the block. */
+int sheet_flash_fill(Sheet *sh, int r, int c);
 void cell_input_text(Sheet *sh, int r, int c, char *out, int n); /* what the formula bar shows */
 
 void col_name(int c, char *out);

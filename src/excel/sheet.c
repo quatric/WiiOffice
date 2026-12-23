@@ -1759,6 +1759,177 @@ void cell_display(Sheet *sh, int r, int c, char *out, int n)
     val_text(&v, style_get(x->style).numfmt, out, n);
 }
 
+/* ------------------------------------------------------------ Flash Fill */
+#define FF 256
+
+/* the word at one end of s */
+static void ff_word(const char *s, int last, char *out)
+{
+    const char *p = s, *start = s, *end;
+    if (last) {
+        end = s + strlen(s);
+        while (end > s && end[-1] == ' ')
+            end--;
+        start = end;
+        while (start > s && start[-1] != ' ')
+            start--;
+    } else {
+        while (*p == ' ')
+            p++;
+        start = end = p;
+        while (*end && *end != ' ')
+            end++;
+    }
+    snprintf(out, FF, "%.*s", (int)(end - start), start);
+}
+
+static void ff_case(const char *s, int how, char *out) /* 0 upper, 1 lower, 2 proper */
+{
+    int i = 0, start = 1;
+    for (; s[i] && i < FF - 1; i++) {
+        unsigned char ch = s[i];
+        out[i] = how == 0 || (how == 2 && start) ? toupper(ch) : tolower(ch);
+        start = !isalpha(ch) && ch < 128;
+    }
+    out[i] = 0;
+}
+
+static void ff_initials(const char *s, char *out)
+{
+    int n = 0, start = 1;
+    for (; *s && n < FF - 1; s++) {
+        if (start && isalpha((unsigned char)*s)) out[n++] = toupper((unsigned char)*s);
+        start = *s == ' ' || *s == '-';
+    }
+    out[n] = 0;
+}
+
+/* what pattern `op` makes of the source cells a (next to the column) and b (the one before that);
+ * first and want are the first example's source and result, from which lengths and fixed text come */
+static int ff_apply(int op, const char *a, const char *b, const char *first, const char *want, char *out)
+{
+    const char *at = strchr(a, '@');
+    char x[FF], y[FF];
+    int n = (int)strlen(want), len = (int)strlen(a);
+    switch (op) {
+    case 0:
+    case 1:
+    case 2:
+        ff_case(a, op, out);
+        break;
+    case 3:
+        ff_word(a, 0, out);
+        break;
+    case 4:
+        ff_word(a, 1, out);
+        break;
+    case 5:
+        ff_initials(a, out);
+        break;
+    case 6:
+        if (!at) return 0;
+        snprintf(out, FF, "%.*s", (int)(at - a), a);
+        break;
+    case 7:
+        if (!at) return 0;
+        snprintf(out, FF, "%s", at + 1);
+        break;
+    case 8:
+    case 9:
+    case 10:
+    case 11:
+        if (!b[0]) return 0;
+        snprintf(out, FF, "%s%s%s", op & 1 ? b : a, op >= 10 ? ", " : " ", op & 1 ? a : b);
+        break;
+    case 12: /* first.last, as in an address */
+        if (!b[0]) return 0;
+        snprintf(x, FF, "%s.%s", b, a);
+        ff_case(x, 1, out);
+        break;
+    case 13:
+        ff_word(a, 0, x);
+        ff_word(a, 1, y);
+        if (!strcmp(x, y)) return 0;
+        snprintf(out, FF, "%s, %s", y, x);
+        break;
+    case 14:
+        snprintf(out, FF, "%.*s", n, a);
+        break;
+    case 15:
+        snprintf(out, FF, "%s", a + (len > n ? len - n : 0));
+        break;
+    case 16: { /* the same text before and after each one */
+        const char *in = strstr(want, first);
+        if (!in || !first[0]) return 0;
+        snprintf(out, FF, "%.*s%s%s", (int)(in - want), want, a, in + strlen(first));
+        break;
+    }
+    default:
+        return 0;
+    }
+    return 1;
+}
+
+/* a pattern may also change the capitals: as it comes, then upper, lower, proper */
+static int ff_cased(int op, const char *a, const char *b, const char *first, const char *want, char *out)
+{
+    char t[FF];
+    if (!ff_apply(op / 4, a, b, first, want, t)) return 0;
+    if (op % 4)
+        ff_case(t, op % 4 - 1, out);
+    else
+        snprintf(out, FF, "%s", t);
+    return 1;
+}
+
+int sheet_flash_fill(Sheet *sh, int r, int c)
+{
+    if (c < 1 || r < 0 || r >= MAXR) return 0;
+    char a[FF], b[FF], got[FF], first[FF], want[FF], out[FF];
+    int top = r, bottom = r;
+    cell_display(sh, r, c - 1, a, FF);
+    if (!a[0]) return 0;
+    for (; top > 0; top--) {
+        cell_display(sh, top - 1, c - 1, a, FF);
+        if (!a[0]) break;
+    }
+    for (; bottom + 1 < MAXR; bottom++) {
+        cell_display(sh, bottom + 1, c - 1, a, FF);
+        if (!a[0]) break;
+    }
+    /* try with every typed cell as an example, then again taking the top row for a heading */
+    for (int from = top; from <= top + 1 && from <= bottom; from++)
+        for (int op = 0; op < 17 * 4; op++) {
+            int examples = 0, ok = 1;
+            for (int i = from; ok && i <= bottom; i++) {
+                cell_display(sh, i, c, got, FF);
+                if (!got[0]) continue;
+                cell_display(sh, i, c - 1, a, FF);
+                b[0] = 0;
+                if (c > 1) cell_display(sh, i, c - 2, b, FF);
+                if (!examples++) {
+                    snprintf(first, FF, "%s", a);
+                    snprintf(want, FF, "%s", got);
+                }
+                ok = ff_cased(op, a, b, first, want, out) && !strcmp(out, got);
+            }
+            if (!ok || !examples) continue;
+            int filled = 0;
+            for (int i = from; i <= bottom; i++) {
+                cell_display(sh, i, c, got, FF);
+                if (got[0]) continue;
+                cell_display(sh, i, c - 1, a, FF);
+                b[0] = 0;
+                if (c > 1) cell_display(sh, i, c - 2, b, FF);
+                if (!ff_cased(op, a, b, first, want, out) || !out[0] || out[0] == '=') continue;
+                sheet_set_input(sh, i, c, out);
+                filled++;
+            }
+            return filled;
+        }
+    return 0;
+}
+
 void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
 {
     Cell *x = sheet_cell(sh, r, c, 0);

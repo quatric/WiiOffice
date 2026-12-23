@@ -168,6 +168,7 @@ enum {
     CMD_PICK,
     CMD_FREEZE,
     CMD_SERIES,
+    CMD_FLASH,
     CMD_DEDUPE,
     CMD_SPLIT,
     CMD_TRANSPOSE,
@@ -658,6 +659,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+\"", "Copy the value above"},
     {"Ctrl+Shift+8", "Select the block of data"},
     {"Ctrl+Enter", "Fill the selection"},
+    {"Ctrl+E", "Flash Fill from examples"},
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
     {"Shift+F3", "Insert a function"},
@@ -3796,6 +3798,11 @@ static void do_cmd(int cmd, int arg)
         ui_osk("Comment (empty to delete)", q ? q->text : "", 0, 126, on_osk_note);
         break;
     }
+    case CMD_FLASH:
+        ckpt();
+        if (!sheet_flash_fill(SH(), ar, ac)) ui_toast("Type an example or two beside the data first.");
+        book_touch();
+        break;
     case CMD_SERIES:
         fill_series();
         break;
@@ -4248,8 +4255,9 @@ static void ribbon_draw(void)
         x0 = x;
         if (ui_btn(x, y, 118, 18, "Fill Series", 0, 10, 0, 1)) do_cmd(CMD_SERIES, 0);
         if (ui_btn(x, y + 19, 118, 18, "Remove Duplicates", 0, 10, 0, 1)) do_cmd(CMD_DEDUPE, 0);
-        if (ui_btn(x + 119, y, 42, 25, "Split", 0, 11, 0, 1)) do_cmd(CMD_SPLIT, 0);
-        if (ui_btn(x + 119, y + 27, 42, 25, "List", 0, 11, list_at(SH(), ar, ac) != NULL, 1)) do_cmd(CMD_LIST, 0);
+        if (ui_btn(x + 119, y, 42, 18, "Split", 0, 10, 0, 1)) do_cmd(CMD_SPLIT, 0);
+        if (ui_btn(x + 119, y + 19, 42, 18, "List", 0, 10, list_at(SH(), ar, ac) != NULL, 1)) do_cmd(CMD_LIST, 0);
+        if (ui_btn(x + 119, y + 38, 42, 18, "Flash", 0, 10, 0, 1)) do_cmd(CMD_FLASH, 0);
         if (ui_btn(x, y + 38, 118, 18, "Paste Special v", 0, 10, 0, 1)) {
             px_ = x;
             py_ = y + 56;
@@ -6004,6 +6012,9 @@ static void handle_key(const input_key_event *ev)
             return;
         }
         switch (c) {
+        case 'e':
+            do_cmd(CMD_FLASH, 0);
+            return;
         case 's':
             do_cmd(CMD_SAVE, 0);
             return;
