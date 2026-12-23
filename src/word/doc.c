@@ -21,7 +21,7 @@ static int nfmt;
 
 Fmt fmt_default(void)
 {
-    Fmt f = {0, 0, 22, 0x000000};
+    Fmt f = {.size2 = 22};
     return f;
 }
 Fmt fmt_of(u16 id)
@@ -220,7 +220,12 @@ float para_indent(const Para *p)
 static u32 up(u32 c);
 u32 shown_char(u32 c, Fmt f)
 {
-    return f.flags & F_CAPS ? up(c) : c;
+    return f.flags & (F_CAPS | F_SMALL) ? up(c) : c;
+}
+
+float char_pt(u32 c, Fmt f)
+{
+    return fmt_pt(f) * (f.flags & F_SMALL && !(f.flags & F_CAPS) && up(c) != c ? 0.75f : 1.0f);
 }
 
 static float adv_at(const Para *p, int i, float xcur)
@@ -232,7 +237,7 @@ static float adv_at(const Para *p, int i, float xcur)
         return next - xcur;
     }
     if (c == '\n') return 0;
-    return gfx_adv_em(fmt_face(f), shown_char(c, f)) * fmt_pt(f);
+    return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f);
 }
 
 /* the cells of a table row side by side, each wrapping in its own width */

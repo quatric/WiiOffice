@@ -603,6 +603,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
     {"Ctrl+Shift+A", "All caps"},
+    {"Ctrl+Shift+K", "Small caps"},
     {"Ctrl+Space", "Clear formatting"},
     {"Ctrl+Shift+C / V", "Copy, paint format"},
     {"Ctrl+L / E / R / J", "Align / justify"},
@@ -1909,7 +1910,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                 Fmt f = fmt_of(p->f[i]);
                 float adv = p->t[i] == '\t'   ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
                             : p->t[i] == '\n' ? 0
-                                              : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * fmt_pt(f);
+                                              : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f);
                 if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
                 px += adv * zoom;
                 c += adv;
@@ -1922,7 +1923,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         u32 cp = p->t[i];
         Fmt f = fmt_of(p->f[i]);
         int face = fmt_face(f);
-        float pt = fmt_pt(f);
+        float pt = char_pt(cp, f);
         float full = f.size2 / 2.0f;
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0) * zoom;
         float adv;
@@ -2473,6 +2474,9 @@ static void handle_key(const input_key_event *ev)
                 return;
             case '+':
                 do_cmd(CMD_FLAG, F_SUP);
+                return;
+            case 'k':
+                do_cmd(CMD_FLAG, F_SMALL);
                 return;
             case 'h':
                 do_cmd(CMD_FLAG, F_HL);
