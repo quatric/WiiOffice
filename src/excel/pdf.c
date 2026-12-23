@@ -1,5 +1,6 @@
 /* File > Export PDF for a sheet: the cells in use and what floats over them, as many columns and rows to a page as
-   fit, landscape when they are wider than the page. A chart or picture is on the page its top left corner is on. */
+   fit, landscape when they are wider than the page. A chart or picture that crosses a page edge is carried on over it.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -87,15 +88,17 @@ static void draw_page(PdfOut *o, int k, void *ud)
     for (int i = 0; j->chart && i < sh->nchart; i++) {
         Chart *ch = &sh->charts[i];
         float x = ch->x * SCALE - left, y = ch->y * SCALE - top;
-        if (x < 0 || y < 0 || x >= wide || y >= deep) continue;
+        /* the part of it that falls among this page's cells */
+        if (x + ch->w * SCALE <= 0 || y + ch->h * SCALE <= 0 || x >= wide || y >= deep) continue;
         float high = o->high;
+        PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", EDGE - 1, high - EDGE - deep - 1, wide + 2, deep + 2);
         /* the screen's pixels, scaled and moved to where it goes */
         PDFW_PUT(o, "q %.2f 0 0 %.2f %.2f %.2f cm\n", SCALE, SCALE, EDGE + x, high - EDGE - y);
         o->high = 0;
         j->chart(o, ch, ch->w, ch->h);
         pdfw_unclip(o);
         o->high = high;
-        PDFW_PUT(o, "Q\n");
+        PDFW_PUT(o, "Q\nQ\n");
     }
     char num[24];
     snprintf(num, sizeof num, "%d / %d", k + 1, j->ncols * j->nrows);
