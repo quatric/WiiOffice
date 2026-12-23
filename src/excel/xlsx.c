@@ -304,7 +304,7 @@ static void st_start(void *ud, const char *el, const char **a)
         else if (!strcmp(l, "i") && !off)
             f->flags |= S_I;
         else if (!strcmp(l, "u") && !(v && !strcmp(v, "none")))
-            f->flags |= S_U;
+            f->flags |= v && !strncmp(v, "double", 6) ? S_DBLU : S_U;
         else if (!strcmp(l, "strike") && !off)
             f->flags |= S_STRIKE;
         else if (!strcmp(l, "color"))
@@ -1469,7 +1469,10 @@ int xlsx_save(const char *path)
         if (s.flags & S_B) buf_s(&stx, "<b/>");
         if (s.flags & S_I) buf_s(&stx, "<i/>");
         if (s.flags & S_STRIKE) buf_s(&stx, "<strike/>");
-        if (s.flags & S_U) buf_s(&stx, "<u/>");
+        if (s.flags & S_DBLU)
+            buf_s(&stx, "<u val=\"double\"/>");
+        else if (s.flags & S_U)
+            buf_s(&stx, "<u/>");
         buf_f(&stx, "<sz val=\"%d\"/>", s.size ? s.size : 11);
         if (s.color)
             buf_f(&stx, "<color rgb=\"FF%06X\"/>", s.color & 0xFFFFFF);

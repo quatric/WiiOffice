@@ -161,6 +161,7 @@ enum {
     CMD_STYLEMENU,
     CMD_PRESET,
     CMD_SHRINK,
+    CMD_DBLUNDER,
     CMD_NOTE,
     CMD_NEXTNOTE,
     CMD_LIST,
@@ -3697,13 +3698,18 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add("Paste formatting", CMD_PASTEFMT, 0, 0xFFFFFFFF, 0);
             int struck = style_get(q ? q->style : 0).flags & S_STRIKE;
             ui_popup_add(struck ? "Strikethrough: on" : "Strikethrough: off", CMD_STRIKE, 0, 0xFFFFFFFF, 0);
+            int twice = style_get(q ? q->style : 0).flags & S_DBLU;
+            ui_popup_add(twice ? "Double underline: on" : "Double underline: off", CMD_DBLUNDER, 0, 0xFFFFFFFF, 0);
         }
-        ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496FF, 0);
-        ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346FF, 0);
-        ui_popup_add("Table, orange", CMD_ASTABLE, 2, 0xC55A11FF, 0);
+        ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496, 0);
+        ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346, 0);
+        ui_popup_add("Table, orange", CMD_ASTABLE, 2, 0xC55A11, 0);
         break;
     case CMD_ASTABLE:
         format_table(arg);
+        break;
+    case CMD_DBLUNDER:
+        apply_style(st_flag, 0, S_DBLU);
         break;
     case CMD_SHRINK:
         apply_style(st_flag, 0, S_SHRINK);
@@ -4946,7 +4952,8 @@ static void draw_grid(void)
                         }
                     } else
                         gfx_text(face, spx, t, cx, base, col);
-                    if (st.flags & S_U) gfx_rect(cx, base + 1.5f, tw, 1, col);
+                    if (st.flags & (S_U | S_DBLU)) gfx_rect(cx, base + 1.5f, tw, 1, col);
+                    if (st.flags & S_DBLU) gfx_rect(cx, base + 3.5f, tw, 1, col);
                     if (st.flags & S_STRIKE) gfx_rect(cx, base - rh(r) * 0.2f, tw, 1, col);
                     gfx_clip(gx0, gy0, gw, gh);
                 }
