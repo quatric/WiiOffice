@@ -2152,6 +2152,86 @@ static void trim_copy(const char *s, char *o, int n)
     o[k] = 0;
 }
 
+/* whether a TEXT format is about a date or a time: one of those letters outside quotes */
+static int date_mask(const char *f)
+{
+    for (int q = 0; *f; f++) {
+        if (*f == '"')
+            q = !q;
+        else if (!q && *f == '\\' && f[1])
+            f++;
+        else if (!q && strchr("ymdhsYMDHS", *f))
+            return 1;
+    }
+    return 0;
+}
+
+/* a day number written the way the format spells it: yyyy-mm-dd, d mmm yy, h:mm:ss AM/PM and the rest */
+static void date_text(double serial, const char *f, char *out, int size)
+{
+    static const char *const month[12] = {"January", "February", "March",     "April",   "May",      "June",
+                                          "July",    "August",   "September", "October", "November", "December"};
+    static const char *const day[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    int y, mo, d, twelve = 0;
+    serial_to_ymd(serial, &y, &mo, &d);
+    long secs = (long)((serial - floor(serial)) * 86400 + 0.5) % 86400;
+    int h = secs / 3600, mi = secs / 60 % 60, s = secs % 60;
+    int wd = (int)(((long)floor(serial) + 6) % 7);
+    if (wd < 0) wd += 7;
+    for (const char *p = f; *p; p++)
+        if (!strncasecmp(p, "AM/PM", 5) || !strncasecmp(p, "A/P", 3)) twelve = 1;
+    int n = 0, after_hour = 0;
+    out[0] = 0;
+    while (*f && n < size - 1) {
+        char t[16];
+        const char *word = t;
+        int c = tolower((unsigned char)*f), len = 1;
+        while (tolower((unsigned char)f[len]) == c)
+            len++;
+        if (!strncasecmp(f, "AM/PM", 5))
+            word = h < 12 ? "AM" : "PM", len = 5;
+        else if (!strncasecmp(f, "A/P", 3))
+            word = h < 12 ? "A" : "P", len = 3;
+        else if (*f == '"') {
+            for (f++; *f && *f != '"' && n < size - 1; f++)
+                out[n++] = *f;
+            if (*f) f++;
+            out[n] = 0;
+            continue;
+        } else if (c == 'y')
+            snprintf(t, sizeof t, len > 2 ? "%04d" : "%02d", len > 2 ? y : y % 100);
+        else if (c == 'd' && len > 3)
+            word = day[wd];
+        else if (c == 'd' && len == 3)
+            snprintf(t, sizeof t, "%.3s", day[wd]);
+        else if (c == 'd')
+            snprintf(t, sizeof t, "%0*d", len, d);
+        else if (c == 'h')
+            snprintf(t, sizeof t, "%0*d", len > 1 ? 2 : 1, twelve ? (h + 11) % 12 + 1 : h), after_hour = 1;
+        else if (c == 's')
+            snprintf(t, sizeof t, "%0*d", len > 1 ? 2 : 1, s);
+        else if (c == 'm') { /* minutes when it follows the hour or leads to the seconds, else the month */
+            const char *next = f + len;
+            while (*next == ':' || *next == ' ')
+                next++;
+            if (len < 3 && (after_hour || tolower((unsigned char)*next) == 's'))
+                snprintf(t, sizeof t, "%0*d", len, mi), after_hour = 0;
+            else if (len > 3)
+                word = month[(mo - 1) % 12];
+            else if (len == 3)
+                snprintf(t, sizeof t, "%.3s", month[(mo - 1) % 12]);
+            else
+                snprintf(t, sizeof t, "%0*d", len, mo);
+        } else {
+            if (*f == '\\' && f[1]) f++;
+            t[0] = *f, t[1] = 0, len = 1;
+        }
+        n += snprintf(out + n, size - n, "%s", word);
+        if (n > size - 1) n = size - 1;
+        f += len;
+    }
+}
+
 static Val fn_text(Val v, const char *f)
 {
     char o[128];
@@ -2162,13 +2242,11 @@ static Val fn_text(Val v, const char *f)
         return vstr(t);
     }
     int nf = NF_GENERAL;
-    if (strstr(f, "mmmm"))
-        nf = NF_LONGDATE;
-    else if (strchr(f, 'y') || strchr(f, 'd'))
-        nf = NF_DATE;
-    else if (strchr(f, 'h'))
-        nf = NF_TIME;
-    else if (strstr(f, "E+") || strstr(f, "e+"))
+    if (date_mask(f)) {
+        date_text(v.n, f, o, sizeof o);
+        return vstr(o);
+    }
+    if (strstr(f, "E+") || strstr(f, "e+"))
         nf = NF_SCI;
     else if (strchr(f, '?'))
         nf = NF_FRACTION;
@@ -2283,7 +2361,8 @@ static Val call_fn(const char *name, Val *a, int n)
     }
     for (int i = 0; i < n; i++)
         if (a[i].t == V_ERR && strcasecmp(name, "IFERROR") && strcasecmp(name, "ISERROR") && strcasecmp(name, "IFNA") &&
-            strcasecmp(name, "ISNA") && strcasecmp(name, "ERROR.TYPE") && strcasecmp(name, "TYPE"))
+            strcasecmp(name, "ISNA") && strcasecmp(name, "ERROR.TYPE") && strcasecmp(name, "TYPE") &&
+            strcasecmp(name, "ISERR") && strcasecmp(name, "ISREF"))
             return a[i];
     if (!strcasecmp(name, "SUM") || !strcasecmp(name, "AVERAGE") || !strcasecmp(name, "MIN") ||
         !strcasecmp(name, "MAX") || !strcasecmp(name, "COUNT") || !strcasecmp(name, "COUNTA") ||
@@ -2305,6 +2384,15 @@ static Val call_fn(const char *name, Val *a, int n)
     if (!strcasecmp(name, "ISERROR")) {
         NEED(1);
         return vbool(to_scalar(a[0]).t == V_ERR);
+    }
+    if (!strcasecmp(name, "ISERR")) { /* any error but "not found" */
+        NEED(1);
+        Val v = to_scalar(a[0]);
+        return vbool(v.t == V_ERR && strcmp(v.s, "#N/A"));
+    }
+    if (!strcasecmp(name, "ISREF")) {
+        NEED(1);
+        return vbool(a[0].t == V_RANGE);
     }
     if (!strcasecmp(name, "ISNUMBER")) {
         NEED(1);
