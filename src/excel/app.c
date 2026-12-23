@@ -824,6 +824,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+9 / 0", "Unhide them"},
     {"Enter / Tab", "Move down, right"},
     {"Ctrl+arrows", "Jump to the edge"},
+    {"Ctrl+.", "Next corner of the selection"},
+    {"Alt+PgUp / PgDn", "A screen left, right"},
     {"Ctrl+End", "Last used cell"},
     {"Drag the fill handle", "Copy or continue a series"},
     {"Double-click it", "Fill down beside the data"},
@@ -7208,6 +7210,15 @@ static void handle_key(const input_key_event *ev)
             return;
         }
         switch (ev->code) {
+        case 0x37: { /* Ctrl+.: round the corners of what is selected */
+            int r1 = sr < ar ? sr : ar, r2 = sr < ar ? ar : sr, c1 = sc < ac ? sc : ac, c2 = sc < ac ? ac : sc;
+            int top = ar == r1, left = ac == c1;
+            int nr = top ? (left ? r1 : r2) : (left ? r1 : r2), nc = top ? c2 : c1;
+            ar = nr, ac = nc;
+            sr = nr == r1 ? r2 : r1, sc = nc == c1 ? c2 : c1;
+            want_visible = 1;
+            return;
+        }
         case 0x4B:
             do_cmd(CMD_SHEETSTEP, -1);
             return;
@@ -7297,10 +7308,16 @@ static void handle_key(const input_key_event *ev)
         move_active(0, 1, shift);
         return;
     case 0x4B:
-        move_active(-12, 0, shift);
+        if (ev->mods & INPUT_MOD_ALT)
+            move_active(0, -8, shift); /* a screen to the left */
+        else
+            move_active(-12, 0, shift);
         return;
     case 0x4E:
-        move_active(12, 0, shift);
+        if (ev->mods & INPUT_MOD_ALT)
+            move_active(0, 8, shift);
+        else
+            move_active(12, 0, shift);
         return;
     case 0x4A:
         ac = 0;
