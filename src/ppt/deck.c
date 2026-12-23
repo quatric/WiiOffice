@@ -1045,6 +1045,36 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         if (hasline) soutline(pts, 4, lw, lc, 1);
         break;
     }
+    case OB_PLUS: { /* a cross, as thick as PowerPoint's default */
+        float d = fminf(w, h) * 0.25f;
+        float pts[24] = {x + d, y,         x + w - d, y,         x + w - d, y + d, x + w, y + d,
+                         x + w, y + h - d, x + w - d, y + h - d, x + w - d, y + h, x + d, y + h,
+                         x + d, y + h - d, x,         y + h - d, x,         y + d, x + d, y + d};
+        if (hasfill) { /* concave, so the upright and then the two arms */
+            srect(x + d, y, w - 2 * d, h, fc);
+            srect(x, y + d, d, h - 2 * d, fc);
+            srect(x + w - d, y + d, d, h - 2 * d, fc);
+        }
+        if (hasline) soutline(pts, 12, lw, lc, 1);
+        break;
+    }
+    case OB_HEART: {
+        float pts[64];
+        for (int i = 0; i < 32; i++) {
+            float t = i * 2 * M_PI / 32, s = sinf(t);
+            float hx = 16 * s * s * s, hy = 13 * cosf(t) - 5 * cosf(2 * t) - 2 * cosf(3 * t) - cosf(4 * t);
+            pts[i * 2] = x + w / 2 + hx * w / 32;
+            pts[i * 2 + 1] = y + (12 - hy) * h / 29; /* the curve runs from -17 to about 12 */
+        }
+        if (hasfill) /* as slices from the middle: it is dented at the top */
+            for (int i = 0; i < 32; i++) {
+                int j = (i + 1) % 32;
+                spoly((float[]){x + w / 2, y + h * 0.4f, pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1]}, 3,
+                      fc);
+            }
+        if (hasline) soutline(pts, 32, lw, lc, 1);
+        break;
+    }
     case OB_CALLOUT: { /* a box with its tail hanging below, where other programs put it */
         float x1 = x + w / 6, x2 = x + w * 5 / 12, tx = x + w * 0.29f, ty = y + h * 1.125f;
         float pts[14] = {x, y, x + w, y, x + w, y + h, x2, y + h, tx, ty, x1, y + h, x, y + h};

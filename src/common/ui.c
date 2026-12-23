@@ -213,7 +213,7 @@ typedef struct {
     u32 sw;
     int face;
 } PItem;
-static PItem pitems[16];
+static PItem pitems[20];
 static int pn;
 static float ppx, ppy;
 void ui_popup_open(float x, float y)
@@ -224,7 +224,7 @@ void ui_popup_open(float x, float y)
 }
 void ui_popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 {
-    if (pn >= 16) return;
+    if (pn >= 20) return;
     snprintf(pitems[pn].label, sizeof pitems[pn].label, "%s", l);
     pitems[pn].cmd = cmd;
     pitems[pn].arg = arg;

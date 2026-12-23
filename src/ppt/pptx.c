@@ -337,6 +337,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
                 o->type = OB_CHEVRON;
             else if (!strcmp(g, "parallelogram"))
                 o->type = OB_PARA;
+            else if (!strcmp(g, "plus") || !strcmp(g, "mathPlus"))
+                o->type = OB_PLUS;
+            else if (!strcmp(g, "heart"))
+                o->type = OB_HEART;
             else if (!strcmp(g, "wedgeRectCallout") || !strcmp(g, "wedgeRoundRectCallout"))
                 o->type = OB_CALLOUT;
             else if (!strcmp(g, "diamond"))
@@ -1248,9 +1252,9 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         return;
     }
     static const char *geoms[] = {
-        "rect",    "rect",          "roundRect",       "ellipse", "triangle", "line", "straightConnector1",
-        "rect",    "diamond",       "pentagon",        "hexagon", "star5",    "rect", "rightArrow",
-        "chevron", "parallelogram", "wedgeRectCallout"};
+        "rect",    "rect",          "roundRect",        "ellipse", "triangle", "line", "straightConnector1",
+        "rect",    "diamond",       "pentagon",         "hexagon", "star5",    "rect", "rightArrow",
+        "chevron", "parallelogram", "wedgeRectCallout", "plus",    "heart"};
     if (o->type == OB_PIC) {
         if (!o->img) return;
         buf_f(

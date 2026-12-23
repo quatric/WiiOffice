@@ -1732,12 +1732,12 @@ static const char *palette_names[10] = {"Gold",   "Orange", "Red",        "Green
 static const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 static const char *layout_names[7] = {"Title Slide", "Title and Content", "Title Only", "Blank",
                                       "Two Content", "Section Header",    "Comparison"};
-static const char *shape_names[] = {"Text Box", "Rectangle",   "Rounded Rectangle", "Oval",          "Triangle",
-                                    "Line",     "Arrow",       "Diamond",           "Pentagon",      "Hexagon",
-                                    "Star",     "Block Arrow", "Chevron",           "Parallelogram", "Callout"};
-static const int shape_types[] = {OB_TEXT, OB_RECT,       OB_RRECT,   OB_OVAL,  OB_TRI,
-                                  OB_LINE, OB_ARROW,      OB_DIAMOND, OB_PENTA, OB_HEXA,
-                                  OB_STAR, OB_BLOCKARROW, OB_CHEVRON, OB_PARA,  OB_CALLOUT};
+static const char *shape_names[] = {
+    "Text Box", "Rectangle", "Rounded Rectangle", "Oval",    "Triangle",      "Line",    "Arrow", "Diamond", "Pentagon",
+    "Hexagon",  "Star",      "Block Arrow",       "Chevron", "Parallelogram", "Callout", "Cross", "Heart"};
+static const int shape_types[] = {OB_TEXT,    OB_RECT,    OB_RRECT,   OB_OVAL, OB_TRI,  OB_LINE,
+                                  OB_ARROW,   OB_DIAMOND, OB_PENTA,   OB_HEXA, OB_STAR, OB_BLOCKARROW,
+                                  OB_CHEVRON, OB_PARA,    OB_CALLOUT, OB_PLUS, OB_HEART};
 static float px_, py_;
 
 static Obj *clips; /* the objects cut or copied */

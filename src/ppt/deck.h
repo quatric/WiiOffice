@@ -23,7 +23,9 @@ enum {
     OB_BLOCKARROW,
     OB_CHEVRON,
     OB_PARA,
-    OB_CALLOUT
+    OB_CALLOUT,
+    OB_PLUS,
+    OB_HEART
 };
 enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
 enum { AL_L, AL_C, AL_R };
