@@ -50,6 +50,7 @@ typedef struct {
     u8 shadow;     /* a filled shape casts one */
     u8 flip;       /* 1 mirrored left to right, 2 top to bottom */
     u16 xid;       /* its id in the file that was loaded */
+    u8 marked;     /* one of several selected together (editor only) */
     SPara *p;
     int np, pcap;
     u8 *img;

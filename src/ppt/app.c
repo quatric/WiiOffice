@@ -137,6 +137,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste object"},
     {"Ctrl+D", "Duplicate object"},
+    {"Ctrl+A / Shift+click", "Select all, or several"},
     {"Ctrl+M", "New slide"},
     {"Ctrl+Shift+D", "Duplicate slide"},
     {"Ctrl+Shift+C / V", "Copy, paste formatting"},
@@ -722,6 +723,25 @@ static void on_osk_footer(const char *s)
 }
 
 static void do_cmd(int cmd, int arg);
+/* Several objects at once: they carry a mark, and count while the selected one is among them */
+static int grouped(void)
+{
+    return sel >= 0 && sel < CS()->n && CS()->o[sel].marked;
+}
+
+static void group_clear(void)
+{
+    for (int i = 0; DK.n && i < CS()->n; i++)
+        CS()->o[i].marked = 0;
+}
+
+/* shift the others of the group by as much as the selected one moved */
+static void group_move(float dx, float dy)
+{
+    if (!grouped()) return;
+    for (int i = 0; i < CS()->n; i++)
+        if (i != sel && CS()->o[i].marked) CS()->o[i].x += dx, CS()->o[i].y += dy;
+}
 static void on_osk_name(const char *t);
 static void on_modal(int res)
 {
@@ -1600,12 +1620,18 @@ static void do_cmd(int cmd, int arg)
         if (o) {
             ckpt();
             edit_obj = -1;
-            slide_del_obj(CS(), sel);
+            if (grouped()) {
+                for (int i = CS()->n - 1; i >= 0; i--)
+                    if (CS()->o[i].marked) slide_del_obj(CS(), i);
+            } else
+                slide_del_obj(CS(), sel);
             sel = -1;
         }
         break;
     case CMD_DUPOBJ:
         if (o) {
+            group_clear();
+            o->marked = 0;
             ckpt();
             edit_obj = -1;
             add_clone(o, 20, 20);
@@ -1623,6 +1649,8 @@ static void do_cmd(int cmd, int arg)
         if (clip_valid) {
             ckpt();
             edit_obj = -1;
+            group_clear();
+            clipobj.marked = 0;
             add_clone(&clipobj, 20, 20);
         }
         break;
@@ -2125,6 +2153,13 @@ static void canvas_draw_and_point(void)
         }
     }
     Obj *so = SO();
+    if (grouped())
+        for (int i = 0; i < s->n; i++)
+            if (i != sel && s->o[i].marked) {
+                float x, y, w, h;
+                ob_bounds(&s->o[i], &x, &y, &w, &h);
+                gfx_frame(sx + x * k - 2, sy + y * k - 2, w * k + 4, h * k + 4, C_ORANGE);
+            }
     float hx[8], hy[8];
     int nh = 0;
     if (so) {
@@ -2174,8 +2209,21 @@ static void canvas_draw_and_point(void)
                     }
                 } else {
                     edit_obj = -1;
-                    sel = i;
-                    if (dbl && text_capable(o)) {
+                    if (ui.shift) { /* add to the selection, or take out of it */
+                        if (!grouped()) {
+                            group_clear();
+                            if (sel >= 0) s->o[sel].marked = 1;
+                        }
+                        o->marked = !o->marked;
+                        sel = o->marked ? i : -1;
+                        for (int j = 0; sel < 0 && j < s->n; j++)
+                            if (s->o[j].marked) sel = j;
+                    } else {
+                        if (!o->marked || !grouped()) group_clear();
+                        sel = i;
+                    }
+                    if (ui.shift && !o->marked) {
+                    } else if (dbl && text_capable(o) && !ui.shift) {
                         if (INPUT_KeyboardConnected()) {
                             start_edit(i);
                             int pa, ix;
@@ -2195,6 +2243,7 @@ static void canvas_draw_and_point(void)
                     }
                 }
             } else {
+                group_clear();
                 sel = -1;
                 edit_obj = -1;
             }
@@ -2205,6 +2254,7 @@ static void canvas_draw_and_point(void)
         if (!ui.held || !o)
             drag = D_NONE;
         else if (drag == D_MOVE) {
+            float was_x = o->x, was_y = o->y;
             o->x = floorf(d_ox + px - d_mx + 0.5f);
             o->y = floorf(d_oy + py - d_my + 0.5f);
             if (snap_grid) {
@@ -2215,6 +2265,7 @@ static void canvas_draw_and_point(void)
             guide_y = fabsf(o->y + o->h / 2 - DK.h / 2) < 9;
             if (guide_x) o->x = floorf((DK.w - o->w) / 2 + 0.5f);
             if (guide_y) o->y = floorf((DK.h - o->h) / 2 + 0.5f);
+            group_move(o->x - was_x, o->y - was_y);
             deck_modified = 1;
         } else if (drag == D_SIZE) {
             if (o->type == OB_LINE || o->type == OB_ARROW) {
@@ -2289,6 +2340,7 @@ static void nudge(float dx, float dy)
     ckpt();
     o->x += dx;
     o->y += dy;
+    group_move(dx, dy);
     deck_modified = 1;
 }
 static void goto_slide(int i)
@@ -2399,6 +2451,12 @@ static void handle_key(const input_key_event *ev)
     }
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
+        if (!shift && (ev->ch == 'a' || ev->ch == 'A') && edit_obj < 0 && DK.n && CS()->n) { /* all of them */
+            for (int m = 0; m < CS()->n; m++)
+                CS()->o[m].marked = 1;
+            if (sel < 0 || sel >= CS()->n) sel = 0;
+            return;
+        }
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
         if (shift) {
             switch (c) {
@@ -2554,6 +2612,7 @@ static void handle_key(const input_key_event *ev)
         if (SO() && text_capable(SO())) start_edit(sel);
         return;
     case 0x29:
+        group_clear();
         sel = -1;
         ui_popup_close();
         return;
@@ -2584,6 +2643,7 @@ static void handle_key(const input_key_event *ev)
     case 0x2B:
         if (DK.n) {
             Slide *s = CS();
+            group_clear();
             sel = s->n ? (sel + 1) % s->n : -1;
         }
         return; /* Tab cycles objects */
