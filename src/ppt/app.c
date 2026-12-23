@@ -2981,6 +2981,15 @@ static void handle_key(const input_key_event *ev)
                 tcaret = ev->code == 0x4A ? 0 : len;
                 return;
             }
+            if (ev->code == 0x52 || ev->code == 0x51) { /* the cell above or below, not the table */
+                int to = tcell + (ev->code == 0x52 ? -t->cols : t->cols);
+                if (to >= 0 && to < cells) {
+                    tcell = to;
+                    tcaret_key = tcell + 1000 * cur;
+                    tcaret = (int)strlen(t->p[tcell].s);
+                }
+                return;
+            }
             if (ev->code == 0x29) {
                 tcaret_key = -1;
                 return;
