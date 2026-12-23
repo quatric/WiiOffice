@@ -67,6 +67,9 @@ enum {
     CMD_FLIP,
     CMD_FRONT,
     CMD_BACK,
+    CMD_STEP, /* one place up (1) or down (-1) */
+    CMD_BRINGMENU,
+    CMD_SENDMENU,
     CMD_NEWMENU,
     CMD_LAYOUTMENU,
     CMD_SETLAYOUT,
@@ -195,7 +198,8 @@ static const HelpRow help_rows[] = {
     {"Alt+Shift+D / T", "Type the date, the time"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
-    {"Ctrl+] / [", "Bring front, send back"},
+    {"Ctrl+] / [", "Bring forward, send backward"},
+    {"Ctrl+Shift+] / [", "Bring to front, send to back"},
     {"Ctrl+Shift+E / M", "Centre across, down"},
     {"Ctrl+Up / Down", "Move slide earlier, later"},
     {"Ctrl+F / H", "Find, replace"},
@@ -2187,6 +2191,26 @@ static void do_cmd(int cmd, int arg)
             edit_obj = -1;
         }
         break;
+    case CMD_STEP:
+        if (o && sel + arg >= 0 && sel + arg < CS()->n) {
+            ckpt();
+            Obj t = CS()->o[sel];
+            CS()->o[sel] = CS()->o[sel + arg];
+            CS()->o[sel + arg] = t;
+            sel += arg;
+            edit_obj = -1;
+        }
+        break;
+    case CMD_BRINGMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Bring to Front", CMD_FRONT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Bring Forward", CMD_STEP, 1, 0xFFFFFFFF, 0);
+        break;
+    case CMD_SENDMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Send to Back", CMD_BACK, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Send Backward", CMD_STEP, -1, 0xFFFFFFFF, 0);
+        break;
     case CMD_NEWMENU:
         ui_popup_open(px_, py_);
         for (int i = 0; i < 7; i++)
@@ -2851,8 +2875,16 @@ static void ribbon_draw(void)
         x += 4;
 
         x0 = x;
-        if (ui_btn(x, y, 66, 24, "Bring Front", 0, 10, 0, so != NULL)) do_cmd(CMD_FRONT, 0);
-        if (ui_btn(x, y + 28, 66, 24, "Send Back", 0, 10, 0, so != NULL)) do_cmd(CMD_BACK, 0);
+        if (ui_btn(x, y, 66, 24, "Bring v", 0, 10, 0, so != NULL)) {
+            px_ = x;
+            py_ = y + 24;
+            do_cmd(CMD_BRINGMENU, 0);
+        }
+        if (ui_btn(x, y + 28, 66, 24, "Send v", 0, 10, 0, so != NULL)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_SENDMENU, 0);
+        }
         if (ui_btn(x + 68, y, 46, 24, "Dup", 0, 10, 0, so != NULL)) do_cmd(CMD_DUPOBJ, 0);
         if (ui_btn(x + 68, y + 28, 46, 24, "Del", 0, 10, 0, so != NULL)) do_cmd(CMD_DELOBJ, 0);
         if (ui_btn(x + 116, y + 19, 50, 18, "Flip H", 0, 10, so && so->flip & 1, so != NULL)) do_cmd(CMD_FLIP, 1);
@@ -3974,10 +4006,16 @@ static void handle_key(const input_key_event *ev)
         case 'r':
             do_cmd(CMD_ALIGN, AL_R);
             return;
-        case ']':
-            do_cmd(CMD_FRONT, 0);
+        case ']': /* a step, as Office does; with Shift all the way */
+            do_cmd(CMD_STEP, 1);
             return;
         case '[':
+            do_cmd(CMD_STEP, -1);
+            return;
+        case '}':
+            do_cmd(CMD_FRONT, 0);
+            return;
+        case '{':
             do_cmd(CMD_BACK, 0);
             return;
         case 's':
