@@ -103,6 +103,7 @@ enum {
     CMD_SHADEMENU,
     CMD_SHADE,
     CMD_MARKS,
+    CMD_RULER,
     CMD_PAGEBG,
     CMD_PAGEBORDER,
     CMD_LINENUMS,
@@ -175,9 +176,11 @@ static int view_x(void)
 {
     return 0;
 }
+#define RULER_H 14
+static int show_ruler;
 static int view_y(void)
 {
-    return TITLE_H + TAB_H + RIB_H;
+    return TITLE_H + TAB_H + RIB_H + (show_ruler ? RULER_H : 0);
 }
 static int view_w(void)
 {
@@ -971,6 +974,9 @@ static void do_cmd(int cmd, int arg)
         PG.bg = arg ? (u32)arg | 0x1000000 : 0;
         doc_modified = 1;
         break;
+    case CMD_RULER:
+        show_ruler = !show_ruler;
+        break;
     case CMD_MARKS:
         show_marks = !show_marks;
         break;
@@ -1275,7 +1281,7 @@ static void do_cmd(int cmd, int arg)
 static void group_label(float x, float w, const char *s)
 {
     float tw = gfx_text_w(0, 10, s);
-    gfx_text(0, 10, s, x + (w - tw) / 2, view_y() - 4, RGB(100, 100, 100));
+    gfx_text(0, 10, s, x + (w - tw) / 2, TITLE_H + TAB_H + RIB_H - 4, RGB(100, 100, 100));
 }
 
 static int cur_flag(int f)
@@ -1587,7 +1593,8 @@ static void ribbon_draw(void)
         x0 = x;
         if (btn(x, y, 80, 26, "Page Width", 0, 11, 0, 1)) do_cmd(CMD_FIT, 0);
         if (btn(x, y + 28, 80, 26, "Marks", 0, 11, show_marks, 1)) do_cmd(CMD_MARKS, 0);
-        x += 84;
+        if (btn(x + 84, y, 60, 26, "Ruler", 0, 11, show_ruler, 1)) do_cmd(CMD_RULER, 0);
+        x += 148;
         group_label(x0, x - x0, "Fit");
     }
 }
@@ -1807,6 +1814,26 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
 static int moving; /* selected text is being dragged: 1 pressed, 2 moved off where it was pressed */
 static Pos moving_from, moving_to;
 
+/* inches across the page, counted from the left margin; the margins are shaded */
+static void ruler_draw(float pl, float y)
+{
+    float wide = PG.w * zoom, left = PG.ml * zoom, right = (PG.w - PG.mr) * zoom;
+    gfx_rect(0, y, gfx_w(), RULER_H, C_WORK);
+    gfx_rect(pl, y + 2, wide, RULER_H - 4, RGB(200, 200, 200));
+    gfx_rect(pl + left, y + 2, right - left, RULER_H - 4, C_WHITE);
+    for (int i = (int)(-PG.ml / 9); i * 9 <= PG.w - PG.ml; i++) { /* every eighth of an inch */
+        float x = pl + (PG.ml + i * 9) * zoom;
+        if (i % 8 == 0 && i) {
+            char num[8];
+            snprintf(num, sizeof num, "%d", abs(i / 8));
+            gfx_text(0, 9, num, x - gfx_text_w(0, 9, num) / 2, y + 10, RGB(80, 80, 80));
+        } else if (i % 4 == 0)
+            gfx_rect(x, y + 4, 1, 6, RGB(130, 130, 130));
+        else
+            gfx_rect(x, y + 6, 1, 2, RGB(150, 150, 150));
+    }
+}
+
 static void doc_draw(void)
 {
     if (edit_due) edited = caret, edit_due = 0;
@@ -1814,6 +1841,11 @@ static void doc_draw(void)
     gfx_rect(0, vy, gfx_w(), vh, C_WORK);
     gfx_clip(0, vy, vw, vh);
     float pl = page_left();
+    if (show_ruler) {
+        gfx_unclip();
+        ruler_draw(pl, vy - RULER_H);
+        gfx_clip(0, vy, vw, vh);
+    }
     for (int k = 0; k < doc_pages; k++) {
         float top = sy(k * (PG.h + PAGE_GAP));
         if (top > vy + vh || top + PG.h * zoom < vy) continue;
