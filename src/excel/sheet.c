@@ -1287,6 +1287,115 @@ static Val fn_shape(const char *name, Val *a, int n)
     return list_done(len[0], len[1]);
 }
 
+/* TOCOL, TOROW, TEXTSPLIT, SORTBY and FREQUENCY */
+static Val fn_spread(const char *name, Val *a, int n)
+{
+    int rows, cols, e = 0;
+    if (n < 1) return verr("#N/A");
+    shape_of(a[0], &rows, &cols);
+    if (!strcasecmp(name, "TOCOL") || !strcasecmp(name, "TOROW")) {
+        int row = !strcasecmp(name, "TOROW"), all = rows * cols;
+        if (!list_fits(row ? 1 : all, row ? all : 1)) return verr("#VALUE!");
+        for (int k = 0; k < all; k++)
+            list_copy(row ? 0 : k, row ? k : 0, a[0], k / cols, k % cols);
+        return list_done(row ? 1 : all, row ? all : 1);
+    }
+    if (n < 2) return verr("#N/A");
+    if (!strcasecmp(name, "TEXTSPLIT")) { /* across at one mark, and down at a second if there is one */
+        Val text = to_scalar(a[0]), across = to_scalar(a[1]), down = n > 2 ? to_scalar(a[2]) : vstr("");
+        if (text.t == V_ERR) return text;
+        char s[256], by[256], then[256];
+        val_text(&text, 0, s, sizeof s);
+        val_text(&across, 0, by, sizeof by);
+        val_text(&down, 0, then, sizeof then);
+        if (!by[0] && !then[0]) return verr("#VALUE!");
+        int h = 1, w = 1, at = 1;
+        for (const char *p = s; *p;) {
+            if (then[0] && !strncmp(p, then, strlen(then))) {
+                h++, at = 1, p += strlen(then);
+            } else if (by[0] && !strncmp(p, by, strlen(by))) {
+                if (++at > w) w = at;
+                p += strlen(by);
+            } else
+                p++;
+        }
+        if (!list_fits(h, w)) return verr("#VALUE!");
+        for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+                list_put(r, c, 0, ""); /* a short line ends in empty text */
+        char piece[256];
+        int r = 0, c = 0, len = 0;
+        for (const char *p = s;;) {
+            int line = *p && then[0] && !strncmp(p, then, strlen(then));
+            int word = *p && !line && by[0] && !strncmp(p, by, strlen(by));
+            if (*p && !line && !word) {
+                piece[len++] = *p++;
+                continue;
+            }
+            piece[len] = 0;
+            len = 0;
+            char *end;
+            double v = strtod(piece, &end); /* figures come out as numbers, ready to add */
+            int number = piece[0] && !*end && strspn(piece, "0123456789.+-eE") == strlen(piece);
+            list_put(r, c, v, number ? NULL : piece);
+            if (!*p) break;
+            if (line)
+                r++, c = 0, p += strlen(then);
+            else
+                c++, p += strlen(by);
+        }
+        return list_done(h, w);
+    }
+    if (a[0].t != V_RANGE || a[1].t != V_RANGE) return verr("#VALUE!");
+    Rng g = rng_stack[(int)a[0].n], h = rng_stack[(int)a[1].n];
+    int br, bc;
+    shape_of(a[1], &br, &bc);
+    if (!strcasecmp(name, "FREQUENCY")) { /* how many fall at or below each bound, above the one before */
+        if (br > 1 && bc > 1) return verr("#VALUE!");
+        int bins = br * bc;
+        static int counts[MAXR + 1];
+        if (bins >= MAXR) return verr("#VALUE!");
+        memset(counts, 0, (bins + 1) * sizeof *counts);
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++) {
+                Val v = at_of(&g, r, c);
+                if (v.t != V_NUM) continue;
+                int into = bins; /* the smallest bound that holds it, whatever order they are written in */
+                double best = 0;
+                for (int k = 0; k < bins; k++) {
+                    Val b = at_of(&h, br > 1 ? k : 0, br > 1 ? 0 : k);
+                    if (b.t == V_NUM && v.n <= b.n && (into == bins || b.n < best)) into = k, best = b.n;
+                }
+                counts[into]++;
+            }
+        if (!list_fits(bins + 1, 1)) return verr("#VALUE!");
+        for (int k = 0; k <= bins; k++)
+            list_put(k, 0, counts[k], NULL);
+        return list_done(bins + 1, 1);
+    }
+    /* SORTBY: the rows of the first, in the order the second's values put them */
+    if (br != rows || bc != 1) return verr("#VALUE!");
+    int *keep = malloc(MAXR * sizeof *keep);
+    if (!keep) return verr("#VALUE!");
+    for (int r = 0; r < rows; r++) {
+        at_of(&h, r, 0); /* worked out first: a cell may sort something itself */
+        keep[r] = r;
+    }
+    sort_col = 0;
+    sort_down = n > 2 && as_num(a[2], &e) < 0;
+    sorting = &h;
+    qsort(keep, rows, sizeof *keep, row_order);
+    Val out = verr("#VALUE!");
+    if (list_fits(rows, cols)) {
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+                list_copy(r, c, a[0], keep[r], c);
+        out = list_done(rows, cols);
+    }
+    free(keep);
+    return out;
+}
+
 /* TRANSPOSE, MMULT, MINVERSE, MUNIT and SEQUENCE: functions whose answer is a list for another to read */
 static Val fn_matrix(const char *name, Val *a, int n)
 {
@@ -2100,6 +2209,9 @@ static Val call_fn(const char *name, Val *a, int n)
     if (!strcasecmp(name, "TAKE") || !strcasecmp(name, "DROP") || !strcasecmp(name, "CHOOSECOLS") ||
         !strcasecmp(name, "CHOOSEROWS") || !strcasecmp(name, "HSTACK") || !strcasecmp(name, "VSTACK"))
         return fn_shape(name, a, n);
+    if (!strcasecmp(name, "TOCOL") || !strcasecmp(name, "TOROW") || !strcasecmp(name, "TEXTSPLIT") ||
+        !strcasecmp(name, "SORTBY") || !strcasecmp(name, "FREQUENCY"))
+        return fn_spread(name, a, n);
     if (!strcasecmp(name, "SUMPRODUCT")) { /* any number of ranges or lists of one shape; words count as 0 */
         NEED(1);
         int rows = 1, cols = 1;

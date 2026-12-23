@@ -1529,7 +1529,11 @@ static void write_formula(Buf *b, const char *f)
                                         "CHOOSECOLS",
                                         "CHOOSEROWS",
                                         "HSTACK",
-                                        "VSTACK"};
+                                        "VSTACK",
+                                        "TOCOL",
+                                        "TOROW",
+                                        "TEXTSPLIT",
+                                        "SORTBY"};
     char quote = 0;
     const char *done = f;
     for (const char *p = f; *p; p++) {
