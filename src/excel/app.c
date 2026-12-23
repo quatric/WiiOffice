@@ -622,6 +622,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Enter", "Fill the selection"},
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
+    {"Shift+F3", "Insert a function"},
+    {"Ctrl+Backspace", "Show the active cell"},
     {"Ctrl+F3", "Named ranges"},
     {"Ctrl+`", "Show formulas"},
     {"Ctrl+Shift+~", "General format"},
@@ -5075,6 +5077,16 @@ static void handle_key(const input_key_event *ev)
             want_visible = 1;
             return;
         }
+    }
+    if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x2A) { /* Ctrl+Backspace: back to the active cell */
+        want_visible = 1;
+        return;
+    }
+    if ((ev->mods & INPUT_MOD_SHIFT) && ev->code == 0x3C) { /* Shift+F3: insert a function */
+        px_ = 200;
+        py_ = 120;
+        do_cmd(CMD_FUNCMENU, 0);
+        return;
     }
     if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x3C) { /* Ctrl+F3: names */
         px_ = 200;
