@@ -170,6 +170,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+S / F7", "Slide sorter"},
     {"Tab", "Next object"},
     {"In a cell: arrows, Del", "Move, erase (F2 to start)"},
+    {"Tab in the last cell", "New table row"},
     {"In a table: type, Tab", "Fill cells, next cell"},
     {"Enter / F2", "Edit text"},
     {"Arrows (+Shift)", "Nudge object"},
@@ -2946,6 +2947,13 @@ static void handle_key(const input_key_event *ev)
         if (tcell >= cells) tcell = 0;
         if (ev->code == 0x2B) {
             tcaret_key = -1;
+            if (tcell == cells - 1 && !(ev->mods & INPUT_MOD_SHIFT) && t->rows < 30) { /* past the end: a new row */
+                ckpt();
+                t = table_sel();
+                table_resize(t, t->rows + 1, t->cols);
+                if (t->rows * t->cols > cells) tcell = cells;
+                return;
+            }
             tcell = (tcell + ((ev->mods & INPUT_MOD_SHIFT) ? cells - 1 : 1)) % cells;
             return;
         }
