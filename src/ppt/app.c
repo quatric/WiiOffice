@@ -154,7 +154,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
-    {"Shift+arrows or drag", "Select text in a box"},
+    {"Shift+arrows, drag", "Select text in a box"},
+    {"Double-click in a box", "Select a word"},
     {"Alt+Shift+D / T", "Type the date, the time"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
@@ -2616,6 +2617,17 @@ static void canvas_draw_and_point(void)
                         ep = pa;
                         eidx = ix;
                         selecting = 1;
+                        if (dbl && !ui.shift) { /* the whole word under the pointer */
+                            const char *t = o->p[pa].s;
+                            int from = ix, to = ix;
+                            while (from > 0 && t[from - 1] != ' ')
+                                from--;
+                            while (t[to] && t[to] != ' ')
+                                to++;
+                            mark = from;
+                            eidx = to;
+                            selecting = 0;
+                        }
                     }
                 } else {
                     edit_obj = -1;
