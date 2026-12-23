@@ -65,6 +65,7 @@ enum {
     CMD_BG,
     CMD_NUMBERS,
     CMD_FOOTER,
+    CMD_SNAPGRID,
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_NOTES,
@@ -102,6 +103,7 @@ enum {
     CMD_SHAPEMENU
 };
 
+static int snap_grid; /* a grid is drawn, and moved objects keep to it */
 static int quit_req, cur_tab = TAB_HOME, backstage, bs_page, ribbon_open = 1, last_tab_frame;
 static char path[256];
 static int cur, sel = -1, edit_obj = -1, ep, eidx, thumb_top, want_thumb = 1;
@@ -162,6 +164,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Q", "Exit"},
     {"Alt+F H N G S", "Ribbon tabs"},
     {"Ctrl+F1", "Show or hide the ribbon"},
+    {"Shift+F9", "Grid, with snapping"},
     {"F1", "This list"},
 };
 #define NHELP ((int)(sizeof help_rows / sizeof help_rows[0]))
@@ -1307,6 +1310,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_FOOTER:
         ui_osk("Footer on every slide", DK.footer, 0, sizeof DK.footer - 1, on_osk_footer);
         break;
+    case CMD_SNAPGRID:
+        snap_grid = !snap_grid;
+        break;
     case CMD_NUMBERS:
         DK.numbers = !DK.numbers;
         deck_modified = 1;
@@ -1781,7 +1787,8 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 110, 52, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
+        if (ui_btn(x, y, 110, 25, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
+        if (ui_btn(x, y + 27, 110, 25, "Grid", 0, 10, snap_grid, 1)) do_cmd(CMD_SNAPGRID, 0);
         x += 114;
         ui_group_label(x0, x - x0, "Window");
     }
@@ -1911,6 +1918,9 @@ static void canvas_draw_and_point(void)
     int blink = (ui.frame / 30) % 2 == 0;
     slide_render(s, sx, sy, k, 0, edit_obj >= 0 && blink ? &s->o[edit_obj] : NULL, ep, eidx);
     gfx_clip((int)ax, (int)ay, (int)aw, (int)ah);
+    for (int gx = 40; snap_grid && gx < DK.w; gx += 40)
+        for (int gy = 40; gy < DK.h; gy += 40)
+            gfx_rect(sx + gx * k, sy + gy * k, 2, 2, RGB(150, 150, 150));
     if (drag == D_MOVE && guide_x) gfx_rect(sx + DK.w * k / 2, sy, 1, DK.h * k, RGB(255, 60, 200));
     if (drag == D_MOVE && guide_y) gfx_rect(sx, sy + DK.h * k / 2, DK.w * k, 1, RGB(255, 60, 200));
     /* placeholder prompts and guides */
@@ -2050,6 +2060,10 @@ static void canvas_draw_and_point(void)
         else if (drag == D_MOVE) {
             o->x = floorf(d_ox + px - d_mx + 0.5f);
             o->y = floorf(d_oy + py - d_my + 0.5f);
+            if (snap_grid) {
+                o->x = floorf(o->x / 20 + 0.5f) * 20;
+                o->y = floorf(o->y / 20 + 0.5f) * 20;
+            }
             guide_x = fabsf(o->x + o->w / 2 - DK.w / 2) < 9;
             guide_y = fabsf(o->y + o->h / 2 - DK.h / 2) < 9;
             if (guide_x) o->x = floorf((DK.w - o->w) / 2 + 0.5f);
@@ -2161,6 +2175,10 @@ static void handle_key(const input_key_event *ev)
             }
             return;
         }
+    }
+    if ((ev->mods & INPUT_MOD_SHIFT) && ev->code == 0x42) { /* Shift+F9 */
+        do_cmd(CMD_SNAPGRID, 0);
+        return;
     }
     if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x3A) { /* Ctrl+F1 folds the ribbon */
         ribbon_open = !ribbon_open;

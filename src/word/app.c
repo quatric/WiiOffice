@@ -93,6 +93,7 @@ enum {
     CMD_SELALL,
     CMD_SORT,
     CMD_HLINE,
+    CMD_MARKS,
     CMD_SAVE,
     CMD_SAVEAS,
     CMD_NEW,
@@ -135,7 +136,8 @@ static int quit_req;
 static int cur_tab = TAB_HOME;
 static int backstage, bs_page; /* bs_page: 0 info, 1 open */
 static char path[256];
-static float zoom = 1.0f; /* pixels per point */
+static float zoom = 1.0f;
+static int show_marks; /* spaces, tabs and paragraph ends drawn */ /* pixels per point */
 static float scroll_y, scroll_x;
 static int want_scroll;
 static int frame;
@@ -531,6 +533,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+0", "Normal style"},
     {"Ctrl+Shift+L", "Bulleted list"},
     {"Ctrl+Shift+N", "Numbered list"},
+    {"Ctrl+Shift+8", "Show formatting marks"},
     {"Ctrl+Enter", "Page break"},
     {"Shift+Enter", "Line break"},
     {"Ctrl+Backspace", "Delete word"},
@@ -834,6 +837,9 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_REPLACE:
         osk_open(4, "Find", find_s, 0);
+        break;
+    case CMD_MARKS:
+        show_marks = !show_marks;
         break;
     case CMD_HLINE:
         ck(0);
@@ -1375,6 +1381,7 @@ static void ribbon_draw(void)
         x += 6;
         x0 = x;
         if (btn(x, y, 80, 26, "Page Width", 0, 11, 0, 1)) do_cmd(CMD_FIT, 0);
+        if (btn(x, y + 28, 80, 26, "Marks", 0, 11, show_marks, 1)) do_cmd(CMD_MARKS, 0);
         x += 84;
         group_label(x0, x - x0, "Fit");
     }
@@ -1530,8 +1537,25 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         if ((f.flags & F_U) && cp != '\n')
             gfx_rect(pen, base + 1.5f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
         if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
+        if (show_marks) {
+            u32 grey = RGB(70, 110, 190);
+            if (cp == ' ') gfx_rect(pen + adv * zoom / 2 - 1, base - pt * zoom * 0.28f, 2, 2, grey);
+            if (cp == '\t') gfx_glyph(face, (int)(pt * zoom + 0.5f), 0x2192, pen + 2, by, grey);
+            if (cp == '\n') { /* a bent arrow: the font has none */
+                float ax = pen + 3, ay = base - pt * zoom * 0.25f;
+                gfx_rect(ax + 7, ay - 5, 1, 6, grey);
+                gfx_rect(ax, ay, 8, 1, grey);
+                gfx_line(ax, ay, ax + 3, ay - 3, grey);
+                gfx_line(ax, ay, ax + 3, ay + 3, grey);
+            }
+        }
         pen += adv * zoom;
         xcur += adv;
+    }
+    if (show_marks && li == p->nln - 1) { /* where the paragraph ends */
+        Fmt f = p->len ? fmt_of(p->f[p->len - 1]) : curfmt;
+        gfx_glyph(fmt_face(f), (int)(fmt_pt(f) * zoom + 0.5f), 0x00B6, (float)(int)(pen + 2), (float)(int)(base + 0.5f),
+                  RGB(70, 110, 190));
     }
     if (li == 0 && p->list) {
         Fmt f = p->len ? fmt_of(p->f[0]) : curfmt;
@@ -1911,6 +1935,10 @@ static void handle_key(const input_key_event *ev)
                 return;
             case 'x':
                 do_cmd(CMD_STRIKE, 0);
+                return;
+            case '*':
+            case '8':
+                do_cmd(CMD_MARKS, 0);
                 return;
             case 'l':
                 do_cmd(CMD_BULLET, 0);

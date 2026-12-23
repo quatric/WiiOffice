@@ -86,6 +86,7 @@ enum {
     CMD_ZOOM,
     CMD_GRID,
     CMD_FORMULAS,
+    CMD_ZOOMSEL,
     CMD_HEAD,
     CMD_RIBBON,
     CMD_EDIT_OSK,
@@ -1965,6 +1966,19 @@ static void do_cmd(int cmd, int arg)
     case CMD_ZOOM:
         set_zoom(arg / 100.0f);
         break;
+    case CMD_ZOOMSEL: {
+        float w = 0, h = 0;
+        for (int c = cmin(); c <= cmax() && c < MAXC; c++)
+            w += SH()->colw[c];
+        for (int r = rmin(); r <= rmax() && r < MAXR; r++)
+            h += SH()->rowh[r];
+        if (w > 0 && h > 0) {
+            set_zoom(fminf((grid_w() - 4) / w, (grid_h() - 4) / h));
+            left_col = cmin(), top_row = rmin();
+            want_visible = 0;
+        }
+        break;
+    }
     case CMD_FORMULAS:
         show_formulas = !show_formulas;
         break;
@@ -2542,7 +2556,8 @@ static void ribbon_draw(void)
             if (ui_btn(x + (i % 3) * 52, y + (i / 3) * 28, 50, 26, b, 0, 11, fabsf(zoom - zs[i] / 100.f) < 0.01f, 1))
                 do_cmd(CMD_ZOOM, zs[i]);
         }
-        x += 160;
+        if (ui_btn(x + 158, y, 62, 54, "Selection", 0, 10, 0, 1)) do_cmd(CMD_ZOOMSEL, 0);
+        x += 224;
         ui_group_label(x0, x - x0, "Zoom");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2551,7 +2566,7 @@ static void ribbon_draw(void)
         if (ui_btn(x + 92, y, 62, 18, "Formulas", 0, 10, show_formulas, 1)) do_cmd(CMD_FORMULAS, 0);
         if (ui_btn(x, y + 19, 90, 18, "Headings", 0, 10, show_head, 1)) do_cmd(CMD_HEAD, 0);
         if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, FR || FC, 1)) do_cmd(CMD_FREEZE, 0);
-        x += 94;
+        x += 158;
         ui_group_label(x0, x - x0, "Show");
         ui_vsep(x, y, 62);
         x += 4;
