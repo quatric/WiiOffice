@@ -296,7 +296,8 @@ static void st_start(void *ud, const char *el, const char **a)
         const char *v = attr(a, "val");
         int off = v && (!strcmp(v, "0") || !strcmp(v, "false"));
         if (!strcmp(l, "sz") && v) {
-            int n = (int)(atof(v) + 0.5);
+            double pt = atof(v);
+            int n = pt >= 4 && pt <= 96 ? (int)(pt + 0.5) : 0; /* a wild size does not fit an int */
             f->size = n >= 4 && n <= 96 && n != 11 ? (u8)n : 0;
         }
         if (!strcmp(l, "b") && !off)

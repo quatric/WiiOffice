@@ -13,6 +13,13 @@
 
 const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 
+/* a number from a file, kept small enough that sums with it cannot overflow */
+static int whole(const char *s)
+{
+    long v = strtol(s, NULL, 10);
+    return v > 100000000 ? 100000000 : v < -100000000 ? -100000000 : (int)v;
+}
+
 /* ================================================================== zip */
 static u32 rd16(const u8 *p)
 {
@@ -418,7 +425,7 @@ static void XMLCALL note_start(void *ud, const char *el, const char **a)
     (void)ud;
     if (!strcmp(el, "w:comment") && ngot < MAXNOTES) {
         const char *id = attr(a, "w:id");
-        got[ngot].id = id ? atoi(id) : -1;
+        got[ngot].id = id ? whole(id) : -1;
         got[ngot].text[0] = 0;
         const char *who = attr(a, "w:author");
         snprintf(got[ngot].author, AUTHORLEN, "%s", who && strcmp(who, "WiiWord") ? who : "");
@@ -517,7 +524,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
     if (!strcmp(el, "w:commentReference")) {
         const char *id = attr(a, "w:id");
-        if (id) take_note(atoi(id));
+        if (id) take_note(whole(id));
         return;
     }
     if (!strcmp(el, "w:background")) {
@@ -625,21 +632,21 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:ind")) {
             const char *v = attr(a, "w:left");
             if (!v) v = attr(a, "w:start");
-            int tw = v ? atoi(v) : 0;
+            int tw = v ? whole(v) : 0;
             if (s->list) tw -= 720;
             D.p[caret.p].indent = tw >= 360 ? (tw + 360) / 720 > 8 ? 8 : (tw + 360) / 720 : 0;
             const char *first = attr(a, "w:firstLine"), *hang = attr(a, "w:hanging");
-            D.p[caret.p].first = first && atoi(first) >= 360;
-            if (hang && !s->list && atoi(hang) >= 360) { /* w:left is where the later lines start */
+            D.p[caret.p].first = first && whole(first) >= 360;
+            if (hang && !s->list && whole(hang) >= 360) { /* w:left is where the later lines start */
                 D.p[caret.p].first = 2;
                 if (D.p[caret.p].indent) D.p[caret.p].indent--;
             }
         } else if (!strcmp(el, "w:spacing") && attr(a, "w:line")) {
-            int tenths = (atoi(attr(a, "w:line")) + 12) / 24;
+            int tenths = (whole(attr(a, "w:line")) + 12) / 24;
             if (tenths > 11 && tenths <= 40) D.p[caret.p].spread = tenths;
         } else if (!strcmp(el, "w:ilvl")) {
             const char *v = attr(a, "w:val");
-            int lvl = v ? atoi(v) : 0;
+            int lvl = v ? whole(v) : 0;
             D.p[caret.p].indent = lvl < 0 ? 0 : lvl > 8 ? 8 : lvl; /* a w:ind that follows has the last word */
         } else if (!strcmp(el, "w:numPr")) {
             if (!s->list) s->list = 1;
@@ -714,7 +721,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:sz")) {
             const char *v = attr(a, "w:val");
             if (v) {
-                int sz = atoi(v);
+                int sz = whole(v);
                 if (sz > 0) s->rf.size2 = sz > 400 ? 400 : (sz < 2 ? 2 : sz);
             }
         } else if (!strcmp(el, "w:color")) {
@@ -857,7 +864,7 @@ static void copy_note(Buf *to, const char *notes, const char *tag, int id, int n
     snprintf(close, sizeof close, "</w:%s>", tag);
     for (const char *at = notes; at && (at = strstr(at, open)); at++) {
         const char *body = strchr(at, '>'), *idat = strstr(at, "w:id=\""), *end = strstr(at, close);
-        if (!body || !idat || !end || idat > body || atoi(idat + 6) != id || body > end) continue;
+        if (!body || !idat || !end || idat > body || whole(idat + 6) != id || body > end) continue;
         body++;
         const char *first = strstr(body, "<w:p"), *after = NULL;
         while (first && first[4] != ' ' && first[4] != '>')
@@ -892,7 +899,7 @@ static char *gather_notes(char *doc, const char *foot, const char *end_)
         snprintf(mark, sizeof mark, "<w:t>[%d]</w:t>", ++count);
         buf_put(&out, from, at - from);
         buf_s(&out, mark);
-        copy_note(&tail, at == f ? foot : end_, at == f ? "footnote" : "endnote", atoi(idat + 6), count);
+        copy_note(&tail, at == f ? foot : end_, at == f ? "footnote" : "endnote", whole(idat + 6), count);
         from = stop + 1;
     }
     if (!count) return doc;
@@ -1042,7 +1049,7 @@ int docx_load(const char *path)
             PG.titlepg = strstr(sect, "<w:titlePg") != NULL;
             const char *pc = strstr(sect, "<w:cols ");
             const char *num = pc ? strstr(pc, "w:num=\"") : NULL;
-            PG.two = num && num < strchr(pc, '>') && atoi(num + 7) >= 2;
+            PG.two = num && num < strchr(pc, '>') && whole(num + 7) >= 2;
 #define TW(str, key, dst)                                                                                              \
     do {                                                                                                               \
         const char *q = strstr(str, key);                                                                              \
