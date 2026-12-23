@@ -89,6 +89,7 @@ enum {
     CMD_SHIFTCELLS,
     CMD_INSMENU,
     CMD_DELMENU,
+    CMD_DELBLANK,
     CMD_AUTOSUM,
     CMD_AUTOMENU,
     CMD_SORT,
@@ -3357,7 +3358,21 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Delete Column", CMD_DELETE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Cells, shift up", CMD_SHIFTCELLS, 3, 0xFFFFFFFF, 0);
         ui_popup_add("Cells, shift left", CMD_SHIFTCELLS, 2, 0xFFFFFFFF, 0);
+        ui_popup_add("Blank rows", CMD_DELBLANK, 0, 0xFFFFFFFF, 0);
         break;
+    case CMD_DELBLANK: { /* in the selected rows, or the whole sheet from a single cell */
+        int one = rmin() == rmax(), from = one ? 0 : rmin(), to = one ? MAXR - 1 : rmax();
+        static char msg[40];
+        int gaps = sheet_delete_blank_rows(SH(), from, to, 0);
+        if (gaps) {
+            ckpt();
+            sheet_delete_blank_rows(SH(), from, to, 1);
+            book_touch();
+        }
+        snprintf(msg, sizeof msg, "Deleted %d blank row%s.", gaps, gaps == 1 ? "" : "s");
+        ui_toast(msg);
+        break;
+    }
     case CMD_SHIFTCELLS: { /* arg: bit 0 along rows, bit 1 delete */
         Sheet *sh = SH();
         int down = arg & 1, del = arg >> 1;

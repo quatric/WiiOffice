@@ -180,6 +180,8 @@ int book_pic_add(u8 *data, long n); /* takes the memory; the picture's number, o
 const u8 *book_pic(int i, long *n); /* NULL when there is no such picture */
 void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r, int to_c); /* references follow */
 void sheet_delete(Sheet *sh, int is_row, int at);
+/* rows r1..r2 with nothing typed in them; deletes them when apply is set, and returns how many there are */
+int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply);
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);
 void sheet_extent(Sheet *sh);
 double date_serial_today(void);

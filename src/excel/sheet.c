@@ -1759,6 +1759,25 @@ void cell_display(Sheet *sh, int r, int c, char *out, int n)
     val_text(&v, style_get(x->style).numfmt, out, n);
 }
 
+int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply)
+{
+    char t[8];
+    int found = 0;
+    if (r2 > sh->maxr) r2 = sh->maxr; /* what is below the last row in use is not a gap */
+    for (int r = r2; r >= r1; r--) {
+        int blank = 1;
+        for (int c = 0; blank && c <= sh->maxc; c++) {
+            if (!sh->cells[r][c]) continue;
+            cell_input_text(sh, r, c, t, sizeof t);
+            blank = !t[0];
+        }
+        if (!blank) continue;
+        if (apply) sheet_delete(sh, 1, r);
+        found++;
+    }
+    return found;
+}
+
 /* ------------------------------------------------------------ Flash Fill */
 #define FF 256
 
