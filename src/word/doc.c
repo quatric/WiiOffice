@@ -489,11 +489,10 @@ int para_number(int pi)
 
 static int find_ln(const Para *p, int idx)
 {
-    for (int i = 0; i < p->nln; i++) {
-        int last = i == p->nln - 1;
-        if (p->tbl && !last && idx == p->ln[i].end && p->ln[i + 1].col != p->ln[i].col) return i;
-        if (idx < p->ln[i].end || last) return i;
-        if (idx == p->ln[i].end && p->ln[i].end < p->len && p->t[idx - 1] == '\n') continue;
+    for (int i = 0; i < p->nln - 1; i++) {
+        if (idx < p->ln[i].end) return i;
+        /* a line's end is the next one's start when it only wrapped; at a line break or a cell wall it is its own */
+        if (idx == p->ln[i].end && p->ln[i + 1].start != idx) return i;
     }
     return p->nln - 1;
 }
@@ -826,6 +825,34 @@ static int raw_delete_range(Pos a, Pos b)
         touch(a.p);
         return 1;
     }
+    int table = 0;
+    for (int k = a.p; k <= b.p; k++)
+        table |= D.p[k].tbl;
+    if (table) {
+        /* A row is never joined to anything: what is selected in the two end paragraphs is emptied out of them (a
+           row keeps its walls), whole paragraphs and rows in between go, and so does an end row selected entirely. */
+        int whole_a = a.i == 0, whole_b = b.i == D.p[b.p].len;
+        for (int k = b.p - 1; k > a.p; k--)
+            doc_del_para(k);
+        Para *first = &D.p[a.p], *last = &D.p[a.p + 1];
+        if (first->tbl) {
+            int n = a.i;
+            for (int i = a.i; i < first->len; i++)
+                if (first->t[i] == '\t') first->t[n] = first->t[i], first->f[n] = first->f[i], n++;
+            first->len = n;
+        } else
+            first->len = a.i;
+        int n = 0;
+        for (int i = 0; i < last->len; i++)
+            if (i >= b.i || (last->tbl && last->t[i] == '\t')) last->t[n] = last->t[i], last->f[n] = last->f[i], n++;
+        last->len = n;
+        touch(a.p);
+        touch(a.p + 1);
+        if (last->tbl && whole_b) doc_del_para(a.p + 1);
+        if (D.p[a.p].tbl && whole_a && D.n > 1) doc_del_para(a.p);
+        doc_modified = 1;
+        return 1;
+    }
     Para *pa = &D.p[a.p], *pb = &D.p[b.p];
     int rest = pb->len - b.i;
     if (!para_reserve(pa, a.i + rest + 1)) return 0;
@@ -849,6 +876,8 @@ void ed_delete_sel(void)
     Pos a, b;
     ed_sel_range(&a, &b);
     if (!raw_delete_range(a, b)) return;
+    if (a.p >= D.n) a = (Pos){D.n - 1, D.p[D.n - 1].len}; /* the rows it began in are gone */
+    if (a.i > D.p[a.p].len) a.i = D.p[a.p].len;
     caret = anchor = a;
 }
 
@@ -863,7 +892,8 @@ void ed_insert_cp(u32 cp)
 {
     if (cp < 32 && cp != '\t' && cp != '\n') return;
     ed_delete_sel();
-    if (D.p[caret.p].pic) ed_newline(); /* text goes under a picture, not in it */
+    if (D.p[caret.p].tbl && cp == '\t') cp = ' '; /* a tab would be another wall */
+    if (D.p[caret.p].pic) ed_newline();           /* text goes under a picture, not in it */
     if (!raw_insert(caret, cp, fmt_intern(curfmt))) return;
     caret.i++;
     anchor = caret;
@@ -886,7 +916,13 @@ void ed_insert_utf8(const char *s)
 
 void ed_newline(void)
 {
-    ed_delete_sel();
+    if (ed_has_sel()) {
+        ed_delete_sel();
+        if (D.p[caret.p].tbl) { /* the selection went back into a cell: a new line of the cell */
+            ed_insert_cp('\n');
+            return;
+        }
+    }
     if (!raw_split(caret)) return;
     caret.p++;
     caret.i = 0;
@@ -1391,6 +1427,7 @@ void ed_style(int st)
 
 void ed_pagebreak(void)
 {
+    ed_delete_sel();
     if (D.p[caret.p].tbl) return; /* a row cannot be split */
     ed_newline();
     D.p[caret.p].pagebreak = 1;
