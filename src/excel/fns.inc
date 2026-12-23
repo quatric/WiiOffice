@@ -1850,7 +1850,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     }
     /* the database functions: (table with headings, a column by name or number, conditions under the same headings) */
     if (IS("DSUM") || IS("DCOUNT") || IS("DCOUNTA") || IS("DAVERAGE") || IS("DMAX") || IS("DMIN") || IS("DGET") ||
-        IS("DPRODUCT")) {
+        IS("DPRODUCT") || IS("DSTDEV") || IS("DSTDEVP") || IS("DVAR") || IS("DVARP")) {
         WANT(3);
         if (a[0].t != V_RANGE || a[2].t != V_RANGE) RET(verr("#VALUE!"));
         Rng db = rng_stack[(int)a[0].n], cr = rng_stack[(int)a[2].n];
@@ -1862,7 +1862,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             if (h.t == V_STR && !strcasecmp(h.s, want.s)) field = c;
         }
         if (field < 0 || field >= cols) RET(verr("#VALUE!"));
-        double sum = 0, prod = 1, mx = -1e308, mn = 1e308;
+        double sum = 0, prod = 1, mx = -1e308, mn = 1e308, mean = 0, spread = 0;
         int met = 0, numbers = 0, filled = 0;
         Val only = verr("#VALUE!");
         for (int r = 1; r < rows && db.r1 + r < MAXR; r++) {
@@ -1897,6 +1897,9 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             numbers++;
             sum += v.n;
             prod *= v.n;
+            double off = v.n - mean; /* Welford's running mean and squared distances */
+            mean += off / numbers;
+            spread += off * (v.n - mean);
             if (v.n > mx) mx = v.n;
             if (v.n < mn) mn = v.n;
         }
@@ -1906,6 +1909,12 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (IS("DCOUNTA")) RET(vnum(filled));
         if (IS("DAVERAGE")) RET(numbers ? vnum(sum / numbers) : verr("#DIV/0!"));
         if (IS("DPRODUCT")) RET(vnum(numbers ? prod : 0));
+        if (IS("DSTDEV") || IS("DSTDEVP") || IS("DVAR") || IS("DVARP")) {
+            int whole_set = IS("DSTDEVP") || IS("DVARP"), of = numbers - !whole_set;
+            if (of < 1) RET(verr("#DIV/0!"));
+            double var = spread / of;
+            RET(vnum(IS("DSTDEV") || IS("DSTDEVP") ? sqrt(var) : var));
+        }
         RET(vnum(!numbers ? 0 : IS("DMAX") ? mx : mn));
     }
     if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("PERCENTRANK.EXC") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
