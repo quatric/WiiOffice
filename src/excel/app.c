@@ -150,6 +150,7 @@ enum {
     CMD_HIDE,
     CMD_HIDEMENU,
     CMD_FILLSEL,
+    CMD_FILLBACK, /* up (arg 1) or left (arg 0): from the far edge */
     CMD_COPYUP,
     CMD_COPYVALUP,
     CMD_REGION,
@@ -2732,7 +2733,7 @@ static void copy_cell(Sheet *sh, int fr, int fc, int r, int c)
     }
 }
 
-static void do_fill(int down)
+static void do_fill(int down, int back) /* back: from the last row or column instead of the first */
 {
     Sheet *sh = SH();
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
@@ -2740,7 +2741,7 @@ static void do_fill(int down)
     ckpt();
     for (int r = r1; r <= r2; r++)
         for (int c = c1; c <= c2; c++) {
-            int fr = down ? r1 : r, fc = down ? c : c1;
+            int fr = down ? (back ? r2 : r1) : r, fc = down ? c : (back ? c2 : c1);
             if (r == fr && c == fc) continue;
             copy_cell(sh, fr, fc, r, c);
         }
@@ -3473,10 +3474,13 @@ static void do_cmd(int cmd, int arg)
         clear_what(arg);
         break;
     case CMD_FILLDOWN:
-        do_fill(1);
+        do_fill(1, 0);
         break;
     case CMD_FILLRIGHT:
-        do_fill(0);
+        do_fill(0, 0);
+        break;
+    case CMD_FILLBACK:
+        do_fill(arg, 1);
         break;
     case CMD_CHARTVALUES:
         if (sel_chart >= 0 && sel_chart < SH()->nchart) {
@@ -4325,8 +4329,10 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 80, 24, "Fill Down", 0, 11, 0, 1)) do_cmd(CMD_FILLDOWN, 0);
-        if (ui_btn(x, y + 28, 80, 24, "Fill Right", 0, 11, 0, 1)) do_cmd(CMD_FILLRIGHT, 0);
+        if (ui_btn(x, y, 39, 24, "Down", 0, 10, 0, 1)) do_cmd(CMD_FILLDOWN, 0);
+        if (ui_btn(x + 41, y, 39, 24, "Right", 0, 10, 0, 1)) do_cmd(CMD_FILLRIGHT, 0);
+        if (ui_btn(x, y + 28, 39, 24, "Up", 0, 10, 0, 1)) do_cmd(CMD_FILLBACK, 1);
+        if (ui_btn(x + 41, y + 28, 39, 24, "Left", 0, 10, 0, 1)) do_cmd(CMD_FILLBACK, 0);
         x += 84;
         ui_group_label(x0, x - x0, "Fill");
         ui_vsep(x, y, 62);
