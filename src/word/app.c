@@ -2510,12 +2510,25 @@ static int rep(int id, int held)
     return c == 0 || (c > 18 && c % 3 == 0);
 }
 
-/* the two ends of the line of text under a point's height */
-static void line_at(float y, Pos *from, Pos *to)
+/* which column's margin or text the pointer is over, going across */
+static int column_at(float x)
 {
-    float ly = (y - view_y() - 10 + scroll_y) / zoom;
-    *from = view_to_pos(0, ly);
-    *to = view_to_pos(PG.w, ly);
+    return PG.two && (x - page_left()) / zoom > PG.ml + col_width() + 4;
+}
+
+/* is it in the blank strip to the left of a column, where a press takes whole lines? */
+static int in_margin(float x)
+{
+    float px = (x - page_left()) / zoom, left = column_at(x) ? PG.ml + col_width() + COL_GAP : PG.ml;
+    return px >= (column_at(x) ? PG.ml + col_width() + 4 : 0) && px < left - 4 / zoom;
+}
+
+/* the two ends of the line of text beside the pointer */
+static void line_at(float x, float y, Pos *from, Pos *to)
+{
+    float ly = (y - view_y() - 10 + scroll_y) / zoom, left = column_at(x) ? PG.ml + col_width() + COL_GAP : PG.ml;
+    *from = view_to_pos(left, ly);
+    *to = view_to_pos(PG.two ? left + col_width() : PG.w, ly);
 }
 
 static int margin_drag;            /* lines are being picked from the left margin */
@@ -2527,8 +2540,8 @@ static void click_in_doc(void)
     static Pos last_pos;
     int in = cursor_on && mx >= view_x() && mx < view_w() && my >= view_y() && my < view_y() + view_h();
     static int dragging;
-    if (ui_click && in && !PG.two && !painting && mx >= page_left() && mx < page_left() + PG.ml * zoom - 4) {
-        line_at(my, &margin_from, &margin_to);
+    if (ui_click && in && !painting && in_margin(mx)) {
+        line_at(mx, my, &margin_from, &margin_to);
         anchor = margin_from;
         caret = margin_to;
         margin_drag = 1;
@@ -2540,7 +2553,7 @@ static void click_in_doc(void)
             margin_drag = 0;
         else if (cursor_on) {
             Pos from, to;
-            line_at(my, &from, &to);
+            line_at(mx, my, &from, &to);
             if (from.p < margin_from.p || (from.p == margin_from.p && from.i < margin_from.i))
                 anchor = margin_to, caret = from;
             else
