@@ -2506,6 +2506,8 @@ static void clamp_thumbs(void)
     if (thumb_top > DK.n - vis) thumb_top = DK.n - vis;
     if (thumb_top < 0) thumb_top = 0;
 }
+static int thumb_from = -1; /* the slide whose thumbnail is being dragged */
+
 static void thumbs_draw(void)
 {
     float y0 = view_top(), ph = gfx_h() - STATUS_H - y0;
@@ -2536,10 +2538,38 @@ static void thumbs_draw(void)
         gfx_text(i == cur ? FACE(0, 1, 0) : 0, 10, t, 3, y + 11, i == cur ? C_ORANGE : RGB(90, 90, 90));
         if (ui_hover(x, y, 104, th) && ui.click) {
             ui_consume();
+            thumb_from = i;
             if (i != cur) {
                 cur = i;
                 sel = edit_obj = -1;
             }
+        }
+    }
+    if (thumb_from >= 0 && thumb_from < DK.n) {
+        static int wait;
+        int to = thumb_top + (int)floorf((ui.my - y0 - 1) / (th + 14));
+        if (to < 0) to = 0;
+        if (to >= DK.n) to = DK.n - 1;
+        if (ui.held) {
+            if (to != thumb_from) { /* where it will go */
+                float at = y0 + 8 + (to - thumb_top) * (th + 14) + (to > thumb_from ? th + 6 : -8);
+                gfx_rect(10, at, 116, 3, C_ORANGE);
+            }
+            if (++wait > 12) { /* near an end the list moves along */
+                wait = 0;
+                if (ui.my > y0 + ph - 24 && to < DK.n - 1) thumb_top++;
+                if (ui.my < y0 + 24 && thumb_top > 0) thumb_top--;
+            }
+        } else {
+            if (to != thumb_from && ui.mx < PANE_W) { /* let go off the list and nothing moves */
+                ckpt();
+                slide_move(thumb_from, to);
+                cur = to;
+                sel = edit_obj = -1;
+                deck_modified = 1;
+                want_thumb = 1;
+            }
+            thumb_from = -1;
         }
     }
     gfx_unclip();
