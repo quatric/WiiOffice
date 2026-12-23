@@ -977,11 +977,17 @@ int docx_load(const char *path)
             *e = 0;
             PG.pagenum = 0;
             PG.header[0] = 0;
+            PG.mark = 0;
             PG.footer[0] = 0;
             if (strstr(sect, "headerReference")) {
                 long hn = 0;
                 u8 *hx = zip_extract(z, zn, "word/header1.xml", &hn);
-                if (hx) part_text((char *)hx, PG.header, sizeof PG.header);
+                if (hx) {
+                    const char *tp = strstr((char *)hx, "<v:textpath"), *str = tp ? strstr(tp, "string=\"") : NULL;
+                    for (int i = 1; str && i < NWATERMARKS; i++)
+                        if (!strncmp(str + 8, WATERMARKS[i], strlen(WATERMARKS[i]))) PG.mark = i;
+                    part_text((char *)hx, PG.header, sizeof PG.header);
+                }
                 free(hx);
             }
             if (strstr(sect, "footerReference")) {
@@ -1288,7 +1294,7 @@ int docx_save(const char *path)
     snprintf(
         t, sizeof t,
         "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/>",
-        PG.header[0] ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
+        PG.header[0] || PG.mark ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
         PG.pagenum || PG.footer[0] ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20),
         (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
     buf_s(&doc, t);
@@ -1368,13 +1374,29 @@ int docx_save(const char *path)
     }
     buf_s(&dr, "</Relationships>");
     buf_s(&hd, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
-               "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+               "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
+               "xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\">"
                "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">");
     for (const char *c = PG.header; *c; c++) {
         char one[2] = {*c, 0};
         buf_s(&hd, *c == '&' ? "&amp;" : *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : one);
     }
-    buf_s(&hd, "</w:t></w:r></w:p></w:hdr>");
+    buf_s(&hd, "</w:t></w:r></w:p>");
+    if (PG.mark) { /* the shape Word itself draws a text watermark with */
+        buf_s(
+            &hd,
+            "<w:p><w:r><w:pict><v:shapetype id=\"_x0000_t136\" coordsize=\"21600,21600\" o:spt=\"136\" "
+            "path=\"m,l21600,m,21600r21600,e\"><v:path textpathok=\"t\"/><v:textpath on=\"t\" fitshape=\"t\"/>"
+            "</v:shapetype><v:shape id=\"PowerPlusWaterMarkObject\" type=\"#_x0000_t136\" "
+            "style=\"position:absolute;margin-left:0;margin-top:0;width:440pt;height:110pt;z-index:-251654144;"
+            "mso-position-horizontal:center;mso-position-horizontal-relative:margin;"
+            "mso-position-vertical:center;mso-position-vertical-relative:margin\" fillcolor=\"silver\" "
+            "stroked=\"f\"><v:fill opacity=\".5\"/><v:textpath style=\"font-family:&quot;Calibri&quot;;font-size:1pt\" "
+            "string=\"");
+        buf_s(&hd, WATERMARKS[PG.mark]);
+        buf_s(&hd, "\"/></v:shape></w:pict></w:r></w:p>");
+    }
+    buf_s(&hd, "</w:hdr>");
     static const char styles[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"

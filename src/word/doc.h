@@ -68,7 +68,10 @@ typedef struct {
     int linenums;    /* every line numbered in the margin, on through the document */
     char footer[80]; /* text centred at the foot of every page */
     int two;         /* the text runs in two columns */
+    int mark;        /* a faint word across every page: 0 none, else an entry of WATERMARKS */
 } Page;
+#define NWATERMARKS 4
+extern const char *const WATERMARKS[NWATERMARKS];
 
 #define PAGE_GAP  14.0f
 #define COL_GAP   24.0f

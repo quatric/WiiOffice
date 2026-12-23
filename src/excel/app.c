@@ -3643,7 +3643,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("No colour", CMD_TABCOLOR, -1, 0xFFFFFFFF, 0);
         for (int i = 0; i < 8; i++)
-            ui_popup_add(palette_names[i], CMD_TABCOLOR, i, (palette[i] << 8) | 255, 0);
+            ui_popup_add(palette_names[i], CMD_TABCOLOR, i, palette[i], 0);
         break;
     case CMD_TABCOLOR:
         ckpt();

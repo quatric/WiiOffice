@@ -107,6 +107,7 @@ enum {
     CMD_RULER,
     CMD_PAGEBG,
     CMD_PAGEBORDER,
+    CMD_WATERMARK,
     CMD_LINENUMS,
     CMD_SETBG,
     CMD_SAVE,
@@ -1011,9 +1012,18 @@ static void do_cmd(int cmd, int arg)
         static const u32 rgb[7] = {0xFFFFFF, 0xFFF2CC, 0xDEEBF7, 0xE2EFDA, 0xFCE4EC, 0xE7E6E6, 0xFFFF99};
         popup_close();
         for (int i = 0; i < 7; i++)
-            popup_add(names[i], CMD_SETBG, i ? (int)rgb[i] : 0, (rgb[i] << 8) | 255, 0);
+            popup_add(names[i], CMD_SETBG, i ? (int)rgb[i] : 0, rgb[i], 0);
+        static const char *const marks[NWATERMARKS] = {"No watermark", "Watermark: Draft", "Watermark: Confidential",
+                                                       "Watermark: Sample"};
+        for (int i = 0; i < NWATERMARKS; i++)
+            popup_add(marks[i], CMD_WATERMARK, i, 0xFFFFFFFF, 0);
         break;
     }
+    case CMD_WATERMARK:
+        ck(0);
+        PG.mark = arg;
+        doc_modified = 1;
+        break;
     case CMD_PAGEBORDER:
         PG.border = !PG.border;
         doc_modified = 1;
@@ -1037,7 +1047,7 @@ static void do_cmd(int cmd, int arg)
         static const u32 rgb[6] = {0xFFFFFF, 0xD9D9D9, 0xDEEBF7, 0xE2EFDA, 0xFFF2CC, 0xFCE4EC};
         popup_close();
         for (int i = 0; i < 6; i++)
-            popup_add(names[i], CMD_SHADE, i ? (int)rgb[i] : 0, (rgb[i] << 8) | 255, 0);
+            popup_add(names[i], CMD_SHADE, i ? (int)rgb[i] : 0, rgb[i], 0);
         break;
     }
     case CMD_SHADE:
@@ -1644,7 +1654,7 @@ static void ribbon_draw(void)
         x += 144;
         group_label(x0, x - x0, "Margins");
         if (btn(x + 4, y, 70, 25, "Page No.", 0, 11, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
-        if (btn(x + 4, y + 27, 70, 25, "Colour v", 0, 11, PG.bg != 0, 1)) {
+        if (btn(x + 4, y + 27, 70, 25, "Colour v", 0, 11, PG.bg != 0 || PG.mark != 0, 1)) {
             px_ = x;
             py_ = y + 54;
             do_cmd(CMD_PAGEBG, 0);
@@ -2029,6 +2039,13 @@ static void doc_draw(void)
         gfx_rect(pl + 3, top + 3, PG.w * zoom, PG.h * zoom, COL(0, 0, 0, 40));
         gfx_rect(pl, top, PG.w * zoom, PG.h * zoom, PG.bg ? ((PG.bg & 0xFFFFFF) << 8) | 255 : C_WHITE);
         if (PG.border) gfx_frame(pl + 24 * zoom, top + 24 * zoom, (PG.w - 48) * zoom, (PG.h - 48) * zoom, RGB(0, 0, 0));
+        if (PG.mark) {
+            const char *word = WATERMARKS[PG.mark];
+            int px = (int)(110 * zoom);
+            float wide = gfx_text_w(0, px, word), most = PG.w * zoom * 0.8f;
+            if (wide > most) px = (int)(px * most / wide), wide = gfx_text_w(0, px, word);
+            gfx_text(0, px, word, pl + (PG.w * zoom - wide) / 2, top + PG.h * zoom / 2, COL(128, 128, 128, 60));
+        }
         if (PG.header[0]) {
             int px = (int)(11 * zoom + 0.5f);
             gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,

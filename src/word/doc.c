@@ -6,6 +6,7 @@
 #include "gfx.h"
 
 Doc D;
+const char *const WATERMARKS[NWATERMARKS] = {"", "DRAFT", "CONFIDENTIAL", "SAMPLE"};
 Page PG = {595.f, 842.f, 72.f, 72.f, 72.f, 72.f};
 Pos caret, anchor;
 Fmt curfmt;
