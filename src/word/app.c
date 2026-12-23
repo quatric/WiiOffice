@@ -139,6 +139,7 @@ enum {
     CMD_CELLSUM,
     CMD_LINESP,
     CMD_INDENT,
+    CMD_HANG,
     CMD_HEADINGS,
     CMD_CONTENTS,
     CMD_JUMP,
@@ -632,6 +633,7 @@ static const HelpRow help_rows[] = {
     {"Alt+Shift+Up / Down", "Move paragraph"},
     {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
     {"Ctrl+M / Shift+M", "Indent, outdent"},
+    {"Ctrl+T", "Hanging indent"},
     {"Ctrl++ / -", "Zoom in, out"},
     {"Ctrl+F1", "Collapse the ribbon"},
     {"Ctrl+Q", "Exit"},
@@ -1110,6 +1112,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_LINESP:
         ck(0);
         ed_line_spacing(arg);
+        break;
+    case CMD_HANG:
+        ck(0);
+        ed_hanging();
         break;
     case CMD_INDENT:
         ck(0);
@@ -1711,8 +1717,9 @@ static void ribbon_draw(void)
             if (btn(x, y + i * 19, 70, 18, ln[i], 0, 10, (D.p[caret.p].spread ? D.p[caret.p].spread : 10) == lv[i], 1))
                 do_cmd(CMD_LINESP, lv[i]);
         x += 74;
-        if (btn(x, y, 70, 26, "Indent", 0, 10, 0, 1)) do_cmd(CMD_INDENT, 1);
-        if (btn(x, y + 28, 70, 26, "Outdent", 0, 10, 0, 1)) do_cmd(CMD_INDENT, -1);
+        if (btn(x, y, 70, 18, "Indent", 0, 10, 0, 1)) do_cmd(CMD_INDENT, 1);
+        if (btn(x, y + 19, 70, 18, "Outdent", 0, 10, 0, 1)) do_cmd(CMD_INDENT, -1);
+        if (btn(x, y + 38, 70, 18, "Hanging", 0, 10, D.p[caret.p].first == 2, 1)) do_cmd(CMD_HANG, 0);
         x += 74;
         group_label(x0, x - x0, "Lines");
     } else if (cur_tab == TAB_REVIEW) {
@@ -2551,6 +2558,9 @@ static void handle_key(const input_key_event *ev)
                 do_cmd(CMD_SYMBOL, 0xA0); /* a space the line won't break at */
             else
                 do_cmd(CMD_CLEARFMT, 0);
+            return;
+        case 't':
+            do_cmd(CMD_HANG, 0);
             return;
         case 'j':
             do_cmd(CMD_ALIGN, AL_JUSTIFY);

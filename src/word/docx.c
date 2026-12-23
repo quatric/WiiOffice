@@ -628,8 +628,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             int tw = v ? atoi(v) : 0;
             if (s->list) tw -= 720;
             D.p[caret.p].indent = tw >= 360 ? (tw + 360) / 720 > 8 ? 8 : (tw + 360) / 720 : 0;
-            const char *first = attr(a, "w:firstLine");
+            const char *first = attr(a, "w:firstLine"), *hang = attr(a, "w:hanging");
             D.p[caret.p].first = first && atoi(first) >= 360;
+            if (hang && !s->list && atoi(hang) >= 360) { /* w:left is where the later lines start */
+                D.p[caret.p].first = 2;
+                if (D.p[caret.p].indent) D.p[caret.p].indent--;
+            }
         } else if (!strcmp(el, "w:spacing") && attr(a, "w:line")) {
             int tenths = (atoi(attr(a, "w:line")) + 12) / 24;
             if (tenths > 11 && tenths <= 40) D.p[caret.p].spread = tenths;
@@ -1173,8 +1177,11 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     }
     buf_s(b, "/>");
     if (p->indent || p->first) {
-        snprintf(t, sizeof t, "<w:ind w:left=\"%d\"%s/>", p->indent * 720 + (p->list ? 720 : 0),
-                 p->first && !p->list ? " w:firstLine=\"720\"" : "");
+        int hang = p->first == 2 && !p->list;
+        snprintf(t, sizeof t, "<w:ind w:left=\"%d\"%s/>", (p->indent + hang) * 720 + (p->list ? 720 : 0),
+                 hang                   ? " w:hanging=\"720\""
+                 : p->first && !p->list ? " w:firstLine=\"720\""
+                                        : "");
         buf_s(b, t);
     }
     if (p->align) {

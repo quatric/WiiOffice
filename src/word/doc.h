@@ -50,7 +50,7 @@ typedef struct {
     u8 spread; /* line spacing in tenths; 0 is single */
     u8 indent; /* steps of half an inch */
     u8 hr;     /* 1 a line across the page under it, 2 a box round it */
-    u8 first;  /* its first line starts half an inch in */
+    u8 first;  /* 1 its first line starts half an inch in, 2 all the lines after it do */
     u32 shade; /* 0xRRGGBB behind it, with the top byte set; 0 is none */
     u8 note;   /* 1 + its comment in doc_notes, or 0 */
 
@@ -148,6 +148,7 @@ void ed_color(u32 rgb);
 void ed_align(int a);
 void ed_line_spacing(int tenths);
 void ed_indent(int by);
+void ed_hanging(void);  /* a hanging indent on the selected paragraphs, or off again */
 void ed_spacing(int s); /* space around paragraphs: 0 none, 1 normal, 2 open */
 void ed_style(int st);
 void ed_list(int l);

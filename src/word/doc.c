@@ -344,7 +344,8 @@ static void para_break(Para *p)
     int start = 0, hard = 0;
     do {
         float x = 0, brkx = 0;
-        float lead = !start && p->first && !p->list ? 36 : 0; /* the first line's indent */
+        /* the first line's indent, or a hanging one on the lines after it */
+        float lead = !p->list && (p->first == 1 ? !start : p->first == 2 && start) ? 36 : 0;
         float room = avail - lead > 20 ? avail - lead : 20;
         int brk = -1;
         hard = 0;
@@ -1385,6 +1386,16 @@ void ed_line_spacing(int tenths)
 {
     for_sel_paras(fn_spread, tenths);
 }
+static void fn_hang(Para *p, int on)
+{
+    if (!p->tbl && !p->list && !p->pic) p->first = on;
+}
+
+void ed_hanging(void)
+{
+    for_sel_paras(fn_hang, D.p[caret.p].first == 2 ? 0 : 2);
+}
+
 void ed_indent(int by)
 {
     for_sel_paras(fn_indent, by);
