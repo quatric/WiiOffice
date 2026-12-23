@@ -284,6 +284,59 @@ static double year_frac(double from, double to, int basis)
     return (to - from) / year;
 }
 
+/* A bond's coupon period around the settlement date: coupons fall back from maturity every 12/freq months,
+   on the month's last day when maturity is on one. */
+typedef struct {
+    double before, after; /* the coupon dates either side of settlement */
+    double since, length, left; /* days: since the last coupon, in the period, to the next */
+    int count;                  /* coupons still to be paid */
+} Coupons;
+
+static double coupon_date(double maturity, int months_back)
+{
+    int y, m, d, ly, lm, ld;
+    serial_ymd(maturity, &y, &m, &d);
+    serial_ymd(maturity + 1, &ly, &lm, &ld);
+    double last = ymd_serial(y, m - months_back + 1, 1) - 1;
+    double same = ymd_serial(y, m - months_back, d);
+    return ld == 1 || same > last ? last : same;
+}
+
+static Coupons coupons_of(double settle, double maturity, int freq, int basis)
+{
+    Coupons k;
+    int step = 12 / freq;
+    k.count = 1;
+    while (k.count < 2000 && coupon_date(maturity, k.count * step) > settle)
+        k.count++;
+    k.before = coupon_date(maturity, k.count * step);
+    k.after = coupon_date(maturity, (k.count - 1) * step);
+    k.length = basis == 1 ? k.after - k.before : (basis == 3 ? 365.0 : 360.0) / freq;
+    if (basis == 0 || basis == 4) {
+        k.since = floor(year_frac(k.before, settle, basis) * 360 + 0.5);
+        k.left = basis == 0 ? k.length - k.since : floor(year_frac(settle, k.after, 4) * 360 + 0.5);
+    } else {
+        k.since = settle - k.before;
+        k.left = k.after - settle;
+    }
+    return k;
+}
+
+/* the price per 100 at a yield; *years, when asked for, gets the Macaulay duration */
+static double bond_price(const Coupons *k, double rate, double yld, double redemption, int freq, double *years)
+{
+    double coupon = 100 * rate / freq, first = k->left / k->length, value = 0, weighted = 0;
+    if (k->count == 1 && !years) return (redemption + coupon) / (1 + first * yld / freq) - k->since / k->length * coupon;
+    for (int i = 0; i < k->count; i++) {
+        double t = i + first, paid = coupon + (i == k->count - 1 ? redemption : 0);
+        double now = paid / pow(1 + yld / freq, t);
+        value += now;
+        weighted += t * now;
+    }
+    if (years) *years = weighted / value / freq;
+    return value - k->since / k->length * coupon;
+}
+
 static double payment(double r, double n, double pv, double fv)
 {
     double g = pow(1 + r, n);
@@ -1423,6 +1476,51 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                 }
         }
         RET(cnt ? vnum(sum / cnt) : verr("#DIV/0!"));
+    }
+    if (IS("COUPPCD") || IS("COUPNCD") || IS("COUPNUM") || IS("COUPDAYS") || IS("COUPDAYBS") || IS("COUPDAYSNC")) {
+        WANT(3);
+        double settle = floor(ARG(0)), maturity = floor(ARG(1));
+        int freq = IARG(2), basis = n > 3 ? IARG(3) : 0;
+        if (e || settle < 0 || maturity <= settle || maturity > 200000 || (freq != 1 && freq != 2 && freq != 4) ||
+            basis < 0 || basis > 4)
+            RET(verr("#NUM!"));
+        Coupons k = coupons_of(settle, maturity, freq, basis);
+        if (IS("COUPPCD")) NUMRET(k.before);
+        if (IS("COUPNCD")) NUMRET(k.after);
+        if (IS("COUPNUM")) NUMRET(k.count);
+        if (IS("COUPDAYS")) NUMRET(k.length);
+        if (IS("COUPDAYBS")) NUMRET(k.since);
+        NUMRET(k.left);
+    }
+    if (IS("PRICE") || IS("YIELD") || IS("DURATION") || IS("MDURATION")) {
+        /* (settlement, maturity, coupon rate, yield or price, redemption, frequency, basis); durations have no redemption */
+        int dur = IS("DURATION") || IS("MDURATION"), at = dur ? 4 : 5;
+        WANT(at + 1);
+        double settle = floor(ARG(0)), maturity = floor(ARG(1)), rate = ARG(2), x = ARG(3);
+        double redemption = dur ? 100 : ARG(4);
+        int freq = IARG(at), basis = n > at + 1 ? IARG(at + 1) : 0;
+        if (e || settle < 0 || maturity <= settle || maturity > 200000 || (freq != 1 && freq != 2 && freq != 4) ||
+            basis < 0 || basis > 4 || rate < 0 || redemption <= 0 || (IS("YIELD") ? x <= 0 : x < 0))
+            RET(verr("#NUM!"));
+        Coupons k = coupons_of(settle, maturity, freq, basis);
+        if (dur) {
+            double years;
+            bond_price(&k, rate, x, redemption, freq, &years);
+            NUMRET(IS("MDURATION") ? years / (1 + x / freq) : years);
+        }
+        if (IS("PRICE")) NUMRET(bond_price(&k, rate, x, redemption, freq, NULL));
+        /* the price falls as the yield rises, so close in on the one that gives it */
+        double lo = -0.99 * freq, hi = 1;
+        while (hi < 1e6 && bond_price(&k, rate, hi, redemption, freq, NULL) > x)
+            hi *= 2;
+        for (int i = 0; i < 100; i++) {
+            double mid = (lo + hi) / 2;
+            if (bond_price(&k, rate, mid, redemption, freq, NULL) > x)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        NUMRET((lo + hi) / 2);
     }
     if (IS("DISC") || IS("PRICEDISC") || IS("YIELDDISC") || IS("INTRATE") || IS("RECEIVED") || IS("ACCRINTM")) {
         WANT(IS("ACCRINTM") ? 3 : 4);
