@@ -48,7 +48,7 @@ static int parse_xml(const u8 *d, long n, XML_StartElementHandler s, XML_EndElem
 
 /* ============================================================== rels */
 typedef struct {
-    char id[24], type[160], target[200];
+    char id[24], type[160], target[600];
 } Rel;
 typedef struct {
     Rel *r;
@@ -269,6 +269,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
         const char *act = attr(a, "action"), *jump = act ? strstr(act, "hlinkshowjump?jump=") : NULL;
         for (int i = 0; jump && i < 5; i++)
             if (!strcmp(jump + 19, JUMPS[i])) p->sl->o[p->cur].link = i + 1;
+        const Rel *to = !act && p->rels ? rel_find(p->rels, attr(a, "id")) : NULL;
+        size_t tl = to ? strlen(to->type) : 0; /* an address outside the file */
+        if (to && tl >= 10 && !strcmp(to->type + tl - 10, "/hyperlink"))
+            p->sl->o[p->cur].link = (u8)deck_url_add(to->target);
     }
     if (!strcmp(el, "cNvPr") && !p->skip && p->sl && p->cur >= 0 && p->cur < p->sl->n && !p->sl->o[p->cur].xid) {
         const char *id = attr(a, "id");
@@ -919,6 +923,7 @@ int pptx_load(const char *path)
     long zn;
     u8 *z = zip_file_read(path, &zn);
     if (!z) return 0;
+    deck_urls_clear();
     long n;
     int ok = 0;
     u8 *pr = zip_extract(z, zn, "ppt/presentation.xml", &n);
@@ -1300,6 +1305,8 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     if (o->link && o->link <= 5)
         snprintf(tail, sizeof tail, "><a:hlinkClick r:id=\"\" action=\"ppaction://hlinkshowjump?jump=%s\"/></p:cNvPr>",
                  JUMPS[o->link - 1]);
+    else if (o->link >= LINK_WEB)
+        snprintf(tail, sizeof tail, "><a:hlinkClick r:id=\"rIdW%d\"/></p:cNvPr>", o->link);
     if (o->type == OB_TABLE) {
         put_table(b, o, id);
         return;
@@ -1701,6 +1708,18 @@ int pptx_save(const char *path)
         }
         put_timing(&b, s);
         buf_s(&b, "</p:sld>");
+        u8 written[256] = {0};
+        for (int k = 0; k < s->n; k++) {
+            int l = s->o[k].link;
+            if (l < LINK_WEB || written[l] || !deck_url(l)[0]) continue;
+            written[l] = 1;
+            buf_f(
+                &rl,
+                "<Relationship Id=\"rIdW%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" TargetMode=\"External\" Target=\"",
+                l);
+            buf_esc(&rl, deck_url(l), strlen(deck_url(l)));
+            buf_s(&rl, "\"/>");
+        }
         if (s->notes)
             buf_f(
                 &rl,

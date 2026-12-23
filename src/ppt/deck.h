@@ -61,7 +61,8 @@ typedef struct {
     long imgn;
     char imgext[8];
     char label[32];
-    u8 link; /* what a click on it does in the show: 0 nothing, 1 next, 2 back, 3 first, 4 last slide, 5 ends it */
+    u8 link; /* what a click on it does in the show: 0 nothing, 1 next, 2 back, 3 first, 4 last slide, 5 ends it,
+                LINK_WEB and up: a web address, see deck_url */
     u8 turn; /* quarter turns clockwise a picture is shown at; x, y, w, h is the box it fills */
 } Obj;
 
@@ -123,6 +124,11 @@ u32 theme_color(u32 c, int is_fill);         /* resolve AUTO/ACCENT */
 void fmt_default_para(SPara *p, int ph);
 
 /* snapshot undo */
+#define LINK_WEB 6
+int deck_url_add(const char *url); /* the link code for an address, 0 if there is no room */
+const char *deck_url(int link);
+void deck_urls_clear(void);
+
 typedef struct DeckSnap DeckSnap;
 DeckSnap *deck_snap(void);
 void deck_snap_restore(DeckSnap *s);

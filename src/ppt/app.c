@@ -155,6 +155,7 @@ enum {
     CMD_DIAGRAM,
     CMD_LINKMENU,
     CMD_LINK,
+    CMD_LINKWEB,
     CMD_TURNPIC,
     CMD_SHAPEMENU
 };
@@ -724,6 +725,23 @@ static void photo_album(void)
         ui_toast(msg);
     } else
         ui_toast("No pictures could be read from the /WiiPoint folder.");
+}
+
+/* the address typed for the chosen object */
+static void on_osk_web(const char *t)
+{
+    if (sel < 0 || sel >= DK.s[cur]->n) return;
+    if (!strcmp(t, "https://")) t = "";
+    int link = deck_url_add(t);
+    if (t[0] && !link) {
+        ui_toast("This presentation has all the addresses it can hold.");
+        return;
+    }
+    if (!link && SO()->link < LINK_WEB) return;
+    ckpt();
+    SO()->link = (u8)link;
+    deck_modified = 1;
+    ui_toast(link ? "It links to that address." : "The address is removed.");
 }
 
 static void on_osk_notes(const char *t)
@@ -2078,6 +2096,12 @@ static int follow_link(float mx, float my)
             showing = 0;
             return 1;
         }
+        if (o->link >= LINK_WEB) { /* the Wii cannot open it, but can say where it goes */
+            static char msg[96];
+            snprintf(msg, sizeof msg, "%.80s", deck_url(o->link));
+            ui_toast(msg);
+            return 1;
+        }
         if (o->link == 1)
             show_next();
         else {
@@ -2104,6 +2128,10 @@ static void pdf_slide(PdfOut *o, int page, void *ud)
     gfx_to_pdf(o);
     slide_render(DK.s[which[page]], 0, 0, 1, 0, NULL, 0, 0);
     gfx_to_pdf(NULL);
+    const Slide *s = DK.s[which[page]];
+    for (int k = 0; k < s->n; k++)
+        if (s->o[k].link >= LINK_WEB)
+            pdfw_link(o, s->o[k].x, s->o[k].y, fabsf(s->o[k].w), fabsf(s->o[k].h), deck_url(s->o[k].link));
 }
 
 /* a slide drawn onto an upright page, w wide with its top left corner at x, y, and framed */
@@ -3013,8 +3041,14 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < 6; i++)
             ui_popup_add(to[i], CMD_LINK, i, 0xFFFFFFFF, 0);
+        ui_popup_add("Web address...", CMD_LINKWEB, 0, 0xFFFFFFFF, 0);
         break;
     }
+    case CMD_LINKWEB:
+        if (o)
+            ui_osk("Web address (empty to remove)", SO()->link >= LINK_WEB ? deck_url(SO()->link) : "https://", 0, 511,
+                   on_osk_web);
+        break;
     case CMD_LINK:
         if (o) {
             ckpt();

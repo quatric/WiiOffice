@@ -67,6 +67,29 @@ void obj_free(Obj *o)
     memset(o, 0, sizeof *o);
 }
 
+static char *urls[250]; /* kept while the presentation is open, so that undo finds them again */
+static int nurls;
+
+int deck_url_add(const char *url)
+{
+    if (!url || !url[0]) return 0;
+    for (int i = 0; i < nurls; i++)
+        if (!strcmp(urls[i], url)) return LINK_WEB + i;
+    if (nurls >= 250 || !(urls[nurls] = strdup(url))) return 0;
+    return LINK_WEB + nurls++;
+}
+
+const char *deck_url(int link)
+{
+    return link >= LINK_WEB && link - LINK_WEB < nurls ? urls[link - LINK_WEB] : "";
+}
+
+void deck_urls_clear(void)
+{
+    while (nurls)
+        free(urls[--nurls]);
+}
+
 void deck_reset(void)
 {
     for (int i = 0; i < DK.n; i++)
