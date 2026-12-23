@@ -246,7 +246,7 @@ typedef struct {
 } XFont;
 typedef struct {
     int numfmt, font, fill, border;
-    u8 align, wrap, valign, indent, shrink;
+    u8 align, wrap, valign, indent, shrink, turn;
     int open; /* not locked */
 } XXf;
 /* as many as the editor keeps (1024), plus the two fills every file starts with */
@@ -366,7 +366,11 @@ static void st_start(void *ud, const char *el, const char **a)
         const char *vt = attr(a, "vertical");
         const char *sf = attr(a, "shrinkToFit");
         if (sf && (!strcmp(sf, "1") || !strcmp(sf, "true"))) x->shrink = 1;
-        const char *in = attr(a, "indent");
+        const char *in = attr(a, "indent"), *tr = attr(a, "textRotation");
+        if (tr) { /* 0..180 degrees, or 255 for letters stacked */
+            int d = atoi(tr);
+            x->turn = (d > 0 && d <= 180) || d == 255 ? d : 0;
+        }
         if (in) x->indent = atoi(in) > 0 ? (atoi(in) > 15 ? 15 : atoi(in)) : 0;
         if (vt) x->valign = !strcmp(vt, "top") ? 1 : !strcmp(vt, "center") ? 2 : 0;
     }
@@ -1463,6 +1467,7 @@ int xlsx_load(const char *path)
             cs.align = x->align;
             cs.valign = x->valign;
             cs.indent = x->indent;
+            cs.turn = x->turn;
             cs.numfmt = map_numfmt(st, x->numfmt);
             xf2style[i] = style_intern(cs);
         }
@@ -1978,11 +1983,12 @@ int xlsx_save(const char *path)
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
             nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, any_border ? s.border & (BD_ALL | BD_DBL) : 0);
-        if (s.align || s.valign || s.indent || (s.flags & (S_WRAP | S_SHRINK))) {
+        if (s.align || s.valign || s.indent || s.turn || (s.flags & (S_WRAP | S_SHRINK))) {
             buf_s(&stx, "<alignment");
             if (s.align || s.indent) /* an indent has to say which side it is from */
                 buf_f(&stx, " horizontal=\"%s\"", al[s.align ? s.align : AL_LEFT]);
             if (s.indent) buf_f(&stx, " indent=\"%d\"", s.indent);
+            if (s.turn) buf_f(&stx, " textRotation=\"%d\"", s.turn);
             if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
             if (s.flags & S_SHRINK) buf_s(&stx, " shrinkToFit=\"1\"");
             if (s.valign) buf_s(&stx, s.valign == 1 ? " vertical=\"top\"" : " vertical=\"center\"");
