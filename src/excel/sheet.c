@@ -563,6 +563,7 @@ static int rng_sp;
 #define ARRAY_SHEET 1000
 static Sheet *arrays;
 static int arr_row; /* rows of it that the formulas being worked out hold */
+static int list_made;
 static Sheet *sheet_at(int i)
 {
     return i == ARRAY_SHEET ? arrays : B.s[i];
@@ -885,6 +886,7 @@ static Val parse_array(Parser *p)
         if (*p->p != '}') break;
         p->p++;
         if (rng_sp >= 64) rng_sp = 0;
+        list_made = 1;
         rng_stack[rng_sp] = (Rng){ARRAY_SHEET, arr_row, 0, row, wide - 1};
         arr_row = row + 1;
         Val v;
@@ -1118,6 +1120,7 @@ static void list_put(int r, int c, double v, const char *text)
 static Val list_done(int rows, int cols)
 {
     if (rng_sp >= 64) rng_sp = 0;
+    list_made = 1;
     rng_stack[rng_sp] = (Rng){ARRAY_SHEET, arr_row, 0, arr_row + rows - 1, cols - 1};
     arr_row += rows;
     Val v;
@@ -1340,6 +1343,7 @@ static Val op_any(int op, Val a, Val b)
             arrays->cells[arr_row + r][c] = t;
         }
     if (rng_sp >= 64) rng_sp = 0;
+    list_made = 1;
     rng_stack[rng_sp] = (Rng){ARRAY_SHEET, base, 0, base + rows - 1, cols - 1};
     arr_row = base + rows;
     Val v;
@@ -2096,6 +2100,13 @@ static Val eval_formula(Sheet *sh, const char *f)
     return v;
 }
 
+int formula_makes_lists(Sheet *sh, const char *f)
+{
+    list_made = 0;
+    eval_formula(sh, f);
+    return list_made;
+}
+
 Val cell_value(Sheet *sh, int r, int c)
 {
     Val v;
@@ -2115,7 +2126,9 @@ Val cell_value(Sheet *sh, int r, int c)
     }
     if (x->busy) return verr("#CIRC!");
     x->busy = 1;
+    int outer = list_made; /* what other cells do is their own affair */
     Val res = eval_formula(sh, x->text);
+    list_made = outer;
     x->busy = 0;
     free(x->vs);
     x->vs = NULL;

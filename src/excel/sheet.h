@@ -172,6 +172,8 @@ typedef struct {
     char s[256];
 } Val;
 Val cell_value(Sheet *sh, int r, int c);
+/* whether working the formula out builds a list, which Excel only does in a formula marked as an array one */
+int formula_makes_lists(Sheet *sh, const char *f);
 void val_text(const Val *v, u8 numfmt, char *out, int n); /* display string */
 void cell_display(Sheet *sh, int r, int c, char *out, int n);
 /* Flash Fill: works out how the typed cells of column c come from the columns to their left, and fills the rest.

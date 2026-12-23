@@ -1410,17 +1410,120 @@ static void write_chart(Buf *b, Chart *ch)
 /* a formula as the file wants it: the mark goes back on the newer functions */
 static void write_formula(Buf *b, const char *f)
 {
-    static const char *const newer[] = {
-        "IFS",          "SWITCH",          "MAXIFS",       "MINIFS",       "CONCAT",
-        "TEXTJOIN",     "XLOOKUP",         "XOR",          "IFNA",         "DAYS",
-        "ISOWEEKNUM",   "UNICHAR",         "UNICODE",      "ARABIC",       "BASE",
-        "DECIMAL",      "ISFORMULA",       "FORMULATEXT",  "TEXTBEFORE",   "TEXTAFTER",
-        "STDEV.S",      "STDEV.P",         "VAR.S",        "VAR.P",        "PERCENTILE.INC",
-        "QUARTILE.INC", "RANK.EQ",         "MODE.SNGL",    "COVARIANCE.P", "CEILING.MATH",
-        "FLOOR.MATH",   "FORECAST.LINEAR", "NORM.DIST",    "NORM.S.DIST",  "NORM.INV",
-        "NORM.S.INV",   "BINOM.DIST",      "POISSON.DIST", "GAMMA",        "BITAND",
-        "BITOR",        "BITXOR",          "BITLSHIFT",    "BITRSHIFT",    "NETWORKDAYS.INTL",
-        "WORKDAY.INTL", "AGGREGATE"};
+    static const char *const newer[] = {"IFS",
+                                        "SWITCH",
+                                        "MAXIFS",
+                                        "MINIFS",
+                                        "CONCAT",
+                                        "TEXTJOIN",
+                                        "XLOOKUP",
+                                        "XOR",
+                                        "IFNA",
+                                        "DAYS",
+                                        "ISOWEEKNUM",
+                                        "UNICHAR",
+                                        "UNICODE",
+                                        "ARABIC",
+                                        "BASE",
+                                        "DECIMAL",
+                                        "ISFORMULA",
+                                        "FORMULATEXT",
+                                        "TEXTBEFORE",
+                                        "TEXTAFTER",
+                                        "STDEV.S",
+                                        "STDEV.P",
+                                        "VAR.S",
+                                        "VAR.P",
+                                        "PERCENTILE.INC",
+                                        "QUARTILE.INC",
+                                        "RANK.EQ",
+                                        "MODE.SNGL",
+                                        "COVARIANCE.P",
+                                        "CEILING.MATH",
+                                        "FLOOR.MATH",
+                                        "FORECAST.LINEAR",
+                                        "NORM.DIST",
+                                        "NORM.S.DIST",
+                                        "NORM.INV",
+                                        "NORM.S.INV",
+                                        "BINOM.DIST",
+                                        "POISSON.DIST",
+                                        "GAMMA",
+                                        "BITAND",
+                                        "BITOR",
+                                        "BITXOR",
+                                        "BITLSHIFT",
+                                        "BITRSHIFT",
+                                        "NETWORKDAYS.INTL",
+                                        "WORKDAY.INTL",
+                                        "AGGREGATE",
+                                        "FILTER",
+                                        "SORT",
+                                        "UNIQUE",
+                                        "SEQUENCE",
+                                        "XMATCH",
+                                        "MUNIT",
+                                        "PERCENTILE.EXC",
+                                        "QUARTILE.EXC",
+                                        "RANK.AVG",
+                                        "PERCENTRANK.INC",
+                                        "PERCENTRANK.EXC",
+                                        "BINOM.DIST.RANGE",
+                                        "BINOM.INV",
+                                        "CHISQ.DIST",
+                                        "CHISQ.DIST.RT",
+                                        "CHISQ.INV",
+                                        "CHISQ.INV.RT",
+                                        "CHISQ.TEST",
+                                        "F.DIST",
+                                        "F.DIST.RT",
+                                        "F.INV",
+                                        "F.INV.RT",
+                                        "F.TEST",
+                                        "T.DIST",
+                                        "T.DIST.RT",
+                                        "T.DIST.2T",
+                                        "T.INV",
+                                        "T.INV.2T",
+                                        "T.TEST",
+                                        "Z.TEST",
+                                        "GAMMA.DIST",
+                                        "GAMMA.INV",
+                                        "GAMMALN.PRECISE",
+                                        "BETA.DIST",
+                                        "BETA.INV",
+                                        "LOGNORM.DIST",
+                                        "LOGNORM.INV",
+                                        "EXPON.DIST",
+                                        "WEIBULL.DIST",
+                                        "NEGBINOM.DIST",
+                                        "HYPGEOM.DIST",
+                                        "CONFIDENCE.NORM",
+                                        "CONFIDENCE.T",
+                                        "COVARIANCE.S",
+                                        "CEILING.PRECISE",
+                                        "FLOOR.PRECISE",
+                                        "ERF.PRECISE",
+                                        "ERFC.PRECISE",
+                                        "SEC",
+                                        "CSC",
+                                        "COT",
+                                        "ACOT",
+                                        "ACOTH",
+                                        "SECH",
+                                        "CSCH",
+                                        "COTH",
+                                        "COMBINA",
+                                        "PERMUTATIONA",
+                                        "SKEW.P",
+                                        "PHI",
+                                        "GAUSS",
+                                        "RRI",
+                                        "PDURATION",
+                                        "SHEET",
+                                        "SHEETS",
+                                        "ENCODEURL",
+                                        "NUMBERVALUE"};
     char quote = 0;
     const char *done = f;
     for (const char *p = f; *p; p++) {
@@ -1439,6 +1542,7 @@ static void write_formula(Buf *b, const char *f)
             if ((int)strlen(newer[i]) == len && !strncasecmp(p, newer[i], len)) {
                 buf_esc(b, done, p - done);
                 buf_s(b, "_xlfn.");
+                if (!strcasecmp(newer[i], "FILTER") || !strcasecmp(newer[i], "SORT")) buf_s(b, "_xlws.");
                 done = p;
                 break;
             }
@@ -1654,7 +1758,12 @@ int xlsx_save(const char *path)
                         buf_s(&sx, " t=\"b\"");
                     else if (v.t == V_ERR)
                         buf_s(&sx, " t=\"e\"");
-                    buf_s(&sx, "><f>");
+                    if (formula_makes_lists(sh, x->text)) {
+                        char at[16];
+                        ref_str(r, c, at);
+                        buf_f(&sx, "><f t=\"array\" ref=\"%s\">", at);
+                    } else
+                        buf_s(&sx, "><f>");
                     write_formula(&sx, x->text);
                     buf_s(&sx, "</f>");
                     if (v.t == V_STR || v.t == V_ERR) {
