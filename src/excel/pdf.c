@@ -165,15 +165,49 @@ static int has_something(const Job *j, int across, int down)
     return 0;
 }
 
+/* The cell at r,c, placed at x,y, among rows r0..r1 and columns c0..c1 of the page. A merged block
+ * is drawn once, from its own first cell at its full size, cut to the part that falls here. */
+static void put_cell(PdfOut *o, Sheet *sh, int r, int c, float x, float y, int r0, int r1, int c0, int c1)
+{
+    const Merge *m = NULL;
+    for (int i = 0; i < sh->nmerge && !m; i++) {
+        const Merge *q = &sh->merges[i];
+        if (r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2) m = q;
+    }
+    if (!m) {
+        cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
+        return;
+    }
+    for (int k = m->r1 > r0 ? m->r1 : r0; k < r; k++)
+        if (row_pt(sh, k)) return; /* drawn from an earlier row */
+    for (int k = m->c1 > c0 ? m->c1 : c0; k < c; k++)
+        if (col_pt(sh, k)) return;
+    float wide = 0, tall = 0, left = 0, up = 0, seen_w = 0, seen_h = 0;
+    for (int k = m->c1; k <= m->c2; k++) {
+        wide += col_pt(sh, k);
+        if (k < c) left += col_pt(sh, k);
+        if (k >= c && k <= c1) seen_w += col_pt(sh, k);
+    }
+    for (int k = m->r1; k <= m->r2; k++) {
+        tall += row_pt(sh, k);
+        if (k < r) up += row_pt(sh, k);
+        if (k >= r && k <= r1) seen_h += row_pt(sh, k);
+    }
+    PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x - 0.7f, o->high - y - seen_h - 0.7f, seen_w + 1.4f, seen_h + 1.4f);
+    cell_out(o, sh, m->r1, m->c1, x - left, y - up, wide, tall);
+    PDFW_PUT(o, "Q\n");
+}
+
 /* one row of a page: the repeated columns if it has them, then its own */
-static void row_out(PdfOut *o, const Job *j, int r, int from, int upto, float tw, float y)
+static void row_out(PdfOut *o, const Job *j, int r, int r0, int r1, int from, int upto, float tw, float y)
 {
     Sheet *sh = j->sh;
     float x = EDGE;
-    for (int c = sh->tcol; tw && c < sh->tcol + sh->ntcols; x += col_pt(sh, c), c++)
-        if (col_pt(sh, c)) cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
+    int last = sh->tcol + sh->ntcols - 1;
+    for (int c = sh->tcol; tw && c <= last; x += col_pt(sh, c), c++)
+        if (col_pt(sh, c)) put_cell(o, sh, r, c, x, y, r0, r1, sh->tcol, last);
     for (int c = from; c <= upto; x += col_pt(sh, c), c++)
-        if (col_pt(sh, c)) cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
+        if (col_pt(sh, c)) put_cell(o, sh, r, c, x, y, r0, r1, from, upto);
 }
 
 static void draw_page(PdfOut *o, int k, void *ud)
@@ -194,9 +228,9 @@ static void draw_page(PdfOut *o, int k, void *ud)
     float tw = j->tw && j->col0[across] >= sh->tcol + sh->ntcols ? j->tw : 0;
     if (th)
         for (int r = sh->trow; r < sh->trow + sh->ntrows; y += row_pt(sh, r), r++)
-            if (row_pt(sh, r)) row_out(o, j, r, j->col0[across], c1, tw, y);
+            if (row_pt(sh, r)) row_out(o, j, r, sh->trow, sh->trow + sh->ntrows - 1, j->col0[across], c1, tw, y);
     for (int r = j->row0[down]; r <= r1; y += row_pt(sh, r), r++)
-        if (row_pt(sh, r)) row_out(o, j, r, j->col0[across], c1, tw, y);
+        if (row_pt(sh, r)) row_out(o, j, r, j->row0[down], r1, j->col0[across], c1, tw, y);
     /* where this page's cells start on the sheet, and how far they go, in points */
     float left = 0, top = 0, wide = 0, deep = 0;
     for (int c = 0; c <= c1; c++)
