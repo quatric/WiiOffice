@@ -850,6 +850,7 @@ static void shape_of(Val v, int *rows, int *cols);
 static Val at_of(const Rng *g, int r, int c);
 static int list_fits(int rows, int cols);
 static void list_put(int r, int c, double v, const char *text);
+static void list_err(int r, int c, const char *what);
 static Val list_done(int rows, int cols);
 
 /* the constants between braces: numbers, text, TRUE and FALSE, ',' between columns and ';' between rows */
@@ -1098,7 +1099,10 @@ static __attribute__((noinline)) Val parse_lambda_call(Parser *p, const char *fn
         res = verr("#VALUE!");
     else {
         for (int s = 0; s < steps; s++)
-            list_put(s / outc, s % outc, out[s].n, out[s].t == V_STR || out[s].t == V_ERR ? out[s].s : NULL);
+            if (out[s].t == V_ERR)
+                list_err(s / outc, s % outc, out[s].s);
+            else
+                list_put(s / outc, s % outc, out[s].n, out[s].t == V_STR ? out[s].s : NULL);
         res = list_done(outr, outc);
     }
     free(out);
@@ -1338,6 +1342,13 @@ static void list_put(int r, int c, double v, const char *text)
     o->num = v;
 }
 
+static void list_err(int r, int c, const char *what)
+{
+    list_put(r, c, 0, what);
+    Cell *o = sheet_cell(arrays, arr_row + r, c, 0);
+    if (o) o->type = V_ERR;
+}
+
 static Val list_done(int rows, int cols)
 {
     if (rng_sp >= 64) rng_sp = 0;
@@ -1437,7 +1448,10 @@ static void list_copy(int r, int c, Val from, int fr, int fc)
         Rng g = rng_stack[(int)from.n];
         from = at_of(&g, fr, fc);
     }
-    list_put(r, c, from.n, from.t == V_STR ? from.s : NULL);
+    if (from.t == V_ERR)
+        list_err(r, c, from.s);
+    else
+        list_put(r, c, from.n, from.t == V_STR ? from.s : NULL);
 }
 
 static void shape_of(Val v, int *rows, int *cols)
@@ -1475,7 +1489,64 @@ static Val fn_shape(const char *name, Val *a, int n)
         }
         return list_done(down ? along : across, down ? across : along);
     }
+    if (!strcasecmp(name, "ARRAYTOTEXT") || !strcasecmp(name, "VALUETOTEXT")) {
+        int strict = n > 1 && whole(as_num(a[1], &e)) == 1;
+        if (e) return verr("#VALUE!");
+        char out[256];
+        int len = 0, one = a[0].t != V_RANGE || !strcasecmp(name, "VALUETOTEXT");
+        if (strict && !one) out[len++] = '{';
+        out[len] = 0;
+        for (int r = 0; r < rows && len < 250; r++)
+            for (int c = 0; c < cols && len < 250; c++) {
+                Val v = a[0];
+                if (v.t == V_RANGE) {
+                    Rng g = rng_stack[(int)v.n];
+                    v = at_of(&g, r, c);
+                }
+                char t[40];
+                const char *show = v.s;
+                if (v.t == V_NUM) snprintf(t, sizeof t, "%.15g", v.n), show = t;
+                if (v.t == V_BOOL) show = v.n ? "TRUE" : "FALSE";
+                if (v.t == V_EMPTY) show = "";
+                const char *mark = strict && v.t == V_STR ? "\"" : "";
+                const char *between = !(r || c) ? "" : !strict ? ", " : c ? "," : ";";
+                len += snprintf(out + len, sizeof out - len, "%s%s%s%s", between, mark, show, mark);
+            }
+        if (strict && !one && len < 255) out[len++] = '}', out[len] = 0;
+        return vstr(out);
+    }
     if (n < 2) return verr("#N/A");
+    if (!strcasecmp(name, "WRAPROWS") || !strcasecmp(name, "WRAPCOLS")) { /* a line folded into a block */
+        int down = !strcasecmp(name, "WRAPCOLS"), count = rows * cols;
+        int wide = whole(as_num(a[1], &e));
+        if (e || (rows != 1 && cols != 1) || wide < 1 || wide > MAXR) return verr("#VALUE!");
+        int lines = (count + wide - 1) / wide, h = down ? wide : lines, w = down ? lines : wide;
+        if (!list_fits(h, w)) return verr("#VALUE!");
+        for (int k = 0; k < lines * wide; k++) {
+            int r = down ? k % wide : k / wide, c = down ? k / wide : k % wide;
+            if (k < count)
+                list_copy(r, c, a[0], rows == 1 ? 0 : k, rows == 1 ? k : 0);
+            else if (n > 2)
+                list_copy(r, c, a[2], 0, 0);
+            else
+                list_err(r, c, "#N/A");
+        }
+        return list_done(h, w);
+    }
+    if (!strcasecmp(name, "EXPAND")) { /* made bigger, the new cells padded */
+        int h = a[1].t == V_EMPTY ? rows : whole(as_num(a[1], &e));
+        int w = n < 3 || a[2].t == V_EMPTY ? cols : whole(as_num(a[2], &e));
+        if (e || h < rows || w < cols || h > MAXR || w > MAXC || !list_fits(h, w)) return verr("#VALUE!");
+        for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+                if (r < rows && c < cols)
+                    list_copy(r, c, a[0], r, c);
+                else if (n > 3)
+                    list_copy(r, c, a[3], 0, 0);
+                else
+                    list_err(r, c, "#N/A");
+        return list_done(h, w);
+    }
     if (!strcasecmp(name, "CHOOSECOLS") || !strcasecmp(name, "CHOOSEROWS")) {
         int bycol = !strcasecmp(name, "CHOOSECOLS"), of = bycol ? cols : rows, pick[16];
         for (int k = 1; k < n; k++) {
@@ -2494,7 +2565,9 @@ static Val call_fn(const char *name, Val *a, int n)
     if (!strcasecmp(name, "FILTER") || !strcasecmp(name, "SORT") || !strcasecmp(name, "UNIQUE"))
         return fn_rows(name, a, n);
     if (!strcasecmp(name, "TAKE") || !strcasecmp(name, "DROP") || !strcasecmp(name, "CHOOSECOLS") ||
-        !strcasecmp(name, "CHOOSEROWS") || !strcasecmp(name, "HSTACK") || !strcasecmp(name, "VSTACK"))
+        !strcasecmp(name, "CHOOSEROWS") || !strcasecmp(name, "HSTACK") || !strcasecmp(name, "VSTACK") ||
+        !strcasecmp(name, "WRAPROWS") || !strcasecmp(name, "WRAPCOLS") || !strcasecmp(name, "EXPAND") ||
+        !strcasecmp(name, "ARRAYTOTEXT") || !strcasecmp(name, "VALUETOTEXT"))
         return fn_shape(name, a, n);
     if (!strcasecmp(name, "TOCOL") || !strcasecmp(name, "TOROW") || !strcasecmp(name, "TEXTSPLIT") ||
         !strcasecmp(name, "SORTBY") || !strcasecmp(name, "FREQUENCY"))
@@ -2707,6 +2780,7 @@ Val cell_value(Sheet *sh, int r, int c)
     if (!x->isf) {
         if (x->type == V_NUM) return vnum(x->num);
         if (x->type == V_STR) return vstr(x->text ? x->text : "");
+        if (x->type == V_ERR) return verr(x->text ? x->text : "#N/A"); /* only lists hold these */
         return v;
     }
     if (fresh(x)) return kept_value(x);

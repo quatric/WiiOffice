@@ -709,9 +709,15 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
             sum += mean == 0 ? i == 0 : exp(i * log(mean) - mean - lgamma(i + 1.0));
         NUMRET(sum);
     }
+    if (IS("ERF.PRECISE") || IS("ERFC.PRECISE")) NUMRET(IS("ERF.PRECISE") ? erf(ARG(0)) : erfc(ARG(0)));
     if (IS("ERF") || IS("ERFC")) {
         WANT(1);
         NUMRET(IS("ERF") ? erf(ARG(0)) : erfc(ARG(0)));
+    }
+    if (IS("GAMMALN.PRECISE")) {
+        double x = ARG(0);
+        if (x <= 0) RET(verr("#NUM!"));
+        NUMRET(lgamma(x));
     }
     if (IS("GAMMA") || IS("GAMMALN")) {
         WANT(1);
