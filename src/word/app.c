@@ -574,7 +574,7 @@ static const HelpRow help_rows[] = {
 
 static u32 lower(u32 c)
 {
-    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+    return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) ? c + 32 : c; /* accented too */
 }
 
 static int find_case, find_whole; /* Find minds capitals, and only takes whole words */

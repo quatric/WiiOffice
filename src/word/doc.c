@@ -1828,8 +1828,7 @@ static int para_cmp(const void *a, const void *b)
     const Para *x = a, *y = b;
     for (int i = 0; i < x->len && i < y->len; i++) {
         u32 p = x->t[i], q = y->t[i];
-        if (p >= 'A' && p <= 'Z') p += 32;
-        if (q >= 'A' && q <= 'Z') q += 32;
+        p = down(p), q = down(q);
         if (p != q) return p < q ? -1 : 1;
     }
     return x->len - y->len;
