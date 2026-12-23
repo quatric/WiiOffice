@@ -184,6 +184,8 @@ enum {
     CMD_FREEZE,
     CMD_AREAMENU,
     CMD_GROUPMENU,
+    CMD_PROTMENU,
+    CMD_PROTECT,
     CMD_GROUP,
     CMD_AREA,
     CMD_SERIES,
@@ -4081,6 +4083,30 @@ static void do_cmd(int cmd, int arg)
         SH()->no_zero = !SH()->no_zero;
         book_touch();
         break;
+    case CMD_PROTMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add(SH()->protect[0] ? "Unprotect sheet" : "Protect sheet", CMD_PROTECT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Unlock these cells", CMD_PROTECT, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Lock these cells", CMD_PROTECT, 2, 0xFFFFFFFF, 0);
+        break;
+    case CMD_PROTECT:
+        if (arg) { /* matters only while the sheet is protected */
+            apply_style(st_flag, arg == 1 ? S_OPEN : -S_OPEN, 0);
+            ui_toast(arg == 1 ? "These cells can be typed in on a protected sheet." : "These cells are locked again.");
+        } else if (!SH()->protect[0]) {
+            ckpt();
+            strcpy(SH()->protect, " sheet=\"1\" objects=\"1\" scenarios=\"1\"");
+            book_touch();
+            ui_toast("Protected. Excel stops edits to locked cells; here you are warned.");
+        } else if (strstr(SH()->protect, "password=") || strstr(SH()->protect, "hashValue=")) {
+            ui_toast("A password protects this sheet. Take it off in Excel.");
+        } else {
+            ckpt();
+            SH()->protect[0] = 0;
+            book_touch();
+            ui_toast("The sheet is no longer protected.");
+        }
+        break;
     case CMD_GROUPMENU: {
         static const char *const what[8] = {"Group rows",         "Ungroup rows",      "Hide row detail",
                                             "Show row detail",    "Group columns",     "Ungroup columns",
@@ -5138,7 +5164,12 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 100, 52, "Collapse Ribbon", 0, 10, 0, 1)) do_cmd(CMD_RIBBON, 0);
+        if (ui_btn(x, y, 100, 25, "Collapse Ribbon", 0, 10, 0, 1)) do_cmd(CMD_RIBBON, 0);
+        if (ui_btn(x, y + 27, 100, 25, "Protect v", 0, 10, SH()->protect[0] != 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_PROTMENU, 0);
+        }
         x += 104;
         ui_group_label(x0, x - x0, "Window");
     }
