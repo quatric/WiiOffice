@@ -4051,6 +4051,9 @@ static void draw_grid(void)
     float sx1 = cell_sx(c1), sy1 = cell_sy(r1), sx2 = cell_sx(c2) + cw(c2), sy2 = cell_sy(r2) + rh(r2);
     if (!row_shown(r1)) sy1 = gy0 - 4000;
     if (!col_shown(c1)) sx1 = gx0 - 4000;
+    /* an end scrolled away stops at the frozen edge, or is off the screen with the start */
+    if (!row_shown(r2)) sy2 = row_shown(r1) ? cell_sy(r2) : gy0 - 4000;
+    if (!col_shown(c2)) sx2 = col_shown(c1) ? cell_sx(c2) : gx0 - 4000;
     if ((r1 != r2 || c1 != c2) && !merge_at(ar, ac)) { /* a merged block is one cell */
         gfx_rect(sx1, sy1, sx2 - sx1, sy2 - sy1, COL(33, 115, 70, 36));
         if (row_shown(ar) && col_shown(ac)) {
