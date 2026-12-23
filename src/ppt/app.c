@@ -14,6 +14,7 @@
 #include <wiiosk.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "filesave.h"
 #include "help.h"
 #include "symbols.h"
 #include "image.h"
@@ -67,6 +68,7 @@ enum {
     CMD_AGENDA,
     CMD_OUTLINEMENU,
     CMD_OUTLINE,
+    CMD_EXPORTOUTLINE,
     CMD_DUPSLIDE,
     CMD_DELSLIDE,
     CMD_SLIDEUP,
@@ -1714,6 +1716,50 @@ static void insert_outline(const char *name)
     want_thumb = 1;
 }
 
+/* titles at the margin and the other text indented under them: what Insert Outline reads back */
+static void export_outline(void)
+{
+    enum { MOST = 64 * 1024 };
+    char *out = malloc(MOST);
+    if (!out) return;
+    int len = 0;
+    for (int i = 0; i < DK.n; i++) {
+        Slide *s = DK.s[i];
+        const Obj *head = NULL;
+        for (int j = 0; j < s->n && !head; j++)
+            if (s->o[j].ph == PH_TITLE) head = &s->o[j];
+        char *title = head ? obj_get_text((Obj *)head) : NULL;
+        for (char *q = title; q && *q; q++)
+            if (*q == '\n' || *q == '\r') *q = ' ';
+        if (title && title[0])
+            len += snprintf(out + len, MOST - len, "%s\n", title);
+        else
+            len += snprintf(out + len, MOST - len, "Slide %d\n", i + 1);
+        free(title);
+        if (len >= MOST) len = MOST - 1;
+        for (int j = 0; j < s->n; j++) {
+            if (&s->o[j] == head || s->o[j].type == OB_TABLE) continue;
+            char *text = obj_get_text(&s->o[j]);
+            for (char *line = text; line && *line;) {
+                char *next = strchr(line, '\n');
+                if (next) *next++ = 0;
+                if (*line) len += snprintf(out + len, MOST - len, "  %s\n", line);
+                if (len >= MOST) len = MOST - 1;
+                line = next;
+            }
+            free(text);
+        }
+    }
+    const char *base = path[0] ? strrchr(path, '/') : NULL;
+    base = base ? base + 1 : "Presentation1";
+    const char *dot = strrchr(base, '.');
+    char to[300];
+    snprintf(to, sizeof to, DOC_DIR "/%.*s outline.txt", (int)(dot ? dot - base : (long)strlen(base)), base);
+    mkdir(DOC_DIR, 0777);
+    ui_toast(file_save(to, out, len) ? "Outline saved in the /WiiPoint folder." : "Could not save the outline.");
+    free(out);
+}
+
 static void do_cmd(int cmd, int arg)
 {
     Obj *o = SO();
@@ -1892,6 +1938,9 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_OUTLINE:
         if (arg >= 0 && arg < 12) insert_outline(outline_names[arg]);
+        break;
+    case CMD_EXPORTOUTLINE:
+        export_outline();
         break;
     case CMD_AGENDA: { /* a second slide listing the titles of the ones that follow the first */
         char list[1024];
@@ -3825,9 +3874,10 @@ static void status_draw(void)
 
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 7, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
+    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Export Outline", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT,  CMD_NEW,           CMD_OPEN,   CMD_SAVE,
+                               CMD_SAVEAS, CMD_EXPORTOUTLINE, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -3836,7 +3886,7 @@ static void backstage_draw(void)
             bs_page = 2;
             return;
         }
-        if (c == CMD_SAVE || c == CMD_SAVEAS) backstage = 0;
+        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTOUTLINE) backstage = 0;
         do_cmd(c, 0);
     }
     float W = gfx_w();
