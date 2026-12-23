@@ -534,6 +534,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Alt+V", "Paste text without formatting"},
+    {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / G / H", "Find, next, replace"},
     {"F4", "Replace this match, find next"},
@@ -1084,9 +1085,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_DATE: {
         char b[48];
         time_t t = time(NULL);
-        strftime(b, sizeof b, "%B %d, %Y", localtime(&t));
+        strftime(b, sizeof b, arg ? "%I:%M %p" : "%B %d, %Y", localtime(&t));
+        const char *from = arg && b[0] == '0' ? b + 1 : b; /* 9:05, not 09:05 */
         ck(0);
-        ed_insert_utf8(b);
+        ed_insert_utf8(from);
         break;
     }
     case CMD_PAGENUM:
@@ -2131,6 +2133,12 @@ static void handle_key(const input_key_event *ev)
             modal_resolve(2); /* Esc: Cancel */
         else if (ev->ch == 'd' || ev->ch == 'D' || ev->ch == 'n' || ev->ch == 'N')
             modal_resolve(1); /* Don't Save */
+        return;
+    }
+    if (!ctrl && (ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) &&
+        (ev->code == 0x07 || ev->code == 0x17)) { /* Alt+Shift+D, T: today's date, the time */
+        do_cmd(CMD_DATE, ev->code == 0x17);
+        want_scroll = 1;
         return;
     }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x19) { /* Ctrl+Alt+V */
