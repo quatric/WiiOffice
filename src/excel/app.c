@@ -636,7 +636,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+D / R", "Fill down, right"},
     {"Alt+=", "AutoSum"},
     {"Ctrl+;", "Today's date"},
-    {"Ctrl+[", "Go to a formula's inputs"},
+    {"Ctrl+[ / ]", "Go to inputs, or a formula using it"},
     {"Alt+Enter, typing", "A new line in the cell"},
     {"Ctrl+Shift+;", "The time"},
     {"Ctrl+'", "Copy the cell above"},
@@ -1017,6 +1017,74 @@ static void goto_precedent(void)
         p++;
     }
     ui_toast("This cell's formula reads no other cells.");
+}
+
+/* does the formula read this cell of the active sheet? own: the formula is on that sheet */
+static int formula_reads(const char *f, int row, int col, int own)
+{
+    int here = own; /* what an address with no sheet name means */
+    for (const char *p = f; *p;) {
+        int r, c, r2, c2, n;
+        if (*p == '"') {
+            for (p++; *p && *p != '"'; p++)
+                ;
+            if (*p) p++;
+            continue;
+        }
+        if ((n = ref_at(p, &r, &c))) {
+            r2 = r, c2 = c;
+            if (p[n] == ':') {
+                int m = ref_at(p + n + 1, &r2, &c2);
+                if (m) n += m + 1;
+            }
+            if (here && row >= (r < r2 ? r : r2) && row <= (r > r2 ? r : r2) && col >= (c < c2 ? c : c2) &&
+                col <= (c > c2 ? c : c2))
+                return 1;
+            p += n;
+            here = own;
+            continue;
+        }
+        const char *name = NULL;
+        int len = 0;
+        if (*p == '\'') {
+            const char *e = strchr(p + 1, '\'');
+            if (!e) break;
+            name = p + 1, len = (int)(e - name), p = e + 1;
+        } else if (isalnum((unsigned char)*p) || *p == '_' || *p == '$') {
+            name = p;
+            while (isalnum((unsigned char)*p) || *p == '_' || *p == '.' || *p == '$')
+                p++;
+            len = (int)(p - name);
+        }
+        if (name && *p == '!') {
+            here = (int)strlen(SH()->name) == len && !strncasecmp(SH()->name, name, len);
+            p++;
+            continue;
+        }
+        here = own;
+        if (!name) p++;
+    }
+    return 0;
+}
+
+/* go to a formula that reads the active cell: this sheet first, then the others */
+static void goto_dependent(void)
+{
+    for (int k = 0; k < B.n; k++) {
+        int i = (B.active + k) % B.n;
+        Sheet *sh = B.s[i];
+        for (int r = 0; r <= sh->maxr && r < MAXR; r++)
+            for (int c = 0; c <= sh->maxc && c < MAXC; c++) {
+                const Cell *x = sh->cells[r][c];
+                if (!x || !x->isf || !x->text || (!k && r == ar && c == ac)) continue;
+                if (!formula_reads(x->text, ar, ac, !k)) continue;
+                select_sheet(i);
+                ar = sr = r, ac = sc = c;
+                want_visible = 1;
+                return;
+            }
+    }
+    ui_toast("No formula reads this cell.");
 }
 
 static void autorecover(void)
@@ -5311,6 +5379,9 @@ static void handle_key(const input_key_event *ev)
             return;
         case '[':
             goto_precedent();
+            return;
+        case ']':
+            goto_dependent();
             return;
         case ';':
             if ((ev->mods & INPUT_MOD_SHIFT))
