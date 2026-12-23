@@ -2831,6 +2831,7 @@ static struct {
     Cell *c;
     int r0, c0, cut;
     const Sheet *from; /* where cut cells were taken from */
+    int book;          /* and in which workbook: a new one can put a sheet at the same address */
 } clip;
 static void clip_free(void)
 {
@@ -2970,6 +2971,7 @@ static void do_copy(int cut)
     clip.valid = 1;
     clip.cut = cut;
     clip.from = sh;
+    clip.book = book_gen;
     if (cut) {
         ckpt();
         for (int r = r1; r <= r2; r++)
@@ -3042,7 +3044,7 @@ static int paste_as_move(void)
     Sheet *sh = NULL; /* where the cells were cut from, if that sheet is still there */
     for (int i = 0; i < B.n; i++)
         if (B.s[i] == clip.from) sh = B.s[i];
-    if (!clip.cut || !sh || ar + clip.nr > MAXR || ac + clip.nc > MAXC) return 0;
+    if (!clip.cut || !sh || clip.book != book_gen || ar + clip.nr > MAXR || ac + clip.nc > MAXC) return 0;
     for (int i = 0; i < clip.nr; i++) /* only if nothing has been typed where they were */
         for (int j = 0; j < clip.nc; j++) {
             const Cell *x = sh->cells[clip.r0 + i][clip.c0 + j];
@@ -3596,7 +3598,7 @@ static void paste_from(int widths)
 {
     const Sheet *from = NULL; /* if the sheet they were copied from is still there */
     for (int i = 0; i < B.n; i++)
-        if (B.s[i] == clip.from) from = B.s[i];
+        if (B.s[i] == clip.from && clip.book == book_gen) from = B.s[i];
     if (!clip.valid || !from) {
         ui_toast("Copy some cells first.");
         return;

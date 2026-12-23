@@ -1877,6 +1877,7 @@ static float px_, py_;
 
 static Obj *clips; /* the objects cut or copied */
 static int nclip;
+static char **clip_urls; /* the web address each goes to, or NULL: another file numbers them differently */
 static void obj_copy_to(Obj *dst, const Obj *so)
 {
     Obj keep = *so;
@@ -3263,13 +3264,20 @@ static void do_cmd(int cmd, int arg)
             cut_text = NULL;
             Obj *held = calloc(CS()->n, sizeof *held);
             if (!held) break;
-            for (int i = 0; i < nclip; i++)
+            for (int i = 0; i < nclip; i++) {
                 obj_free(&clips[i]);
+                if (clip_urls) free(clip_urls[i]);
+            }
             free(clips);
+            free(clip_urls);
+            clip_urls = calloc(CS()->n, sizeof *clip_urls);
             clips = held;
             nclip = 0;
             for (int i = 0; i < CS()->n; i++)
-                if (chosen(i)) obj_copy_to(&clips[nclip++], &CS()->o[i]);
+                if (chosen(i)) {
+                    if (clip_urls && CS()->o[i].link >= LINK_WEB) clip_urls[nclip] = strdup(deck_url(CS()->o[i].link));
+                    obj_copy_to(&clips[nclip++], &CS()->o[i]);
+                }
             ui_toast("Copied.");
         }
         break;
@@ -3281,6 +3289,7 @@ static void do_cmd(int cmd, int arg)
             for (int i = 0; i < nclip; i++) { /* several arrive selected together */
                 int n = CS()->n;
                 clips[i].marked = 0;
+                if (clip_urls && clip_urls[i]) clips[i].link = deck_url_add(clip_urls[i]);
                 add_clone(&clips[i], 20, 20);
                 if (CS()->n > n) CS()->o[n].marked = nclip > 1;
             }
