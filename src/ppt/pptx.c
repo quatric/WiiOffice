@@ -160,6 +160,12 @@ typedef struct {
     int flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
         p_has_text;
     int cx_set;
+    /* groups: how places inside each open one map onto the slide */
+    struct {
+        float sx, sy, tx, ty;
+    } grp[9];
+    int ngrp, in_gpr;
+    float gx, gy, gw, gh, gcx, gcy, gcw, gch;
     float ox, oy, ow, oh;
 } P;
 
@@ -224,6 +230,29 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->in_bg = 1;
         return;
     }
+    if (!strcmp(el, "grpSp")) {
+        if (p->ngrp < 8) {
+            p->grp[p->ngrp + 1] = p->grp[p->ngrp];
+            p->ngrp++;
+        }
+        return;
+    }
+    if (!strcmp(el, "grpSpPr")) {
+        p->in_gpr = 1;
+        p->gx = p->gy = p->gcx = p->gcy = p->gw = p->gh = p->gcw = p->gch = 0;
+        return;
+    }
+    if (p->in_gpr) {
+        int size = !strcmp(el, "ext") || !strcmp(el, "chExt"), child = el[0] == 'c';
+        if (size || !strcmp(el, "off") || !strcmp(el, "chOff")) {
+            const char *x = attr(a, size ? "cx" : "x"), *y = attr(a, size ? "cy" : "y");
+            float *to_x = child ? (size ? &p->gcw : &p->gcx) : size ? &p->gw : &p->gx;
+            float *to_y = child ? (size ? &p->gch : &p->gcy) : size ? &p->gh : &p->gy;
+            if (x) *to_x = emu_pt(x);
+            if (y) *to_y = emu_pt(y);
+        }
+        return;
+    }
     if (!strcmp(el, "cNvPr") && !p->skip && p->sl && p->cur >= 0 && p->cur < p->sl->n && !p->sl->o[p->cur].xid) {
         const char *id = attr(a, "id");
         if (id) p->sl->o[p->cur].xid = (u16)atoi(id);
@@ -265,7 +294,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         else
             p->drop_obj = 1; /* date, footer, slide number */
         o->fill = COLOR_NONE;
-    } else if (!strcmp(el, "spPr") || !strcmp(el, "grpSpPr"))
+    } else if (!strcmp(el, "spPr"))
         p->in_spPr = 1;
     else if (!strcmp(el, "xfrm") && p->in_spPr) {
         const char *v = attr(a, "flipH");
@@ -454,7 +483,7 @@ static void sl_end(void *ud, const char *el0)
         p->in_bg = 0;
     else if (!strcmp(el, "solidFill"))
         p->fctx = 0;
-    else if (!strcmp(el, "spPr") || !strcmp(el, "grpSpPr")) {
+    else if (!strcmp(el, "spPr")) {
         p->in_spPr = 0;
         p->in_ln = 0;
     } else if (!strcmp(el, "ln"))
@@ -475,10 +504,29 @@ static void sl_end(void *ud, const char *el0)
         p->in_r = 0;
     else if (!strcmp(el, "p") && p->in_p)
         p->in_p = 0;
-    else if ((!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) && o) {
+    else if (!strcmp(el, "grpSp")) {
+        if (p->ngrp) p->ngrp--;
+    } else if (!strcmp(el, "grpSpPr")) {
+        p->in_gpr = 0;
+        if (p->ngrp) { /* child space to the group's place, then on through the groups around it */
+            float kx = p->gcw > 0 && p->gw > 0 ? p->gw / p->gcw : 1;
+            float ky = p->gch > 0 && p->gh > 0 ? p->gh / p->gch : 1;
+            float psx = p->grp[p->ngrp - 1].sx, psy = p->grp[p->ngrp - 1].sy;
+            p->grp[p->ngrp].sx = psx * kx;
+            p->grp[p->ngrp].sy = psy * ky;
+            p->grp[p->ngrp].tx = p->grp[p->ngrp - 1].tx + psx * (p->gx - p->gcx * kx);
+            p->grp[p->ngrp].ty = p->grp[p->ngrp - 1].ty + psy * (p->gy - p->gcy * ky);
+        }
+    } else if ((!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) && o) {
         if (p->drop_obj) {
             slide_del_obj(p->sl, p->cur);
         } else {
+            if (p->ngrp && o->w > NOXF / 2 && o->h > NOXF / 2) {
+                o->x = o->x * p->grp[p->ngrp].sx + p->grp[p->ngrp].tx;
+                o->y = o->y * p->grp[p->ngrp].sy + p->grp[p->ngrp].ty;
+                o->w *= p->grp[p->ngrp].sx;
+                o->h *= p->grp[p->ngrp].sy;
+            }
             if (o->type == OB_LINE && p->arrow) o->type = OB_ARROW;
             if (o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC)
                 o->flip = (p->flipH ? 1 : 0) | (p->flipV ? 2 : 0);
@@ -532,6 +580,7 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
     load_rels(z, zn, part, &rl);
     P p;
     memset(&p, 0, sizeof p);
+    p.grp[0].sx = p.grp[0].sy = 1;
     p.sl = out;
     p.z = z;
     p.zn = zn;
