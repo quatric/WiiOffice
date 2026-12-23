@@ -1615,6 +1615,7 @@ static int cell_too_long(int r, int c)
 
 static int fill_r1, fill_r2, fill_c1, fill_c2; /* what was selected when typing began */
 
+static void stamp_today(void);
 static void start_edit(int enter_mode, const char *initial)
 {
     fill_r1 = fill_r2 = ar;
@@ -1625,6 +1626,21 @@ static void start_edit(int enter_mode, const char *initial)
     snprintf(ebuf, sizeof ebuf, "%s", initial);
     ecur = strlen(ebuf);
 }
+/* today's date, put in the cell to stay as it is */
+static void stamp_today(void)
+{
+    char t[32];
+    ckpt();
+    snprintf(t, sizeof t, "%.0f", floor(date_serial_today()));
+    sheet_set_input(SH(), ar, ac, t);
+    CStyle st = style_get(SH()->cells[ar][ac] ? SH()->cells[ar][ac]->style : 0);
+    st.numfmt = NF_DATE;
+    sheet_set_style(SH(), ar, ac, style_intern(st));
+    if (SH()->colw[ac] < 84) SH()->colw[ac] = 84; /* wide enough to read it */
+    sheet_extent(SH());
+    book_touch();
+}
+
 static void move_active(int dr, int dc, int extend)
 {
     const Merge *m = merge_at(ar, ac);
@@ -4318,7 +4334,10 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_GOTO, 0);
             return;
         case ';':
-            do_cmd(CMD_TODAY, 0);
+            if ((ev->mods & INPUT_MOD_SHIFT))
+                do_cmd(CMD_TIME, 0);
+            else
+                stamp_today();
             return;
         case ' ':
             do_cmd(CMD_SELCOL, 0);
