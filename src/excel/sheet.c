@@ -3797,6 +3797,7 @@ int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int d
     }
     sh->nnotes = k;
     SHIFT_LIST(merges, nmerge);
+    SHIFT_LIST(parea, nparea);
     SHIFT_LIST(rules, nrule);
     SHIFT_LIST(lists, nlists);
     int si = 0;
@@ -3883,6 +3884,8 @@ typedef struct {
     int nrule;
     Merge merges[MAXMERGE];
     int nmerge;
+    Merge parea[1];
+    int nparea;
     Note notes[MAXNOTES];
     int nnotes;
     u32 tab;
@@ -3923,6 +3926,8 @@ BookSnap *book_snap(void)
         d->nrule = sh->nrule;
         memcpy(d->merges, sh->merges, sizeof d->merges);
         d->nmerge = sh->nmerge;
+        memcpy(d->parea, sh->parea, sizeof d->parea);
+        d->nparea = sh->nparea;
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
         d->tab = sh->tab;
@@ -3973,6 +3978,8 @@ void book_snap_restore(BookSnap *b)
         sh->nrule = d->nrule;
         memcpy(sh->merges, d->merges, sizeof sh->merges);
         sh->nmerge = d->nmerge;
+        memcpy(sh->parea, d->parea, sizeof sh->parea);
+        sh->nparea = d->nparea;
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;
         sh->tab = d->tab;

@@ -120,6 +120,8 @@ typedef struct {
     int nrule;
     Merge merges[MAXMERGE];
     int nmerge;
+    Merge parea[1]; /* the part that Export PDF prints, when there is one */
+    int nparea;
     Note notes[MAXNOTES];
     int nnotes;
     u32 tab; /* the tab's colour, 0xRRGGBB; 0 for none */

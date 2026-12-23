@@ -153,18 +153,24 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
         if (c > j.lastc) j.lastc = c;
         if (r > j.lastr) j.lastr = r;
     }
+    int firstc = 0, firstr = 0;
+    if (sh->nparea) { /* only what was chosen to be printed */
+        const Merge *m = &sh->parea[0];
+        firstc = m->c1, firstr = m->r1, j.lastc = m->c2, j.lastr = m->r2;
+        j.col0[0] = firstc, j.row0[0] = firstr;
+    }
     float total = 0;
-    for (int c = 0; c <= j.lastc; c++)
+    for (int c = firstc; c <= j.lastc; c++)
         total += col_pt(sh, c);
     int wide = total > 595 - 2 * EDGE;
     j.w = wide ? 842 : 595;
     j.h = wide ? 595 : 842;
     float used = 0;
     j.ncols = j.nrows = 1;
-    for (int c = 0; c <= j.lastc; used += col_pt(sh, c), c++)
+    for (int c = firstc; c <= j.lastc; used += col_pt(sh, c), c++)
         if (used && used + col_pt(sh, c) > j.w - 2 * EDGE && j.ncols < ACROSS) j.col0[j.ncols++] = c, used = 0;
     used = 0;
-    for (int r = 0; r <= j.lastr; used += row_pt(sh, r), r++)
+    for (int r = firstr; r <= j.lastr; used += row_pt(sh, r), r++)
         if (used && used + row_pt(sh, r) > j.h - 2 * EDGE && j.nrows < 512) j.row0[j.nrows++] = r, used = 0;
     for (int k = 0; k < j.ncols * j.nrows && j.nused < 1024; k++)
         if (has_something(&j, k / j.nrows, k % j.nrows)) j.used[j.nused++] = k;

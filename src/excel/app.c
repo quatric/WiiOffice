@@ -177,6 +177,8 @@ enum {
     CMD_LIST,
     CMD_PICK,
     CMD_FREEZE,
+    CMD_AREAMENU,
+    CMD_AREA,
     CMD_SERIES,
     CMD_FLASH,
     CMD_DEDUPE,
@@ -1868,6 +1870,8 @@ static void duplicate_sheet(void)
     memcpy(to->notes, from->notes, sizeof to->notes);
     to->nrule = from->nrule;
     to->nmerge = from->nmerge;
+    memcpy(to->parea, from->parea, sizeof to->parea);
+    to->nparea = from->nparea;
     to->nnotes = from->nnotes;
     memcpy(to->lists, from->lists, sizeof to->lists);
     to->nlists = from->nlists;
@@ -3850,6 +3854,18 @@ static void do_cmd(int cmd, int arg)
         sc = 0;
         ac = MAXC - 1;
         break;
+    case CMD_AREAMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Set to selection", CMD_AREA, 1, 0xFFFFFFFF, 0);
+        if (SH()->nparea) ui_popup_add("Clear print area", CMD_AREA, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_AREA:
+        ckpt();
+        SH()->nparea = arg;
+        if (arg) SH()->parea[0] = (Merge){rmin(), cmin(), rmax(), cmax()};
+        book_touch();
+        ui_toast(arg ? "Export PDF will print this area" : "Export PDF will print the whole sheet");
+        break;
     case CMD_FREEZE:
         if (FR || FC)
             FR = FC = 0;
@@ -4593,6 +4609,11 @@ static void ribbon_draw(void)
         if (ui_btn(x + 92, y, 62, 18, "Formulas", 0, 10, show_formulas, 1)) do_cmd(CMD_FORMULAS, 0);
         if (ui_btn(x, y + 19, 90, 18, "Headings", 0, 10, show_head, 1)) do_cmd(CMD_HEAD, 0);
         if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, FR || FC, 1)) do_cmd(CMD_FREEZE, 0);
+        if (ui_btn(x + 92, y + 19, 62, 18, "Print Area", 0, 10, SH()->nparea, 1)) {
+            px_ = x + 92;
+            py_ = y + 37;
+            do_cmd(CMD_AREAMENU, 0);
+        }
         x += 158;
         ui_group_label(x0, x - x0, "Show");
         ui_vsep(x, y, 62);
@@ -5563,6 +5584,11 @@ static void draw_grid(void)
         float y2 = cell_sy(move_r + fill_r2 - fill_r1) + rh(move_r + fill_r2 - fill_r1);
         gfx_frame(x, y, x2 - x, y2 - y, RGB(120, 120, 120));
         gfx_frame(x + 1, y + 1, x2 - x - 2, y2 - y - 2, RGB(120, 120, 120));
+    }
+    if (SH()->nparea) {
+        const Merge *m = &SH()->parea[0];
+        float x = cell_sx(m->c1), y = cell_sy(m->r1);
+        gfx_frame(x, y, cell_sx(m->c2) + cw(m->c2) - x, cell_sy(m->r2) + rh(m->r2) - y, RGB(110, 110, 110));
     }
     const Note *q = note_at(ar, ac);
     if (q && !editing && row_shown(ar) && col_shown(ac)) draw_note(q->text, gx0, gy0, gw, gh);

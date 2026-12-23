@@ -51,6 +51,8 @@ typedef struct {
         char name[32], ref[64];
     } names[MAXNAMES];
     int nnames, in_name;
+    char area[MAXSHEETS][64]; /* each sheet's print area, as written */
+    int in_area;              /* the sheet being read, plus one */
 } WbInfo;
 
 static void wb_start(void *ud, const char *el, const char **a)
@@ -58,7 +60,10 @@ static void wb_start(void *ud, const char *el, const char **a)
     WbInfo *w = ud;
     if (!strcmp(local(el), "definedName")) {
         const char *nm = attr(a, "name");
-        /* one that belongs to a single sheet (print areas and the like) is left out */
+        /* of those that belong to a single sheet only its print area is kept */
+        const char *own = attr(a, "localSheetId");
+        if (nm && own && !strcmp(nm, "_xlnm.Print_Area") && atoi(own) >= 0 && atoi(own) < MAXSHEETS)
+            w->in_area = atoi(own) + 1;
         if (nm && !attr(a, "localSheetId") && w->nnames < MAXNAMES && strlen(nm) < 32) {
             snprintf(w->names[w->nnames].name, 32, "%s", nm);
             w->in_name = 1;
@@ -79,12 +84,13 @@ static void wb_end(void *ud, const char *el)
 {
     WbInfo *w = ud;
     if (w->in_name && !strcmp(local(el), "definedName")) w->in_name = 0, w->nnames++;
+    if (!strcmp(local(el), "definedName")) w->in_area = 0;
 }
 static void wb_chars(void *ud, const char *t, int n)
 {
     WbInfo *w = ud;
-    if (!w->in_name) return;
-    char *ref = w->names[w->nnames].ref;
+    if (!w->in_name && !w->in_area) return;
+    char *ref = w->in_area ? w->area[w->in_area - 1] : w->names[w->nnames].ref;
     int have = (int)strlen(ref);
     if (have + n < 64) memcpy(ref + have, t, n), ref[have + n] = 0;
 }
@@ -1320,6 +1326,23 @@ int xlsx_load(const char *path)
     free(ss.s);
     for (int i = 0; i < info->nnames; i++)
         load_name(info->names[i].name, info->names[i].ref);
+    for (int i = 0; i < B.n; i++) {
+        const char *bang = strrchr(info->area[i], '!'); /* the first of its areas, when there are several */
+        char *comma = bang ? strchr(info->area[i], ',') : NULL;
+        if (comma) *comma = 0, bang = strrchr(info->area[i], '!');
+        if (!bang) continue;
+        char cells[32];
+        int n = 0, r1, c1, r2, c2;
+        for (const char *p = bang + 1; *p && n < 31; p++)
+            if (*p != '$') cells[n++] = *p;
+        cells[n] = 0;
+        char *colon = strchr(cells, ':');
+        if (colon) *colon++ = 0;
+        if (ref_parse(cells, &r1, &c1) || ref_parse(colon ? colon : cells, &r2, &c2)) continue;
+        if (r1 < 0 || c1 < 0 || r2 < r1 || c2 < c1 || r2 >= MAXR || c2 >= MAXC) continue;
+        B.s[i]->parea[0] = (Merge){r1, c1, r2, c2};
+        B.s[i]->nparea = 1;
+    }
     free(st);
     free(xf2style);
     free(info);
@@ -2144,8 +2167,26 @@ int xlsx_save(const char *path)
         free(rl.b);
     }
     buf_s(&wbx, "</sheets>");
-    if (B.nnames) {
+    int areas = 0;
+    for (int i = 0; i < B.n; i++)
+        areas += B.s[i]->nparea;
+    if (B.nnames || areas) {
         buf_s(&wbx, "<definedNames>");
+        for (int i = 0; i < B.n; i++) {
+            if (!B.s[i]->nparea) continue;
+            const Merge *m = &B.s[i]->parea[0];
+            char sheet[80], c1[8], c2[8];
+            int k = 0;
+            for (const char *p = B.s[i]->name; *p && k < 76; p++) {
+                sheet[k++] = *p;
+                if (*p == '\'') sheet[k++] = '\'';
+            }
+            col_name(m->c1, c1);
+            col_name(m->c2, c2);
+            buf_f(&wbx, "<definedName name=\"_xlnm.Print_Area\" localSheetId=\"%d\">'", i);
+            buf_esc(&wbx, sheet, k);
+            buf_f(&wbx, "'!$%s$%d:$%s$%d</definedName>", c1, m->r1 + 1, c2, m->r2 + 1);
+        }
         for (int i = 0; i < B.nnames; i++) {
             const Name *nm = &B.names[i];
             if (nm->sheet >= B.n) continue;
