@@ -564,6 +564,13 @@ static int rng_sp;
 static Sheet *arrays;
 static int arr_row; /* rows of it that the formulas being worked out hold */
 static int list_made;
+/* the names LET has given: those from let_base up belong to the formula being read, and lists below let_floor are
+   held by them */
+static struct {
+    char name[32];
+    Val v;
+} lets[16];
+static int nlet, let_base, let_floor;
 static Sheet *sheet_at(int i)
 {
     return i == ARRAY_SHEET ? arrays : B.s[i];
@@ -899,6 +906,50 @@ static Val parse_array(Parser *p)
     return verr("#VALUE!");
 }
 
+/* LET(name, value, ..., calculation) */
+static Val parse_let(Parser *p)
+{
+    int kept = nlet, floor = let_floor;
+    Val v = verr("#VALUE!");
+    for (;;) {
+        skip_ws(p);
+        const char *s = p->p, *e = s;
+        while (isalnum((unsigned char)*e) || *e == '_' || *e == '.')
+            e++;
+        const char *after = e;
+        while (*after == ' ')
+            after++;
+        char id[32];
+        int len = (int)(e - s), r, c;
+        if (len > 0 && len < 32) memcpy(id, s, len), id[len] = 0;
+        /* a name is one that is followed by its value and is not a cell or a constant */
+        if (len > 0 && len < 32 && !isdigit((unsigned char)*s) && (*after == ',' || *after == ';') &&
+            ref_parse(id, &r, &c) != 0 && strcasecmp(id, "TRUE") && strcasecmp(id, "FALSE") && nlet < 16) {
+            p->p = after + 1;
+            Val value = parse_cmp(p);
+            skip_ws(p);
+            if (*p->p != ',' && *p->p != ';') break;
+            p->p++;
+            memcpy(lets[nlet].name, id, len + 1);
+            lets[nlet++].v = value;
+            let_floor = arr_row;
+            continue;
+        }
+        if (nlet == kept) break;
+        v = parse_cmp(p);
+        skip_ws(p);
+        if (*p->p != ')') break;
+        p->p++;
+        nlet = kept;
+        let_floor = floor;
+        return v;
+    }
+    nlet = kept;
+    let_floor = floor;
+    p->err = 1;
+    return verr("#VALUE!");
+}
+
 static Val parse_primary_inner(Parser *p)
 {
     skip_ws(p);
@@ -991,8 +1042,14 @@ static Val parse_primary_inner(Parser *p)
         id[n] = 0;
         if (*e == '(') { /* function */
             p->p = e + 1;
+            if (!strcasecmp(id, "LET")) return parse_let(p);
             return parse_args_call(p, id);
         }
+        for (int k = nlet - 1; k >= let_base && *e != ':' && target == p->sh; k--)
+            if (!strcasecmp(lets[k].name, id)) {
+                p->p = e;
+                return lets[k].v;
+            }
         int r1, c1;
         if (ref_parse(id, &r1, &c1) == 0) {
             if (*e == ':') {
@@ -1588,6 +1645,7 @@ static Val op_any(int op, Val a, Val b)
     int base = arr_row;
     if (ga && ga->sheet == ARRAY_SHEET && ga->r1 < base) base = ga->r1;
     if (gb && gb->sheet == ARRAY_SHEET && gb->r1 < base) base = gb->r1;
+    if (base < let_floor) base = let_floor;
     for (int r = 0; base < arr_row && r < rows; r++)
         for (int c = 0; c < cols; c++) {
             Cell *t = arrays->cells[base + r][c];
@@ -2345,15 +2403,18 @@ static Val parse_args_call(Parser *p, const char *name)
 static Val eval_formula(Sheet *sh, const char *f)
 {
     Parser p = {f, sh, 0, 0};
-    int sp = rng_sp, rows = arr_row;
+    int sp = rng_sp, rows = arr_row, outer = let_base, floor = let_floor, named = nlet;
+    let_base = nlet; /* another cell's names are not this one's */
     Val v = parse_cmp(&p);
     skip_ws(&p);
     if (p.err || *p.p) {
         rng_sp = sp;
         arr_row = rows;
+        let_base = outer, let_floor = floor, nlet = named;
         return verr("#ERROR!");
     }
     v = to_scalar(v);
+    let_base = outer, let_floor = floor, nlet = named;
     rng_sp = sp;
     arr_row = rows;
     if (v.t == V_EMPTY) v = vnum(0);

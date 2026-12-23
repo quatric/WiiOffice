@@ -671,7 +671,7 @@ static void plain_names(char *f)
 {
     char *w = f, quote = 0;
     for (const char *r = f; *r;) {
-        if (!quote && (!strncasecmp(r, "_xlfn.", 6) || !strncasecmp(r, "_xlws.", 6))) {
+        if (!quote && (!strncasecmp(r, "_xlfn.", 6) || !strncasecmp(r, "_xlws.", 6) || !strncasecmp(r, "_xlpm.", 6))) {
             r += 6;
             continue;
         }
@@ -1407,6 +1407,43 @@ static void write_chart(Buf *b, Chart *ch)
         "</c:plotArea><c:legend><c:legendPos val=\"r\"/></c:legend><c:plotVisOnly val=\"1\"/></c:chart></c:chartSpace>");
 }
 
+/* the names LET gives in a formula: the files mark each use of one */
+static int let_names(const char *f, char names[16][32])
+{
+    int count = 0;
+    char quote = 0;
+    for (const char *p = f; *p; p++) {
+        if (*p == quote)
+            quote = 0;
+        else if (!quote && (*p == '"' || *p == '\''))
+            quote = *p;
+        if (quote || strncasecmp(p, "LET(", 4) || (p > f && (isalnum((unsigned char)p[-1]) || p[-1] == '_'))) continue;
+        int depth = 0, arg = 0;
+        char in = 0;
+        const char *from = p + 4;
+        for (const char *q = from; *q && depth >= 0; q++) {
+            if (in) {
+                if (*q == in) in = 0;
+                continue;
+            }
+            if (*q == '"' || *q == '\'') in = *q;
+            if (*q == '(' || *q == '{') depth++;
+            if (*q == ')' || *q == '}') depth--;
+            if (depth || (*q != ',' && *q != ';')) continue;
+            if (!(arg++ & 1)) { /* every other argument is a name */
+                while (*from == ' ')
+                    from++;
+                int len = (int)(q - from);
+                while (len > 0 && from[len - 1] == ' ')
+                    len--;
+                if (len > 0 && len < 32 && count < 16) memcpy(names[count], from, len), names[count++][len] = 0;
+            }
+            from = q + 1;
+        }
+    }
+    return count;
+}
+
 /* a formula as the file wants it: the mark goes back on the newer functions */
 static void write_formula(Buf *b, const char *f)
 {
@@ -1534,8 +1571,11 @@ static void write_formula(Buf *b, const char *f)
                                         "TOROW",
                                         "TEXTSPLIT",
                                         "SORTBY",
-                                        "MODE.MULT"};
+                                        "MODE.MULT",
+                                        "LET"};
     char quote = 0;
+    static char names[16][32];
+    int nnames = let_names(f, names);
     const char *done = f;
     for (const char *p = f; *p; p++) {
         if (*p == quote)
@@ -1548,6 +1588,13 @@ static void write_formula(Buf *b, const char *f)
         int len = 1;
         while (isalnum((unsigned char)p[len]) || p[len] == '.')
             len++;
+        for (int i = 0; p[len] != '(' && i < nnames; i++)
+            if ((int)strlen(names[i]) == len && !strncasecmp(p, names[i], len)) {
+                buf_esc(b, done, p - done);
+                buf_s(b, "_xlpm.");
+                done = p;
+                break;
+            }
         if (p[len] != '(') continue;
         for (int i = 0; i < (int)(sizeof newer / sizeof newer[0]); i++)
             if ((int)strlen(newer[i]) == len && !strncasecmp(p, newer[i], len)) {
