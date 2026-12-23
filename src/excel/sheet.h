@@ -197,6 +197,8 @@ void sheet_delete(Sheet *sh, int is_row, int at);
 /* Data > Subtotal: a total row under each run of the same key in column c1, and a grand total; r1 is the headings.
    Returns the number of groups, 0 if there is nothing to total, -1 if the sheet has no room; adds rows when apply */
 int sheet_subtotal(Sheet *sh, int r1, int c1, int r2, int c2, int apply);
+/* the rows Subtotal added within r1..r2: a label ending in "Total" beside a SUBTOTAL; deletes them when apply */
+int sheet_remove_subtotals(Sheet *sh, int r1, int r2, int apply);
 int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply);
 /* typed cells with spare spaces, tidied as TRIM() would when apply is set; returns how many there are */
 int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply);

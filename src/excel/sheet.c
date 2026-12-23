@@ -1836,6 +1836,29 @@ int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply)
     return found;
 }
 
+int sheet_remove_subtotals(Sheet *sh, int r1, int r2, int apply)
+{
+    int found = 0;
+    if (r2 > sh->maxr) r2 = sh->maxr;
+    for (int r = r2; r >= r1; r--) {
+        int sums = 0, label = 0;
+        for (int c = 0; c <= sh->maxc; c++) {
+            const Cell *x = sh->cells[r][c];
+            if (!x) continue;
+            if (x->isf)
+                sums |= x->text && !strncasecmp(x->text, "SUBTOTAL(", 9);
+            else if (x->type == V_STR && x->text) {
+                size_t n = strlen(x->text);
+                label |= n >= 5 && !strcmp(x->text + n - 5, "Total");
+            }
+        }
+        if (!sums || !label) continue;
+        if (apply) sheet_delete(sh, 1, r);
+        found++;
+    }
+    return found;
+}
+
 int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply)
 {
     static char was[2048], now[2048];

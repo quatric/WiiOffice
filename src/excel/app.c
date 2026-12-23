@@ -3369,6 +3369,15 @@ static void do_cmd(int cmd, int arg)
         int one = rmin() == rmax() && cmin() == cmax();
         int r1 = one ? 0 : rmin(), r2 = one ? MAXR - 1 : rmax(), c1 = one ? 0 : cmin(), c2 = one ? MAXC - 1 : cmax();
         static char msg[64];
+        int old = sheet_remove_subtotals(SH(), r1, r2, 0);
+        if (old) { /* a second go takes them away again */
+            ckpt();
+            sheet_remove_subtotals(SH(), r1, r2, 1);
+            book_touch();
+            snprintf(msg, sizeof msg, "Removed %d total row%s.", old, old == 1 ? "" : "s");
+            ui_toast(msg);
+            break;
+        }
         int n = sheet_subtotal(SH(), r1, c1, r2, c2, 0);
         if (n > 0) {
             ckpt();
