@@ -3472,6 +3472,23 @@ static void paste_op(int op)
     book_touch();
 }
 
+static void set_band(char *to, const char *s)
+{
+    if (!strcmp(to, s)) return;
+    ckpt();
+    snprintf(to, sizeof SH()->head, "%s", s);
+    book_touch();
+    ui_toast(s[0] ? "It will be on every PDF page" : "Removed");
+}
+static void on_osk_head(const char *s)
+{
+    set_band(SH()->head, s);
+}
+static void on_osk_foot(const char *s)
+{
+    set_band(SH()->foot, s);
+}
+
 static const char *margins_name(const Sheet *sh)
 {
     const float *m = sh->marg;
@@ -3995,8 +4012,17 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(SH()->head_print ? "Print headings: on" : "Print headings", CMD_AREA, 10, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->centred ? "Centre on page: on" : "Centre on page", CMD_AREA, 11, 0xFFFFFFFF, 0);
         ui_popup_add(margins_name(SH()), CMD_AREA, 12, 0xFFFFFFFF, 0);
+        ui_popup_add("Page header...", CMD_AREA, 13, 0xFFFFFFFF, 0);
+        ui_popup_add("Page footer...", CMD_AREA, 14, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
+        if (arg >= 13) { /* typed; nothing changes until it comes back */
+            ui_osk(arg == 13 ? "Page header (&P page, &N pages, &A sheet, &D date)"
+                             : "Page footer (&P page, &N pages, &A sheet, &D date)",
+                   arg == 13 ? SH()->head : SH()->foot, 0, sizeof SH()->head - 1,
+                   arg == 13 ? on_osk_head : on_osk_foot);
+            break;
+        }
         ckpt();
         if (arg == 12) { /* usual, then narrow, then wide */
             static const float narrow[4] = {0.25f, 0.25f, 0.75f, 0.75f}, wide[4] = {1, 1, 1, 1};
