@@ -149,6 +149,7 @@ typedef struct {
     float marg[4];                 /* page margins in inches: left, right, top, bottom; all 0 is the usual */
     char head[256], foot[256];     /* what a file puts over and under its pages, with its & codes */
     u8 rbreak[MAXR], cbreak[MAXC]; /* 1 where a printed page is made to start */
+    u16 zoompct;                   /* how large the sheet is shown, 0 being 100 */
     s16 cur_r, cur_c;              /* the cell the cursor was in, as a file has it */
     u16 pscale;                    /* printed size as a percentage, 0 being full size; unused while fit is on */
     u8 rlevel[MAXR], clevel[MAXC]; /* how deeply a row or column is grouped, 0 to 7 */

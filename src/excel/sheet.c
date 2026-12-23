@@ -4003,6 +4003,7 @@ typedef struct {
     u8 rbreak[MAXR], cbreak[MAXC];
     u8 rlevel[MAXR], clevel[MAXC];
     u16 pscale;
+    u16 zoompct;
     u8 paper;
     Merge afilter[1];
     int nafilter;
@@ -4057,6 +4058,7 @@ BookSnap *book_snap(void)
         d->tcol = sh->tcol, d->ntcols = sh->ntcols;
         d->turned = sh->turned, d->fit = sh->fit, d->grid_print = sh->grid_print;
         d->pscale = sh->pscale;
+        d->zoompct = sh->zoompct;
         d->note_print = sh->note_print;
         d->head_print = sh->head_print;
         d->centred = sh->centred;
@@ -4131,6 +4133,7 @@ void book_snap_restore(BookSnap *b)
         sh->tcol = d->tcol, sh->ntcols = d->ntcols;
         sh->turned = d->turned, sh->fit = d->fit, sh->grid_print = d->grid_print;
         sh->pscale = d->pscale;
+        sh->zoompct = d->zoompct;
         sh->note_print = d->note_print;
         sh->head_print = d->head_print;
         sh->centred = d->centred;

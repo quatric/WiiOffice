@@ -745,6 +745,9 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *grid = attr(a, "showGridLines"), *head = attr(a, "showRowColHeaders");
         x->sh->no_grid = grid && (grid[0] == '0' || grid[0] == 'f');
         x->sh->no_head = head && (head[0] == '0' || head[0] == 'f');
+        const char *size = attr(a, "zoomScale");
+        int pct = size ? atoi(size) : 0;
+        x->sh->zoompct = pct >= 10 && pct <= 400 && pct != 100 ? pct : 0;
         const char *zeros = attr(a, "showZeros");
         x->sh->no_zero = zeros && (zeros[0] == '0' || zeros[0] == 'f');
     } else if (!strcmp(l, "selection")) {
@@ -2065,6 +2068,7 @@ int xlsx_save(const char *path)
         if (sh->no_grid) buf_s(&sx, " showGridLines=\"0\"");
         if (sh->no_head) buf_s(&sx, " showRowColHeaders=\"0\"");
         if (sh->no_zero) buf_s(&sx, " showZeros=\"0\"");
+        if (sh->zoompct) buf_f(&sx, " zoomScale=\"%d\" zoomScaleNormal=\"%d\"", sh->zoompct, sh->zoompct);
         buf_s(&sx, " workbookViewId=\"0\">");
         if (sh->frozen_r || sh->frozen_c) {
             char corner[16];

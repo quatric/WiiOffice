@@ -527,6 +527,7 @@ static int save_to(const char *p)
     return ok;
 }
 static void ensure_visible(void);
+static void sheet_zoom(void);
 
 static int load_from(const char *p)
 {
@@ -546,6 +547,7 @@ static int load_from(const char *p)
         }
         ar = sr = sview[B.active].ar, ac = sc = sview[B.active].ac;
         top_row = sview[B.active].top, left_col = sview[B.active].left;
+        sheet_zoom();
         ensure_visible();
         for (int i = 0; i < nu; i++)
             book_snap_free(ustack[i]);
@@ -2010,6 +2012,7 @@ static void duplicate_sheet(void)
     to->tcol = from->tcol, to->ntcols = from->ntcols;
     to->turned = from->turned, to->fit = from->fit, to->grid_print = from->grid_print;
     to->pscale = from->pscale;
+    to->zoompct = from->zoompct;
     to->note_print = from->note_print;
     to->head_print = from->head_print;
     to->centred = from->centred;
@@ -3447,7 +3450,16 @@ static void clear_what(int what)
 static void set_zoom(float z)
 {
     zoom = z < 0.5f ? 0.5f : z > 2.5f ? 2.5f : z;
+    int pct = (int)(zoom * 100 + 0.5f);
+    SH()->zoompct = pct == 100 ? 0 : pct; /* kept with the next save, but not a change worth asking about */
     want_visible = 1;
+}
+
+/* the sheet in front is shown at its own size */
+static void sheet_zoom(void)
+{
+    int pct = SH()->zoompct ? SH()->zoompct : 100;
+    zoom = pct < 50 ? 0.5f : pct > 250 ? 2.5f : pct / 100.0f;
 }
 
 static const u32 palette[8] = {0xFFFF00, 0x92D050, 0x00B0F0, 0xFFC000, 0xFF0000, 0xD9D9D9, 0x8EA9DB, 0xF4B084};
@@ -7347,6 +7359,7 @@ int main(int argc, char **argv)
             const Merge *m = merge_at(ar, ac);
             if (m) ar = m->r1, ac = m->c1, sr = m->r2, sc = m->c2;
         }
+        sheet_zoom(); /* after switching, undo or a new book */
         if (top_row < FR) top_row = FR;
         if (left_col < FC) left_col = FC;
         if (want_visible) {
