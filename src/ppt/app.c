@@ -1276,8 +1276,28 @@ static void auto_fix(void)
         memcpy(ns + start, fixed, m);
         p->s = ns;
         eidx += m - (end - start);
+        break;
+    }
+    /* a capital at the start of a sentence */
+    int at = start;
+    while (at > 0 && p->s[at - 1] == ' ')
+        at--;
+    if ((!at || strchr("\t\n.!?", p->s[at - 1])) && p->s[eidx - 1] != '(' && p->s[start] >= 'a' && p->s[start] <= 'z')
+        p->s[start] -= 32;
+}
+
+/* a typed quote, curled to open or to close by what is before it */
+static void ins_typed(char c)
+{
+    if (!autocorrect || (c != '"' && c != '\'')) {
+        char s[2] = {c, 0};
+        ins_str(s);
         return;
     }
+    erase_marked();
+    const char *before = epara()->s;
+    int open = !eidx || strchr(" \t\n([{", before[eidx - 1]) != NULL;
+    ins_str(c == '"' ? (open ? "\xe2\x80\x9c" : "\xe2\x80\x9d") : (open ? "\xe2\x80\x98" : "\xe2\x80\x99"));
 }
 
 static void split_para(void)
@@ -1455,8 +1475,7 @@ static void edit_key(const input_key_event *ev)
         return;
     }
     if (ev->ch >= 32 && ev->ch < 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI))) {
-        char s[2] = {ev->ch, 0};
-        ins_str(s);
+        ins_typed(ev->ch);
         if (autocorrect && strchr(" .,!?:;", ev->ch)) auto_fix();
     }
 }
