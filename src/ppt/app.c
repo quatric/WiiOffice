@@ -735,6 +735,29 @@ static int chosen(int i)
     return i == sel || (grouped() && CS()->o[i].marked);
 }
 
+/* line the selected objects up with each other: left, centre, right, top, middle or bottom */
+static void line_up(int how)
+{
+    int down = how >= 3;
+    float low = 1e9f, high = -1e9f; /* the edges of everything selected */
+    for (int i = 0; i < CS()->n; i++) {
+        const Obj *o = &CS()->o[i];
+        if (!chosen(i)) continue;
+        float a = down ? o->y : o->x, b = a + (down ? o->h : o->w);
+        low = fminf(low, fminf(a, b));
+        high = fmaxf(high, fmaxf(a, b));
+    }
+    for (int i = 0; i < CS()->n; i++) {
+        Obj *o = &CS()->o[i];
+        if (!chosen(i)) continue;
+        float *at = down ? &o->y : &o->x, size = down ? o->h : o->w;
+        float start = fminf(*at, *at + size), length = fabsf(size);
+        int place = how % 3;
+        float to = place == 0 ? low : place == 1 ? (low + high - length) / 2 : high - length;
+        *at += to - start;
+    }
+}
+
 static void group_clear(void)
 {
     for (int i = 0; DK.n && i < CS()->n; i++)
@@ -1607,7 +1630,9 @@ static void do_cmd(int cmd, int arg)
         if (o) {
             ckpt();
             o = SO();
-            if (arg < 3)
+            if (grouped())
+                line_up(arg);
+            else if (arg < 3)
                 o->x = arg == 0 ? 0 : arg == 1 ? (DK.w - o->w) / 2 : DK.w - o->w;
             else
                 o->y = arg == 3 ? 0 : arg == 4 ? (DK.h - o->h) / 2 : DK.h - o->h;
@@ -1621,10 +1646,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_CENTERV:
         if (o) {
             ckpt();
+            float was_x = o->x, was_y = o->y;
             if (cmd == CMD_CENTERH)
                 o->x = (DK.w - o->w) / 2;
             else
                 o->y = (DK.h - o->h) / 2;
+            group_move(o->x - was_x, o->y - was_y); /* a selection keeps its shape */
             deck_modified = 1;
         }
         break;
