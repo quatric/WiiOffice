@@ -117,6 +117,7 @@ enum {
     CMD_ABOUT,
     CMD_EXIT,
     CMD_PAGEBREAK,
+    CMD_BLANKPAGE,
     CMD_COVER,
     CMD_TXTMENU,
     CMD_TXTFILE,
@@ -1123,6 +1124,17 @@ static void do_cmd(int cmd, int arg)
     case CMD_EXIT:
         request(A_EXIT, 0);
         break;
+    case CMD_BLANKPAGE: /* an empty page here: the text after the cursor starts the page beyond it */
+        if (D.p[caret.p].tbl) {
+            set_toast("Put the cursor outside the table first.");
+            break;
+        }
+        ck(0);
+        ed_pagebreak();
+        ed_pagebreak();
+        caret = anchor = (Pos){caret.p - 1, 0}; /* on the empty page, ready to type */
+        want_scroll = 1;
+        break;
     case CMD_PAGEBREAK:
         ck(0);
         ed_pagebreak();
@@ -1502,6 +1514,8 @@ static void ribbon_draw(void)
         icon_pagebreak(x + 21, y + 4);
         gfx_text(0, 11, "Page Break", text_cx(0, 11, "Page Break", x, 72), y + 54, C_TEXT);
         x += 76;
+        if (btn(x, y, 40, 56, "Blank", 0, 11, 0, 1)) do_cmd(CMD_BLANKPAGE, 0);
+        x += 42;
         group_label(x0, x - x0, "Pages");
         vsep(x, y, 62);
         x += 6;
@@ -1548,13 +1562,13 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHADEMENU, 0);
         }
         if (btn(x + 364, y, 60, 56, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
-        if (btn(x + 426, y, 48, 56, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
-        if (btn(x + 476, y, 54, 56, "Text File", 0, 11, 0, 1)) {
+        if (btn(x + 426, y, 54, 25, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
+        if (btn(x + 426, y + 27, 54, 25, "Text File", 0, 11, 0, 1)) {
             do_cmd(CMD_TXTMENU, 0);
-            px_ = x + 440;
+            px_ = x + 426;
             py_ = TITLE_H + TAB_H + 2;
         }
-        x += 534;
+        x += 484;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
