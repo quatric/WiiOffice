@@ -170,6 +170,10 @@ typedef struct {
     float ox, oy, ow, oh;
 } P;
 
+#define MAXFRAMES 32
+static int frame_at[MAXFRAMES], frame_grp[MAXFRAMES],
+    nframes; /* how many objects stood below each graphic frame of the slide */
+
 static Obj *cur(P *p)
 {
     return p->cur >= 0 && p->cur < p->sl->n ? &p->sl->o[p->cur] : NULL;
@@ -225,6 +229,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
     if (!strcmp(el, "graphicFrame")) {
         p->skip = 1;
         deck_dropped++;
+        if (nframes < MAXFRAMES) {
+            frame_grp[nframes] = p->ngrp ? p->groups : 0;
+            frame_at[nframes++] = p->sl ? p->sl->n : 0;
+        }
         return;
     }
     if (!strcmp(el, "bg")) {
@@ -594,6 +602,7 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
     p.part = part;
     p.nopics = nopics;
     p.cur = -1;
+    nframes = 0;
     int ok = parse_xml(x, n, sl_start, sl_end, sl_chars, &p);
     free(x);
     rels_free(&rl);
@@ -705,11 +714,46 @@ static long num_after(const char *at, const char *end, const char *key)
     return v ? atol(v + strlen(key)) : 0;
 }
 
+/* One cell, read as any text is; several paragraphs become lines of one, in the first one's format. */
+static void read_cell(Obj *table, const char *tc, long n)
+{
+    Slide tmp;
+    memset(&tmp, 0, sizeof tmp);
+    P p;
+    memset(&p, 0, sizeof p);
+    p.grp[0].sx = p.grp[0].sy = 1;
+    p.sl = &tmp;
+    p.cur = 0;
+    Obj *c = slide_add(&tmp, OB_TEXT, 0, 0, 0, 0);
+    if (c && tc) parse_xml((const u8 *)tc, n, sl_start, sl_end, sl_chars, &p);
+    SPara *cell = obj_add_para(table, "");
+    if (cell && c && c->np) {
+        free(cell->s);
+        *cell = c->p[0];
+        c->p[0].s = NULL;
+        for (int i = 1; i < c->np; i++) {
+            const char *more = c->p[i].s ? c->p[i].s : "";
+            size_t have = cell->s ? strlen(cell->s) : 0;
+            char *joined = realloc(cell->s, have + strlen(more) + 2);
+            if (!joined) break;
+            joined[have] = '\n';
+            strcpy(joined + have + 1, more);
+            cell->s = joined;
+        }
+        size_t len = cell->s ? strlen(cell->s) : 0;
+        while (len && cell->s[len - 1] == '\n')
+            cell->s[--len] = 0;
+    }
+    if (c) obj_free(c);
+    free(tmp.o);
+}
+
 /* tables are read from the text of the part: the element parser skips graphic frames */
 static void read_tables(Slide *s, const char *sx, long n)
 {
     const char *end = sx + n, *g = sx;
-    while ((g = find_in(g, end, "<p:graphicFrame"))) {
+    int frame = 0, placed = 0; /* frames passed, and tables already put back among the shapes */
+    for (; (g = find_in(g, end, "<p:graphicFrame")); frame++) {
         const char *stop = find_in(g, end, "</p:graphicFrame>");
         if (!stop) return;
         const char *tbl = find_in(g, stop, "<a:tbl>");
@@ -734,38 +778,25 @@ static void read_tables(Slide *s, const char *sx, long n)
         if (!o) return;
         o->rows = rows;
         o->cols = cols;
+        if (frame < nframes) o->grp = (u16)frame_grp[frame];
         o->xid = (u16)num_after(g, tbl, "<p:cNvPr id=\"");
         const char *c = tbl;
         for (int i = 0; i < rows * cols; i++) {
-            char text[200];
-            int len = 0;
             const char *tc = c ? find_in(c, stop, "<a:tc") : NULL;
+            while (tc && tc[5] != '>' && tc[5] != ' ') /* not <a:tcPr> or <a:tcW> */
+                tc = find_in(tc + 5, stop, "<a:tc");
             const char *te = tc ? find_in(tc, stop, "</a:tc>") : NULL;
-            for (const char *q = tc; te && q < te && len < (int)sizeof text - 1;) {
-                if (!strncmp(q, "<a:t>", 5)) {
-                    for (q += 5; q < te && *q != '<' && len < (int)sizeof text - 1;) {
-                        if (!strncmp(q, "&amp;", 5))
-                            text[len++] = '&', q += 5;
-                        else if (!strncmp(q, "&lt;", 4))
-                            text[len++] = '<', q += 4;
-                        else if (!strncmp(q, "&gt;", 4))
-                            text[len++] = '>', q += 4;
-                        else
-                            text[len++] = *q++;
-                    }
-                } else if (!strncmp(q, "</a:p>", 6))
-                    text[len++] = '\n', q += 6;
-                else
-                    q++;
-            }
-            while (len && text[len - 1] == '\n')
-                len--;
-            text[len] = 0;
-            SPara *p = obj_add_para(o, text);
-            if (p) p->size2 = tc && te && num_after(tc, te, " sz=\"") ? num_after(tc, te, " sz=\"") / 50 : 36;
+            read_cell(o, te ? tc : NULL, te ? te + 7 - tc : 0);
             c = te;
         }
         if (deck_dropped) deck_dropped--;
+        if (frame < nframes && frame_at[frame] + placed < s->n - 1) { /* it was added on top: move it down */
+            int to = frame_at[frame] + placed;
+            Obj moved = s->o[s->n - 1];
+            memmove(&s->o[to + 1], &s->o[to], (s->n - 1 - to) * sizeof(Obj));
+            s->o[to] = moved;
+        }
+        placed++;
         g = stop;
     }
 }
@@ -1077,6 +1108,54 @@ static void put_xfrm(Buf *b, const Obj *o)
           (long)(h * EMU));
 }
 
+static void put_para(Buf *b, const SPara *p)
+{
+    buf_f(b, "<a:p><a:pPr algn=\"%s\"", p->align == AL_C ? "ctr" : p->align == AL_R ? "r" : "l");
+    char gap[72] = "";
+    if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
+    if (p->bullet == 2)
+        buf_f(b,
+              " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum "
+              "type=\"arabicPeriod\"/></a:pPr>",
+              gap);
+    else if (p->bullet)
+        buf_f(
+            b,
+            " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",
+            gap);
+    else
+        buf_f(b, " marL=\"0\" indent=\"0\">%s<a:buNone/></a:pPr>", gap);
+    const char *s = p->s;
+    int len = strlen(s);
+    char attrs[160];
+    snprintf(attrs, sizeof attrs, "lang=\"en-US\" sz=\"%d\"%s%s%s dirty=\"0\"", p->size2 * 50,
+             p->flags & F_B ? " b=\"1\"" : "", p->flags & F_I ? " i=\"1\"" : "", p->flags & F_U ? " u=\"sng\"" : "");
+    if (p->flags & F_S) strncat(attrs, " strike=\"sngStrike\"", sizeof attrs - 1 - strlen(attrs));
+    if (!len) {
+        buf_f(b, "<a:endParaRPr %s>", attrs);
+        put_fill(b, p->color);
+        buf_f(b, "<a:latin typeface=\"%s\"/></a:endParaRPr></a:p>", font_name(p->font));
+        return;
+    }
+    int st = 0;
+    for (int k = 0; k <= len; k++) {
+        if (k == len || s[k] == '\n') {
+            if (k > st || k == len) {
+                buf_f(b, "<a:r><a:rPr %s>", attrs);
+                put_fill(b, p->color);
+                buf_f(b, "<a:latin typeface=\"%s\"/></a:rPr><a:t>", font_name(p->font));
+                buf_esc(b, s + st, k - st);
+                buf_s(b, "</a:t></a:r>");
+            }
+            if (k < len) {
+                buf_f(b, "<a:br><a:rPr %s/></a:br>", attrs);
+            }
+            st = k + 1;
+        }
+    }
+    buf_s(b, "</a:p>");
+}
+
 static void put_text(Buf *b, const Obj *o)
 {
     buf_f(
@@ -1086,54 +1165,8 @@ static void put_text(Buf *b, const Obj *o)
         : o->valign == VA_BOT ? "b"
                               : "t");
     if (!o->np) buf_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
-    for (int i = 0; i < o->np; i++) {
-        const SPara *p = &o->p[i];
-        buf_f(b, "<a:p><a:pPr algn=\"%s\"", p->align == AL_C ? "ctr" : p->align == AL_R ? "r" : "l");
-        char gap[72] = "";
-        if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
-        if (p->bullet == 2)
-            buf_f(b,
-                  " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum "
-                  "type=\"arabicPeriod\"/></a:pPr>",
-                  gap);
-        else if (p->bullet)
-            buf_f(
-                b,
-                " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",
-                gap);
-        else
-            buf_f(b, " marL=\"0\" indent=\"0\">%s<a:buNone/></a:pPr>", gap);
-        const char *s = p->s;
-        int len = strlen(s);
-        char attrs[160];
-        snprintf(attrs, sizeof attrs, "lang=\"en-US\" sz=\"%d\"%s%s%s dirty=\"0\"", p->size2 * 50,
-                 p->flags & F_B ? " b=\"1\"" : "", p->flags & F_I ? " i=\"1\"" : "",
-                 p->flags & F_U ? " u=\"sng\"" : "");
-        if (p->flags & F_S) strncat(attrs, " strike=\"sngStrike\"", sizeof attrs - 1 - strlen(attrs));
-        if (!len) {
-            buf_f(b, "<a:endParaRPr %s>", attrs);
-            put_fill(b, p->color);
-            buf_f(b, "<a:latin typeface=\"%s\"/></a:endParaRPr></a:p>", font_name(p->font));
-            continue;
-        }
-        int st = 0;
-        for (int k = 0; k <= len; k++) {
-            if (k == len || s[k] == '\n') {
-                if (k > st || k == len) {
-                    buf_f(b, "<a:r><a:rPr %s>", attrs);
-                    put_fill(b, p->color);
-                    buf_f(b, "<a:latin typeface=\"%s\"/></a:rPr><a:t>", font_name(p->font));
-                    buf_esc(b, s + st, k - st);
-                    buf_s(b, "</a:t></a:r>");
-                }
-                if (k < len) {
-                    buf_f(b, "<a:br><a:rPr %s/></a:br>", attrs);
-                }
-                st = k + 1;
-            }
-        }
-        buf_s(b, "</a:p>");
-    }
+    for (int i = 0; i < o->np; i++)
+        put_para(b, &o->p[i]);
     buf_s(b, "</p:txBody>");
 }
 
@@ -1163,19 +1196,11 @@ static void put_table(Buf *b, const Obj *o, int id)
         buf_f(b, "<a:tr h=\"%ld\">", rh);
         for (int c = 0; c < o->cols; c++) {
             int i = r * o->cols + c;
-            int sz = i < o->np ? o->p[i].size2 * 50 : 1800;
             buf_s(b, "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>");
-            for (const char *t = i < o->np ? o->p[i].s : ""; t;) {
-                const char *e = strchr(t, '\n');
-                int n = e ? (int)(e - t) : (int)strlen(t);
-                buf_f(b, "<a:p><a:r><a:rPr lang=\"en-US\" sz=\"%d\"/><a:t>", sz);
-                for (int k = 0; k < n; k++) {
-                    char one[2] = {t[k], 0};
-                    buf_s(b, t[k] == '&' ? "&amp;" : t[k] == '<' ? "&lt;" : t[k] == '>' ? "&gt;" : one);
-                }
-                buf_s(b, "</a:t></a:r></a:p>");
-                t = e ? e + 1 : NULL;
-            }
+            if (i < o->np)
+                put_para(b, &o->p[i]);
+            else
+                buf_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
             buf_s(b, "</a:txBody><a:tcPr/></a:tc>");
         }
         buf_s(b, "</a:tr>");
