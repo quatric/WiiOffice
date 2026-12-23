@@ -786,7 +786,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
     if (IS("REPT")) {
         WANT(2);
         arg_text(a[0], t, sizeof t);
-        int k = IARG(1), len = 0;
+        int k = t[0] ? IARG(1) : 0, len = 0; /* nothing repeated any number of times is nothing */
         o[0] = 0;
         for (int i = 0; i < k && len + (int)strlen(t) < (int)sizeof o - 1; i++)
             len += snprintf(o + len, sizeof o - len, "%s", t);
