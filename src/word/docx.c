@@ -989,6 +989,14 @@ int docx_load(const char *path)
                 u8 *ft = zip_extract(z, zn, "word/footer1.xml", &fn);
                 if (ft) {
                     if (strstr((char *)ft, "PAGE")) PG.pagenum = 1;
+                    char *count = strstr((char *)ft, "NUMPAGES");
+                    if (count) { /* "Page 3 of 7": the whole line is the number, none of it the footer's words */
+                        PG.pagenum = 2;
+                        char *from = count, *to = strstr(count, "</w:p>");
+                        while (from > (char *)ft && strncmp(from, "<w:p>", 5) && strncmp(from, "<w:p ", 5))
+                            from--;
+                        if (to) memset(from, ' ', to + 6 - from);
+                    }
                     /* a field's last result is not the footer's own words */
                     for (char *c = strstr((char *)ft, "<w:fldSimple"); c; c = strstr(c, "<w:fldSimple")) {
                         char *e = strstr(c, "</w:fldSimple>");
@@ -1338,7 +1346,12 @@ int docx_save(const char *path)
         buf_esc(&ftr, PG.footer, strlen(PG.footer));
         buf_s(&ftr, "</w:t></w:r></w:p>");
     }
-    if (PG.pagenum)
+    if (PG.pagenum == 2)
+        buf_s(&ftr, "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Page </w:t></w:r>"
+                    "<w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"
+                    "<w:r><w:t xml:space=\"preserve\"> of </w:t></w:r>"
+                    "<w:fldSimple w:instr=\" NUMPAGES \"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>");
+    else if (PG.pagenum)
         buf_s(&ftr,
               "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r>"
               "</w:fldSimple></w:p>");

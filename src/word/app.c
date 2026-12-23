@@ -1230,7 +1230,8 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_PAGENUM:
-        ed_set_pagenum(!PG.pagenum);
+        ed_set_pagenum((PG.pagenum + 1) % 3); /* none, "3", "Page 3 of 7" */
+        set_toast(PG.pagenum == 1 ? "Page numbers on." : PG.pagenum == 2 ? "Page X of Y." : "Page numbers off.");
         break;
     case CMD_MARGIN:
         ck(0);
@@ -2002,8 +2003,11 @@ static void doc_draw(void)
                      top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom, RGB(89, 89, 89));
         }
         if (PG.pagenum) {
-            char num[8];
-            snprintf(num, sizeof num, "%d", k + 1);
+            char num[32];
+            if (PG.pagenum == 2)
+                snprintf(num, sizeof num, "Page %d of %d", k + 1, doc_pages);
+            else
+                snprintf(num, sizeof num, "%d", k + 1);
             gfx_text(0, (int)(11 * zoom + 0.5f), num,
                      pl + PG.w * zoom / 2 - gfx_text_w(0, (int)(11 * zoom + 0.5f), num) / 2, top + (PG.h - 30) * zoom,
                      RGB(89, 89, 89));
