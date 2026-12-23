@@ -1098,6 +1098,122 @@ static Val op_one(int op, Val a, Val b)
     return isnan(r) || isinf(r) ? verr("#NUM!") : vnum(r);
 }
 
+/* room for a list of this shape, after the ones the formula already holds; cells are filled by list_put */
+static int list_fits(int rows, int cols)
+{
+    if (!arrays) arrays = calloc(1, sizeof *arrays);
+    return arrays && rows > 0 && cols > 0 && cols <= MAXC && arr_row + rows <= MAXR;
+}
+
+static void list_put(int r, int c, double v, const char *text)
+{
+    Cell *o = sheet_cell(arrays, arr_row + r, c, 1);
+    if (!o) return;
+    free(o->text);
+    o->text = text ? strdup(text) : NULL;
+    o->type = text ? V_STR : V_NUM;
+    o->num = v;
+}
+
+static Val list_done(int rows, int cols)
+{
+    if (rng_sp >= 64) rng_sp = 0;
+    rng_stack[rng_sp] = (Rng){ARRAY_SHEET, arr_row, 0, arr_row + rows - 1, cols - 1};
+    arr_row += rows;
+    Val v;
+    memset(&v, 0, sizeof v);
+    v.t = V_RANGE;
+    v.n = rng_sp++;
+    return v;
+}
+
+/* TRANSPOSE, MMULT, MINVERSE, MUNIT and SEQUENCE: functions whose answer is a list for another to read */
+static Val fn_matrix(const char *name, Val *a, int n)
+{
+    int e = 0;
+    if (!strcasecmp(name, "MUNIT") || !strcasecmp(name, "SEQUENCE")) {
+        int unit = !strcasecmp(name, "MUNIT");
+        if (n < 1) return verr("#N/A");
+        int rows = whole(as_num(a[0], &e)), cols = unit ? rows : n > 1 ? whole(as_num(a[1], &e)) : 1;
+        double start = !unit && n > 2 ? as_num(a[2], &e) : 1, step = !unit && n > 3 ? as_num(a[3], &e) : 1;
+        if (e || !list_fits(rows, cols)) return verr("#VALUE!");
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+                list_put(r, c, unit ? r == c : start + step * ((double)r * cols + c), NULL);
+        return list_done(rows, cols);
+    }
+    int two = !strcasecmp(name, "MMULT");
+    if (n < 1 + two) return verr("#N/A");
+    Rng g[2];
+    for (int k = 0; k <= two; k++) {
+        if (a[k].t != V_RANGE) return verr("#VALUE!");
+        g[k] = rng_stack[(int)a[k].n];
+    }
+    int rows = g[0].r2 - g[0].r1 + 1, cols = g[0].c2 - g[0].c1 + 1;
+    if (!strcasecmp(name, "TRANSPOSE")) {
+        if (!list_fits(cols, rows)) return verr("#VALUE!");
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++) {
+                Val v = cell_val_in(sheet_at(g[0].sheet), g[0].r1 + r, g[0].c1 + c);
+                if (v.t == V_ERR) return v;
+                list_put(c, r, v.n, v.t == V_STR ? v.s : NULL);
+            }
+        return list_done(cols, rows);
+    }
+    static double m[2][MAXC][MAXC * 2];
+    int br = two ? g[1].r2 - g[1].r1 + 1 : rows, bc = two ? g[1].c2 - g[1].c1 + 1 : cols;
+    if (rows > MAXC || cols > MAXC || br > MAXC || bc > MAXC || (two ? cols != br : rows != cols))
+        return verr("#VALUE!");
+    for (int k = 0; k <= two; k++)
+        for (int r = 0; r < (k ? br : rows); r++)
+            for (int c = 0; c < (k ? bc : cols); c++) {
+                Val v = cell_val_in(sheet_at(g[k].sheet), g[k].r1 + r, g[k].c1 + c);
+                if (v.t == V_ERR) return v;
+                if (v.t != V_NUM) return verr("#VALUE!");
+                m[k][r][c] = v.n;
+            }
+    if (two) {
+        if (!list_fits(rows, bc)) return verr("#VALUE!");
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < bc; c++) {
+                double s = 0;
+                for (int k = 0; k < cols; k++)
+                    s += m[0][r][k] * m[1][k][c];
+                list_put(r, c, s, NULL);
+            }
+        return list_done(rows, bc);
+    }
+    /* Gauss-Jordan with the identity alongside, taking the largest pivot each time */
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < rows; c++)
+            m[0][r][rows + c] = r == c;
+    for (int c = 0; c < rows; c++) {
+        int best = c;
+        for (int r = c + 1; r < rows; r++)
+            if (fabs(m[0][r][c]) > fabs(m[0][best][c])) best = r;
+        if (fabs(m[0][best][c]) < 1e-12) return verr("#NUM!");
+        for (int k = 0; k < 2 * rows; k++) {
+            double t = m[0][c][k];
+            m[0][c][k] = m[0][best][k];
+            m[0][best][k] = t;
+        }
+        double pivot = m[0][c][c];
+        for (int k = 0; k < 2 * rows; k++)
+            m[0][c][k] /= pivot;
+        for (int r = 0; r < rows; r++) {
+            double by = m[0][r][c];
+            if (r == c || !by) continue;
+            for (int k = 0; k < 2 * rows; k++)
+                m[0][r][k] -= by * m[0][c][k];
+        }
+    }
+    if (!list_fits(rows, rows)) return verr("#VALUE!");
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < rows; c++)
+            list_put(r, c, m[0][r][rows + c], NULL);
+    return list_done(rows, rows);
+}
+
 static const Rng *block_of(Val v) /* the range behind a value of more than one cell */
 {
     if (v.t != V_RANGE) return NULL;
@@ -1815,6 +1931,9 @@ static Val call_fn(const char *name, Val *a, int n)
         if (best < 0) return verr("#N/A");
         return sh->cells[best][g.c1 + col] ? cell_val_in(sh, best, g.c1 + col) : (Val){V_EMPTY};
     }
+    if (!strcasecmp(name, "TRANSPOSE") || !strcasecmp(name, "MMULT") || !strcasecmp(name, "MINVERSE") ||
+        !strcasecmp(name, "MUNIT") || !strcasecmp(name, "SEQUENCE"))
+        return fn_matrix(name, a, n);
     if (!strcasecmp(name, "SUMPRODUCT")) { /* any number of ranges or lists of one shape; words count as 0 */
         NEED(1);
         int rows = 1, cols = 1;
