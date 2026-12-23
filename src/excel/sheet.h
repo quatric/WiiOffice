@@ -102,6 +102,7 @@ typedef struct {
     int nlists;
 
 
+    u8 hidden;             /* its tab is put away */
     u8 frozen_r, frozen_c; /* rows and columns kept in view at the top and left */
 
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */

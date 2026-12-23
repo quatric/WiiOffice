@@ -101,6 +101,8 @@ enum {
     CMD_RIBBON,
     CMD_EDIT_OSK,
     CMD_SHEETMENU,
+    CMD_HIDESHEET,
+    CMD_UNHIDESHEETS,
     CMD_RENAME,
     CMD_DELSHEET,
     CMD_ADDSHEET,
@@ -2571,7 +2573,11 @@ static void do_cmd(int cmd, int arg)
         }
         break;
     case CMD_SHEETSTEP:
-        select_sheet(B.active + arg);
+        for (int i = B.active + arg; i >= 0 && i < B.n; i += arg)
+            if (!B.s[i]->hidden) {
+                select_sheet(i);
+                break;
+            }
         break;
     case CMD_SELCOL:
         sr = 0;
@@ -2767,6 +2773,24 @@ static void do_cmd(int cmd, int arg)
         if (B.active > 0) ui_popup_add("Move Left", CMD_SHEETMOVE, -1, 0xFFFFFFFF, 0);
         if (B.active < B.n - 1) ui_popup_add("Move Right", CMD_SHEETMOVE, 1, 0xFFFFFFFF, 0);
         if (B.n > 1) ui_popup_add("Delete Sheet", CMD_DELSHEET, 0, 0xFFFFFFFF, 0);
+        {
+            int shown = 0;
+            for (int i = 0; i < B.n; i++)
+                shown += !B.s[i]->hidden;
+            if (shown > 1) ui_popup_add("Hide Sheet", CMD_HIDESHEET, 0, 0xFFFFFFFF, 0);
+            if (shown < B.n) ui_popup_add("Unhide All Sheets", CMD_UNHIDESHEETS, 0, 0xFFFFFFFF, 0);
+        }
+        break;
+    case CMD_HIDESHEET:
+        ckpt();
+        SH()->hidden = 1; /* the tab row moves on to one that shows */
+        book_touch();
+        break;
+    case CMD_UNHIDESHEETS:
+        ckpt();
+        for (int i = 0; i < B.n; i++)
+            B.s[i]->hidden = 0;
+        book_touch();
         break;
     case CMD_RENAME: {
         extern void rename_sheet_osk(void);
@@ -3765,7 +3789,17 @@ static void draw_sheet_tabs(void)
     gfx_rect(0, y, W, TABS_H, RGB(240, 240, 240));
     gfx_line(0, y, W, y, C_LINE);
     float x = 6;
+    if (B.s[B.active]->hidden) { /* hidden just now, or saved that way */
+        int to = 0;
+        while (to < B.n && B.s[to]->hidden)
+            to++;
+        if (to < B.n)
+            select_sheet(to);
+        else
+            B.s[B.active]->hidden = 0;
+    }
     for (int i = 0; i < B.n; i++) {
+        if (B.s[i]->hidden) continue;
         float w = gfx_text_w(0, 12, B.s[i]->name) + 22;
         int act = i == B.active, hv = ui_hover(x, y, w, TABS_H);
         if (act) {

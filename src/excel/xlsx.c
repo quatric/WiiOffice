@@ -42,6 +42,7 @@ static int parse_xml(const u8 *data, long n, XML_StartElementHandler s, XML_EndE
 /* ================================================================ workbook + rels */
 typedef struct {
     char name[32], rid[16];
+    u8 hidden;
 } SheetRef;
 typedef struct {
     SheetRef s[MAXSHEETS];
@@ -69,6 +70,8 @@ static void wb_start(void *ud, const char *el, const char **a)
         if (!rid) rid = attr(a, "id");
         snprintf(w->s[w->n].name, 32, "%s", nm ? nm : "Sheet");
         snprintf(w->s[w->n].rid, 16, "%s", rid ? rid : "");
+        const char *state = attr(a, "state");
+        w->s[w->n].hidden = state && strstr(state, "idden") != NULL; /* hidden, or veryHidden */
         w->n++;
     }
 }
@@ -1190,6 +1193,7 @@ int xlsx_load(const char *path)
             free(sd);
             break;
         }
+        sh->hidden = info->s[i].hidden;
         x->sh = sh;
         x->ss = &ss;
         x->xf2style = xf2style;
@@ -1636,7 +1640,7 @@ int xlsx_save(const char *path)
             si + 1);
         buf_f(&wbx, "<sheet name=\"");
         buf_esc(&wbx, sh->name, strlen(sh->name));
-        buf_f(&wbx, "\" sheetId=\"%d\" r:id=\"rId%d\"/>", si + 1, si + 1);
+        buf_f(&wbx, "\" sheetId=\"%d\"%s r:id=\"rId%d\"/>", si + 1, sh->hidden ? " state=\"hidden\"" : "", si + 1);
         buf_f(
             &wbr,
             "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet%d.xml\"/>",
