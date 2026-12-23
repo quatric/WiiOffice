@@ -82,6 +82,7 @@ typedef struct {
     char footer[80]; /* text centred at the foot of every page */
     int two;         /* the text runs in two columns */
     int mark;        /* a faint word across every page: 0 none, else an entry of WATERMARKS */
+    int titlepg;     /* the first page is a title page: no header, footer or number on it */
 } Page;
 #define NWATERMARKS 4
 extern const char *const WATERMARKS[NWATERMARKS];

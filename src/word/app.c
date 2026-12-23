@@ -126,6 +126,7 @@ enum {
     CMD_DATE,
     CMD_MARGIN,
     CMD_PAGENUM,
+    CMD_TITLEPAGE,
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_PICSIZE,
@@ -1310,6 +1311,12 @@ static void do_cmd(int cmd, int arg)
         ed_insert_utf8(from);
         break;
     }
+    case CMD_TITLEPAGE:
+        ck(0);
+        PG.titlepg = !PG.titlepg;
+        doc_modified = 1;
+        set_toast(PG.titlepg ? "No header, footer or number on the first page." : "The first page is like the rest.");
+        break;
     case CMD_PAGENUM:
         ed_set_pagenum((PG.pagenum + 1) % 3); /* none, "3", "Page 3 of 7" */
         set_toast(PG.pagenum == 1 ? "Page numbers on." : PG.pagenum == 2 ? "Page X of Y." : "Page numbers off.");
@@ -1724,10 +1731,11 @@ static void ribbon_draw(void)
             if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, mn[i], 0, 11, 0, 1)) do_cmd(CMD_MARGIN, i);
         x += 144;
         group_label(x0, x - x0, "Margins");
-        if (btn(x + 4, y, 70, 25, "Page No.", 0, 11, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
-        if (btn(x + 4, y + 27, 70, 25, "Colour v", 0, 11, PG.bg != 0 || PG.mark != 0, 1)) {
+        if (btn(x + 4, y, 70, 18, "Page No.", 0, 10, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
+        if (btn(x + 4, y + 38, 70, 18, "Title page", 0, 10, PG.titlepg, 1)) do_cmd(CMD_TITLEPAGE, 0);
+        if (btn(x + 4, y + 19, 70, 18, "Colour v", 0, 10, PG.bg != 0 || PG.mark != 0, 1)) {
             px_ = x;
-            py_ = y + 54;
+            py_ = y + 38;
             do_cmd(CMD_PAGEBG, 0);
         }
         if (btn(x + 78, y, 56, 25, "Border", 0, 11, PG.border, 1)) do_cmd(CMD_PAGEBORDER, 0);
@@ -2133,17 +2141,18 @@ static void doc_draw(void)
             if (wide > most) px = (int)(px * most / wide), wide = gfx_text_w(0, px, word);
             gfx_text(0, px, word, pl + (PG.w * zoom - wide) / 2, top + PG.h * zoom / 2, COL(128, 128, 128, 60));
         }
-        if (PG.header[0]) {
+        int bare = PG.titlepg && !k;
+        if (PG.header[0] && !bare) {
             int px = (int)(11 * zoom + 0.5f);
             gfx_text(0, px, PG.header, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.header) / 2, top + 34 * zoom,
                      RGB(89, 89, 89));
         }
-        if (PG.footer[0]) {
+        if (PG.footer[0] && !bare) {
             int px = (int)(11 * zoom + 0.5f);
             gfx_text(0, px, PG.footer, pl + PG.w * zoom / 2 - gfx_text_w(0, px, PG.footer) / 2,
                      top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom, RGB(89, 89, 89));
         }
-        if (PG.pagenum) {
+        if (PG.pagenum && !bare) {
             char num[32];
             if (PG.pagenum == 2)
                 snprintf(num, sizeof num, "Page %d of %d", k + 1, doc_pages);
