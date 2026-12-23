@@ -133,6 +133,8 @@ enum {
     CMD_TABLEMENU,
     CMD_TOTABLE,
     CMD_TOTEXT,
+    CMD_ROWSORT,
+    CMD_CELLSUM,
     CMD_LINESP,
     CMD_INDENT,
     CMD_HEADINGS,
@@ -1316,6 +1318,9 @@ static void do_cmd(int cmd, int arg)
             popup_add("Delete column", CMD_COLDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Table to text", CMD_TOTEXT, 0, 0xFFFFFFFF, 0);
+            popup_add("Sort rows", CMD_ROWSORT, 0, 0xFFFFFFFF, 0);
+            popup_add("Sort below heading", CMD_ROWSORT, 1, 0xFFFFFFFF, 0);
+            popup_add("Sum above", CMD_CELLSUM, 0, 0xFFFFFFFF, 0);
         } else {
             for (int i = 0; i < 4; i++)
                 popup_add(sizes[i], CMD_TABLE, code[i], 0xFFFFFFFF, 0);
@@ -1327,6 +1332,15 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         if (!ed_text_to_table()) set_toast("Select lines with tabs or commas between the cells.");
         want_scroll = 1;
+        break;
+    case CMD_ROWSORT:
+        ck(0);
+        if (!ed_table_sort(arg)) set_toast("There are not two rows to sort.");
+        want_scroll = 1;
+        break;
+    case CMD_CELLSUM:
+        ck(0);
+        if (!ed_table_sum()) set_toast("There are no numbers above this cell.");
         break;
     case CMD_TOTEXT:
         ck(0);

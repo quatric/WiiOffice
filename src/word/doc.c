@@ -1040,9 +1040,36 @@ void ed_move(int dir, int extend)
                 break;
             }
         }
+        int cell = p->tbl && p->nln ? p->ln[li].col : -1; /* in a table, up and down stay in their column */
+        int in_cell = cell >= 0 && tli != li && tp == caret.p && p->ln[tli].col == cell;
+        if (cell < 0 && D.p[tp].tbl) { /* coming in from the text: the cell under where the caret was */
+            int c = 0;
+            for (int q = 0; q < D.p[tp].nln; q++)
+                if (D.p[tp].ln[q].col > c && PG.ml + D.p[tp].ln[q].x <= goalx + 8) c = D.p[tp].ln[q].col;
+            for (int q = 0; q < D.p[tp].nln; q++)
+                if (D.p[tp].ln[q].col == c) {
+                    tli = q;
+                    if (dir == MV_DOWN) break;
+                }
+        }
+        if (cell >= 0 && !in_cell) { /* off the top or bottom of the cell: the same cell of the next row */
+            tp = caret.p + (dir == MV_UP ? -1 : 1);
+            if (tp < 0 || tp >= D.n) break;
+            tli = dir == MV_UP ? D.p[tp].nln - 1 : 0;
+            for (int q = 0; D.p[tp].tbl && q < D.p[tp].nln; q++)
+                if (D.p[tp].ln[q].col == cell) {
+                    tli = q;
+                    if (dir == MV_DOWN) break;
+                }
+        }
         if (tli >= 0 && tli < D.p[tp].nln) {
             Ln *tl = &D.p[tp].ln[tli];
-            caret = view_to_pos(goalx + tl->cx0, tl->absy + tl->h * 0.5f);
+            if (D.p[tp].tbl) { /* as far along the cell's line as before */
+                int along = cell >= 0 ? caret.i - p->ln[li].start : 0;
+                if (along > tl->end - tl->start) along = tl->end - tl->start;
+                caret = (Pos){tp, tl->start + (along > 0 ? along : 0)};
+            } else
+                caret = view_to_pos(goalx + tl->cx0, tl->absy + tl->h * 0.5f);
         }
         keepgoal = 1;
         break;
@@ -1637,6 +1664,110 @@ void ed_table_row(int add)
     anchor = caret;
     doc_modified = 1;
     doc_layout();
+}
+
+/* cell k of a row runs from *s to the wall at *e */
+static void cell_range(const Para *p, int k, int *s, int *e)
+{
+    int i = 0, seen = 0;
+    while (i < p->len && seen < k)
+        seen += p->t[i++] == '\t';
+    *s = i;
+    while (i < p->len && p->t[i] != '\t')
+        i++;
+    *e = i;
+}
+
+static int cell_column(void)
+{
+    int k = 0;
+    for (int i = 0; i < caret.i && i < D.p[caret.p].len; i++)
+        k += D.p[caret.p].t[i] == '\t';
+    return k;
+}
+
+/* "$1,250.50" and "-3%" are numbers too; 0 when the cell is not one */
+static int cell_number(const Para *p, int k, double *v)
+{
+    int s, e, n = 0;
+    cell_range(p, k, &s, &e);
+    char t[40];
+    for (int i = s; i < e && n < (int)sizeof t - 1; i++) {
+        u32 c = p->t[i];
+        if (c == ' ' || c == ',' || c == '$' || c == '%' || c == 0xA3 || c == 0x20AC) continue;
+        if (c > 126) return 0;
+        t[n++] = (char)c;
+    }
+    t[n] = 0;
+    char *end;
+    *v = strtod(t, &end);
+    return n && !*end;
+}
+
+static int sort_col;
+static int row_order(const void *x, const void *y)
+{
+    const Para *a = x, *b = y;
+    double m, n;
+    int na = cell_number(a, sort_col, &m), nb = cell_number(b, sort_col, &n);
+    if (na && nb) return m < n ? -1 : m > n;
+    if (na != nb) return na ? -1 : 1; /* numbers before words */
+    int s, e, u, v;
+    cell_range(a, sort_col, &s, &e);
+    cell_range(b, sort_col, &u, &v);
+    for (; s < e && u < v; s++, u++) {
+        u32 c = a->t[s], d = b->t[u];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if (d >= 'A' && d <= 'Z') d += 32;
+        if (c != d) return c < d ? -1 : 1;
+    }
+    return (s < e) - (u < v);
+}
+
+int ed_table_sort(int skip_first)
+{
+    if (!D.p[caret.p].tbl) return 0;
+    int a = caret.p, b = caret.p;
+    while (a > 0 && D.p[a - 1].tbl)
+        a--;
+    while (b + 1 < D.n && D.p[b + 1].tbl)
+        b++;
+    a += skip_first != 0;
+    if (b - a < 1) return 0;
+    sort_col = cell_column();
+    for (int i = a + 1; i <= b; i++) /* insertion sort: rows that tie keep their order */
+        for (int j = i; j > a && row_order(&D.p[j - 1], &D.p[j]) > 0; j--) {
+            Para swap = D.p[j - 1];
+            D.p[j - 1] = D.p[j];
+            D.p[j] = swap;
+        }
+    for (int i = a; i <= b; i++)
+        touch(i);
+    caret = anchor = (Pos){a, 0};
+    doc_modified = 1;
+    return 1;
+}
+
+int ed_table_sum(void)
+{
+    if (!D.p[caret.p].tbl) return 0;
+    int k = cell_column(), found = 0;
+    double sum = 0, v;
+    for (int r = caret.p - 1; r >= 0 && D.p[r].tbl; r--)
+        if (cell_number(&D.p[r], k, &v)) sum += v, found = 1;
+    if (!found) return 0;
+    int s, e;
+    cell_range(&D.p[caret.p], k, &s, &e);
+    u16 f = D.p[caret.p].len ? D.p[caret.p].f[s < D.p[caret.p].len ? s : D.p[caret.p].len - 1] : 0;
+    if (e > s && !raw_delete_range((Pos){caret.p, s}, (Pos){caret.p, e})) return 0;
+    char t[40];
+    snprintf(t, sizeof t, "%.10g", sum);
+    for (int i = 0; t[i]; i++)
+        if (!raw_insert((Pos){caret.p, s + i}, (u32)t[i], f)) break;
+    caret = anchor = (Pos){caret.p, s + (int)strlen(t)};
+    touch(caret.p);
+    doc_modified = 1;
+    return 1;
 }
 
 void ed_table_col(int add)

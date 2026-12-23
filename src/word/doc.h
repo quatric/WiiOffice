@@ -138,6 +138,8 @@ void ed_list(int l);
 void ed_pagebreak(void);
 int ed_text_to_table(void);
 void ed_table_to_text(void);
+int ed_table_sort(int skip_first); /* the rows by the caret's column; 0 when there is nothing to sort */
+int ed_table_sum(void);            /* the numbers above, written into this cell; 0 when there are none */
 int ed_insert_cover(const char *date);
 void ed_copy(void);
 void ed_cut(void);
