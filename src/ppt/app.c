@@ -729,6 +729,12 @@ static int grouped(void)
     return sel >= 0 && sel < CS()->n && CS()->o[sel].marked;
 }
 
+/* is object i one a command should act on? */
+static int chosen(int i)
+{
+    return i == sel || (grouped() && CS()->o[i].marked);
+}
+
 static void group_clear(void)
 {
     for (int i = 0; DK.n && i < CS()->n; i++)
@@ -1073,24 +1079,28 @@ static void osk_edit(int i)
 typedef void (*ParaFn)(SPara *, int);
 static void apply_paras(ParaFn fn, int arg)
 {
-    Obj *o = SO();
-    if (!o || !text_capable(o)) return;
-    if (!o->np) {
-        SPara base;
-        fmt_default_para(&base, o->ph);
-        SPara *p = obj_add_para(o, "");
-        if (!p) return;
-        char *s = p->s;
-        *p = base;
-        p->s = s;
+    if (!SO()) return;
+    int saved = 0;
+    for (int n = 0; n < CS()->n; n++) {
+        Obj *o = &CS()->o[n];
+        if (!chosen(n) || !text_capable(o)) continue;
+        if (!o->np) {
+            SPara base;
+            fmt_default_para(&base, o->ph);
+            SPara *p = obj_add_para(o, "");
+            if (!p) continue;
+            char *s = p->s;
+            *p = base;
+            p->s = s;
+        }
+        if (!saved) ckpt(), saved = 1; /* one step to undo, however many objects */
+        if (edit_obj >= 0)
+            fn(&o->p[ep], arg);
+        else
+            for (int i = 0; i < o->np; i++)
+                fn(&o->p[i], arg);
+        deck_modified = 1;
     }
-    ckpt();
-    if (edit_obj >= 0)
-        fn(&o->p[ep], arg);
-    else
-        for (int i = 0; i < o->np; i++)
-            fn(&o->p[i], arg);
-    deck_modified = 1;
 }
 static SPara *cur_para(void)
 {
@@ -1138,11 +1148,10 @@ static void toggle_flag(int f)
     if (!p) return;
     apply_paras(f_flag, (p->flags & f) ? -f : f);
 }
-static void bump_size(int dir)
+/* the next size up or down from the one given, in points */
+static int step_size(int pt, int dir)
 {
-    SPara *p = cur_para();
-    if (!p) return;
-    int pt = p->size2 / 2, i = 0;
+    int i = 0;
     if (dir > 0) {
         for (i = 0; i < NSIZES && sizes[i] <= pt; i++)
             ;
@@ -1152,7 +1161,22 @@ static void bump_size(int dir)
             ;
         if (i < 0) i = 0;
     }
-    apply_paras(f_size, sizes[i] * 2);
+    return sizes[i];
+}
+
+static void f_grow(SPara *p, int dir)
+{
+    p->size2 = step_size(p->size2 / 2, dir) * 2;
+}
+
+static void bump_size(int dir)
+{
+    SPara *p = cur_para();
+    if (!p) return;
+    if (grouped()) /* each keeps its own size, one step on */
+        apply_paras(f_grow, dir);
+    else
+        apply_paras(f_size, step_size(p->size2 / 2, dir) * 2);
 }
 
 static const u32 palette[10] = {0xFFC000, 0xED7D31, 0xFF0000, 0x70AD47, 0x4472C4,
@@ -1286,7 +1310,10 @@ static void do_cmd(int cmd, int arg)
         Obj *t = SO();
         if (t && text_capable(t)) {
             ckpt();
-            t->valign = (t->valign + 1) % 3;
+            int to = (t->valign + 1) % 3;
+            for (int i = 0; i < CS()->n; i++)
+                if (chosen(i) && text_capable(&CS()->o[i])) CS()->o[i].valign = to;
+            deck_modified = 1;
         }
         break;
     }
@@ -1326,9 +1353,12 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add(palette_names[i], CMD_FILL, palette[i], palette[i], 0);
         break;
     case CMD_FILL:
-        if (o && o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC) {
+        if (o) {
             ckpt();
-            o->fill = arg;
+            for (int i = 0; i < CS()->n; i++) {
+                Obj *t = &CS()->o[i];
+                if (chosen(i) && t->type != OB_LINE && t->type != OB_ARROW && t->type != OB_PIC) t->fill = arg;
+            }
             deck_modified = 1;
         }
         break;
@@ -1340,10 +1370,14 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add(palette_names[i], CMD_LINE, palette[i], palette[i], 0);
         break;
     case CMD_LINE:
-        if (o && o->type != OB_PIC) {
+        if (o) {
             ckpt();
-            o->line = arg;
-            if (arg != COLOR_NONE && o->linew < 1) o->linew = 1.5f;
+            for (int i = 0; i < CS()->n; i++) {
+                Obj *t = &CS()->o[i];
+                if (!chosen(i) || t->type == OB_PIC) continue;
+                t->line = arg;
+                if (arg != COLOR_NONE && t->linew < 1) t->linew = 1.5f;
+            }
             deck_modified = 1;
         }
         break;
@@ -1362,17 +1396,25 @@ static void do_cmd(int cmd, int arg)
     case CMD_SHADOW:
         if (o && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_TABLE) {
             ckpt();
-            o->shadow = !o->shadow;
-            if (o->shadow && o->fill == COLOR_NONE) ui_toast("A shadow shows once the shape has a fill.");
+            int on = !o->shadow;
+            for (int i = 0; i < CS()->n; i++) {
+                Obj *t = &CS()->o[i];
+                if (chosen(i) && t->type != OB_PIC && t->type != OB_LINE && t->type != OB_TABLE) t->shadow = on;
+            }
+            deck_modified = 1;
+            if (on && o->fill == COLOR_NONE) ui_toast("A shadow shows once the shape has a fill.");
         }
         break;
     case CMD_LINEW:
         if (o && o->type != OB_PIC) {
             ckpt();
-            o->linew += arg;
-            if (o->linew < 0.5f) o->linew = 0.5f;
-            if (o->linew > 24) o->linew = 24;
-            if (o->line == COLOR_NONE) o->line = COLOR_ACCENT;
+            float to = fminf(fmaxf(o->linew + arg, 0.5f), 24);
+            for (int i = 0; i < CS()->n; i++) {
+                Obj *t = &CS()->o[i];
+                if (!chosen(i) || t->type == OB_PIC) continue;
+                t->linew = to;
+                if (t->line == COLOR_NONE) t->line = COLOR_ACCENT;
+            }
             deck_modified = 1;
         }
         break;
