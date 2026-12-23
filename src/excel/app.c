@@ -3799,8 +3799,12 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_FLASH:
+        if (!sheet_flash_fill(SH(), ar, ac, 0)) {
+            ui_toast("Type an example or two beside the data first.");
+            break;
+        }
         ckpt();
-        if (!sheet_flash_fill(SH(), ar, ac)) ui_toast("Type an example or two beside the data first.");
+        sheet_flash_fill(SH(), ar, ac, 1);
         book_touch();
         break;
     case CMD_SERIES:

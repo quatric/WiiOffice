@@ -1882,7 +1882,7 @@ static int ff_cased(int op, const char *a, const char *b, const char *first, con
     return 1;
 }
 
-int sheet_flash_fill(Sheet *sh, int r, int c)
+int sheet_flash_fill(Sheet *sh, int r, int c, int apply)
 {
     if (c < 1 || r < 0 || r >= MAXR) return 0;
     char a[FF], b[FF], got[FF], first[FF], want[FF], out[FF];
@@ -1922,7 +1922,7 @@ int sheet_flash_fill(Sheet *sh, int r, int c)
                 b[0] = 0;
                 if (c > 1) cell_display(sh, i, c - 2, b, FF);
                 if (!ff_cased(op, a, b, first, want, out) || !out[0] || out[0] == '=') continue;
-                sheet_set_input(sh, i, c, out);
+                if (apply) sheet_set_input(sh, i, c, out);
                 filled++;
             }
             return filled;
