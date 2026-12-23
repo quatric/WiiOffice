@@ -1199,6 +1199,23 @@ static Val fn_text(Val v, const char *f)
 
 #include "fns.inc"
 
+/* the names newer workbooks use for functions known here under their older ones */
+static const char *older_name(const char *name)
+{
+    static const char *const pair[][2] = {{"STDEV.S", "STDEV"},
+                                          {"STDEV.P", "STDEVP"},
+                                          {"VAR.S", "VAR"},
+                                          {"VAR.P", "VARP"},
+                                          {"PERCENTILE.INC", "PERCENTILE"},
+                                          {"QUARTILE.INC", "QUARTILE"},
+                                          {"RANK.EQ", "RANK"},
+                                          {"MODE.SNGL", "MODE"},
+                                          {"COVARIANCE.P", "COVAR"}};
+    for (int i = 0; i < (int)(sizeof pair / sizeof pair[0]); i++)
+        if (!strcasecmp(name, pair[i][0])) return pair[i][1];
+    return name;
+}
+
 static Val call_fn(const char *name, Val *a, int n)
 {
     int e = 0;
@@ -1207,6 +1224,14 @@ static Val call_fn(const char *name, Val *a, int n)
     do {                                                                                                               \
         if (n < (k)) return verr("#N/A");                                                                              \
     } while (0)
+    name = older_name(name);
+    if (!strcasecmp(name, "CEILING.MATH") || !strcasecmp(name, "FLOOR.MATH")) { /* the step may be left out */
+        NEED(1);
+        double v = NUM(0), step = n > 1 ? fabs(NUM(1)) : 1;
+        if (e) return verr("#VALUE!");
+        if (step == 0) return vnum(0);
+        return vnum((!strcasecmp(name, "FLOOR.MATH") ? floor(v / step) : ceil(v / step)) * step);
+    }
     for (int i = 0; i < n; i++)
         if (a[i].t == V_ERR && strcasecmp(name, "IFERROR") && strcasecmp(name, "ISERROR") && strcasecmp(name, "IFNA") &&
             strcasecmp(name, "ISNA") && strcasecmp(name, "ERROR.TYPE") && strcasecmp(name, "TYPE"))

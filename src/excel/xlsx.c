@@ -588,6 +588,24 @@ static void sx_start(void *ud, const char *el, const char **a)
     }
 }
 
+/* files mark functions newer than Excel 2007 with _xlfn., which is not shown here */
+static void plain_names(char *f)
+{
+    char *w = f, quote = 0;
+    for (const char *r = f; *r;) {
+        if (!quote && (!strncasecmp(r, "_xlfn.", 6) || !strncasecmp(r, "_xlws.", 6))) {
+            r += 6;
+            continue;
+        }
+        if (*r == quote)
+            quote = 0;
+        else if (!quote && (*r == '"' || *r == '\''))
+            quote = *r;
+        *w++ = *r++;
+    }
+    *w = 0;
+}
+
 static void sx_end(void *ud, const char *el)
 {
     SX *x = ud;
@@ -646,6 +664,7 @@ static void sx_end(void *ud, const char *el)
                     out = shift_formula(x->shared[x->si].f, x->r - x->shared[x->si].r, x->c - x->shared[x->si].c);
             } else
                 out = strdup(ft);
+            if (out) plain_names(out);
             if (out && out[0]) {
                 c->text = out;
                 c->isf = 1;
@@ -1260,6 +1279,40 @@ static void write_chart(Buf *b, Chart *ch)
         "</c:plotArea><c:legend><c:legendPos val=\"r\"/></c:legend><c:plotVisOnly val=\"1\"/></c:chart></c:chartSpace>");
 }
 
+/* a formula as the file wants it: the mark goes back on the newer functions */
+static void write_formula(Buf *b, const char *f)
+{
+    static const char *const newer[] = {
+        "IFS",          "SWITCH",       "MAXIFS",     "MINIFS",         "CONCAT",       "TEXTJOIN",  "XLOOKUP",
+        "XOR",          "IFNA",         "DAYS",       "ISOWEEKNUM",     "UNICHAR",      "UNICODE",   "ARABIC",
+        "BASE",         "DECIMAL",      "ISFORMULA",  "FORMULATEXT",    "TEXTBEFORE",   "TEXTAFTER", "STDEV.S",
+        "STDEV.P",      "VAR.S",        "VAR.P",      "PERCENTILE.INC", "QUARTILE.INC", "RANK.EQ",   "MODE.SNGL",
+        "COVARIANCE.P", "CEILING.MATH", "FLOOR.MATH", "FORECAST.LINEAR"};
+    char quote = 0;
+    const char *done = f;
+    for (const char *p = f; *p; p++) {
+        if (*p == quote)
+            quote = 0;
+        else if (!quote && (*p == '"' || *p == '\''))
+            quote = *p;
+        if (quote || !isalpha((unsigned char)*p) ||
+            (p > f && (isalnum((unsigned char)p[-1]) || p[-1] == '.' || p[-1] == '_')))
+            continue;
+        int len = 1;
+        while (isalnum((unsigned char)p[len]) || p[len] == '.')
+            len++;
+        if (p[len] != '(') continue;
+        for (int i = 0; i < (int)(sizeof newer / sizeof newer[0]); i++)
+            if ((int)strlen(newer[i]) == len && !strncasecmp(p, newer[i], len)) {
+                buf_esc(b, done, p - done);
+                buf_s(b, "_xlfn.");
+                done = p;
+                break;
+            }
+    }
+    buf_esc(b, done, strlen(done));
+}
+
 static void anchor_cell(Sheet *sh, float px, int is_x, int *cell, int *off)
 {
     float acc = 0;
@@ -1447,7 +1500,7 @@ int xlsx_save(const char *path)
                     else if (v.t == V_ERR)
                         buf_s(&sx, " t=\"e\"");
                     buf_s(&sx, "><f>");
-                    buf_esc(&sx, x->text, strlen(x->text));
+                    write_formula(&sx, x->text);
                     buf_s(&sx, "</f>");
                     if (v.t == V_STR || v.t == V_ERR) {
                         buf_s(&sx, "<v>");
