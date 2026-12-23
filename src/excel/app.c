@@ -1981,6 +1981,7 @@ static void duplicate_sheet(void)
     to->note_print = from->note_print;
     to->head_print = from->head_print;
     to->centred = from->centred;
+    memcpy(to->marg, from->marg, sizeof to->marg);
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
     to->nlinks = from->nlinks;
@@ -3469,6 +3470,15 @@ static void paste_op(int op)
     book_touch();
 }
 
+static const char *margins_name(const Sheet *sh)
+{
+    const float *m = sh->marg;
+    if (!m[0] && !m[1] && !m[2] && !m[3]) return "Margins: normal";
+    if (m[0] == 0.25f && m[1] == 0.25f) return "Margins: narrow";
+    if (m[0] == 1 && m[1] == 1) return "Margins: wide";
+    return "Margins: from the file";
+}
+
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -3982,9 +3992,23 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(SH()->note_print ? "Print comments: on" : "Print comments", CMD_AREA, 9, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->head_print ? "Print headings: on" : "Print headings", CMD_AREA, 10, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->centred ? "Centre on page: on" : "Centre on page", CMD_AREA, 11, 0xFFFFFFFF, 0);
+        ui_popup_add(margins_name(SH()), CMD_AREA, 12, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
         ckpt();
+        if (arg == 12) { /* usual, then narrow, then wide */
+            static const float narrow[4] = {0.25f, 0.25f, 0.75f, 0.75f}, wide[4] = {1, 1, 1, 1};
+            float *m = SH()->marg;
+            if (!m[0])
+                memcpy(m, narrow, sizeof narrow);
+            else if (!memcmp(m, narrow, sizeof narrow))
+                memcpy(m, wide, sizeof wide);
+            else
+                memset(m, 0, sizeof SH()->marg);
+            book_touch();
+            ui_toast(margins_name(SH()));
+            break;
+        }
         if (arg == 11) {
             SH()->centred = !SH()->centred;
             book_touch();

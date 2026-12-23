@@ -621,6 +621,15 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "tabColor")) {
         const char *rgb = attr(a, "rgb");
         if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
+    } else if (!strcmp(l, "pageMargins")) {
+        static const char *const side[4] = {"left", "right", "top", "bottom"};
+        float *m = x->sh->marg;
+        for (int i = 0; i < 4; i++) {
+            const char *v = attr(a, side[i]);
+            float in = v ? (float)strtod(v, NULL) : 0;
+            m[i] = in > 0 && in < 3 ? in : 0.01f; /* none at all is kept as next to none */
+        }
+        if (m[0] == 0.7f && m[1] == 0.7f && m[2] == 0.75f && m[3] == 0.75f) memset(m, 0, sizeof x->sh->marg);
     } else if (!strcmp(l, "printOptions")) {
         const char *grid = attr(a, "gridLines");
         x->sh->grid_print = grid && (grid[0] == '1' || grid[0] == 't');
@@ -2136,8 +2145,10 @@ int xlsx_save(const char *path)
             if (sh->grid_print) buf_s(&sx, " gridLines=\"1\"");
             buf_s(&sx, "/>");
         }
-        buf_s(&sx,
-              "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
+        const float *mg = sh->marg;
+        int own = mg[0] || mg[1] || mg[2] || mg[3];
+        buf_f(&sx, "<pageMargins left=\"%g\" right=\"%g\" top=\"%g\" bottom=\"%g\" header=\"0.3\" footer=\"0.3\"/>",
+              own ? mg[0] : 0.7, own ? mg[1] : 0.7, own ? mg[2] : 0.75, own ? mg[3] : 0.75);
         if (sh->turned || sh->fit || sh->note_print) {
             buf_s(&sx, "<pageSetup");
             if (sh->note_print) buf_s(&sx, " cellComments=\"atEnd\"");

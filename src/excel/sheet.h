@@ -136,6 +136,7 @@ typedef struct {
     u8 note_print;    /* the comments are listed after the last page */
     u8 head_print;    /* row numbers and column letters are printed */
     u8 centred;       /* each page's cells sit in the middle of its width */
+    float marg[4];    /* page margins in inches: left, right, top, bottom; all 0 is the usual */
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
