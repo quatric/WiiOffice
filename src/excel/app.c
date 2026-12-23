@@ -22,6 +22,7 @@
 #include "image.h"
 #include "sheet.h"
 #include "xlsx.h"
+#include "pdf.h"
 #include "utf8step.h"
 
 #define APP_NAME    "WiiExcel"
@@ -77,6 +78,7 @@ enum {
     CMD_UNDO,
     CMD_REDO,
     CMD_SAVE,
+    CMD_PDF,
     CMD_SAVEAS,
     CMD_NEW,
     CMD_OPEN,
@@ -3465,6 +3467,19 @@ static void do_cmd(int cmd, int arg)
         ui_osk("File name (.xlsx or .csv)", path[0] ? ui_base(path) : "Book1.xlsx", OSK_FLAG_REQUIRE_TEXT, 80,
                on_osk_name);
         break;
+    case CMD_PDF: { /* this sheet, beside the workbook and under its name */
+        static char out[320], msg[96];
+        snprintf(out, sizeof out, "%s", path[0] ? path : DOC_DIR "/Book1.xlsx");
+        char *dot = strrchr(out, '.');
+        if (dot && !strchr(dot, '/')) *dot = 0;
+        strncat(out, ".pdf", sizeof out - strlen(out) - 1);
+        mkdir(DOC_DIR, 0777);
+        const char *name = strrchr(out, '/');
+        snprintf(msg, sizeof msg, "%s %.60s", sheet_pdf_save(SH(), out) ? "Saved" : "Could not save",
+                 name ? name + 1 : out);
+        ui_toast(msg);
+        break;
+    }
     case CMD_EXPORTCSV:
         ui_osk("CSV file name", "Sheet1.csv", OSK_FLAG_REQUIRE_TEXT, 80, on_osk_csv);
         break;
@@ -6730,9 +6745,11 @@ static void ensure_visible(void)
 
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Export CSV", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXPORTCSV, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
+    static const char *items[] = {"Info",       "New",        "Open",   "Save", "Save As",
+                                  "Export CSV", "Export PDF", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT,     CMD_NEW, CMD_OPEN,   CMD_SAVE, CMD_SAVEAS,
+                               CMD_EXPORTCSV, CMD_PDF, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 9, bs_page == 0 ? 0 : bs_page == 1 ? 2 : 1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -6741,7 +6758,7 @@ static void backstage_draw(void)
             bs_page = 2;
             return;
         }
-        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTCSV) backstage = 0;
+        if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_EXPORTCSV || c == CMD_PDF) backstage = 0;
         do_cmd(c, 0);
     }
     float W = gfx_w();

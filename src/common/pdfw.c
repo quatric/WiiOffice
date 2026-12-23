@@ -1,0 +1,213 @@
+#include <png.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
+
+#include "gfx.h"
+#include "pdfw.h"
+
+#define PUT PDFW_PUT
+
+void pdfw_add(PdfOut *o, const void *s, size_t n)
+{
+    if (o->n + n + 1 > o->cap) {
+        size_t cap = o->cap ? o->cap * 2 : 4096;
+        while (cap < o->n + n + 1)
+            cap *= 2;
+        char *p = realloc(o->s, cap);
+        if (!p) {
+            o->bad = 1;
+            return;
+        }
+        o->s = p;
+        o->cap = cap;
+    }
+    memcpy(o->s + o->n, s, n);
+    o->n += n;
+}
+
+/* the byte a character has in the Western set the standard faces come with */
+int pdfw_western(u32 c)
+{
+    static const struct {
+        u16 cp;
+        u8 b;
+    } more[] = {{0x20AC, 0x80}, {0x2026, 0x85}, {0x2018, 0x91}, {0x2019, 0x92}, {0x201C, 0x93},
+                {0x201D, 0x94}, {0x2022, 0x95}, {0x2013, 0x96}, {0x2014, 0x97}, {0x2122, 0x99}};
+    if ((c >= 32 && c < 127) || (c >= 160 && c < 256)) return (int)c;
+    for (size_t i = 0; i < sizeof more / sizeof *more; i++)
+        if (more[i].cp == c) return more[i].b;
+    return '?';
+}
+
+void pdfw_colour(PdfOut *o, u32 rgb, const char *op)
+{
+    PUT(o, "%.3f %.3f %.3f %s\n", (rgb >> 16 & 255) / 255.f, (rgb >> 8 & 255) / 255.f, (rgb & 255) / 255.f, op);
+}
+
+/* everything measures from the top of the page, as the screen does */
+void pdfw_box(PdfOut *o, float x, float y, float w, float h, u32 rgb)
+{
+    pdfw_colour(o, rgb, "rg");
+    PUT(o, "%.2f %.2f %.2f %.2f re f\n", x, o->high - y - h, w, h);
+}
+
+void pdfw_words(PdfOut *o, const u8 *s, int n, int face, float pt, float x, float y, u32 rgb)
+{
+    if (n <= 0) return;
+    pdfw_colour(o, rgb, "rg");
+    PUT(o, "BT /F%d %.2f Tf %.2f %.2f Td (", face, pt, x, o->high - y);
+    for (int i = 0; i < n; i++) {
+        if (s[i] == '(' || s[i] == ')' || s[i] == '\\') pdfw_add(o, "\\", 1);
+        pdfw_add(o, &s[i], 1);
+    }
+    pdfw_add(o, ") Tj ET\n", 8);
+}
+
+/* a line of plain UTF-8 text: how 0 starting at x, 1 centred on it, 2 ending at it */
+void pdfw_label(PdfOut *o, const char *utf, float pt, float x, float y, int how, int face, u32 rgb)
+{
+    u8 s[96];
+    int n = 0;
+    float wide = 0;
+    for (const u8 *p = (const u8 *)utf; *p && n < 95;) {
+        u32 c = *p++;
+        if (c >= 0xC0) {
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            c &= 0x3F >> more;
+            while (more-- && (*p & 0xC0) == 0x80)
+                c = c << 6 | (*p++ & 0x3F);
+        }
+        wide += gfx_adv_em(FACE(face >= 4, face & 1, (face >> 1) & 1), c) * pt;
+        s[n++] = pdfw_western(c);
+    }
+    pdfw_words(o, s, n, face, pt, how == 1 ? x - wide / 2 : how == 2 ? x - wide : x, y, rgb);
+}
+
+/* the object a picture is, or 0 when it is a kind that cannot be put in; an empty square stands in then */
+static int picture_out(PdfOut *f, const u8 *d, long n)
+{
+    if (n > 4 && d[0] == 0xFF && d[1] == 0xD8) { /* a JPEG goes in as it is */
+        for (long at = 2; at + 9 < n && d[at] == 0xFF;) {
+            int m = d[at + 1];
+            long len = d[at + 2] << 8 | d[at + 3];
+            if (m >= 0xC0 && m <= 0xC2) {
+                int h = d[at + 5] << 8 | d[at + 6], w = d[at + 7] << 8 | d[at + 8], c = d[at + 9];
+                if (c != 1 && c != 3) return 0;
+                PUT(f,
+                    "<< /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /ColorSpace /Device%s "
+                    "/Filter /DCTDecode /Length %ld >>\nstream\n",
+                    w, h, c == 1 ? "Gray" : "RGB", n);
+                pdfw_add(f, d, n);
+                PUT(f, "\nendstream");
+                return 1;
+            }
+            at += 2 + len;
+        }
+        return 0;
+    }
+    png_image im;
+    memset(&im, 0, sizeof im);
+    im.version = PNG_IMAGE_VERSION;
+    if (!png_image_begin_read_from_memory(&im, d, n)) return 0;
+    im.format = PNG_FORMAT_RGB;
+    if (im.width > 2048 || im.height > 2048) {
+        png_image_free(&im);
+        return 0;
+    }
+    size_t size = PNG_IMAGE_SIZE(im);
+    uLongf packed = compressBound(size);
+    u8 *px = malloc(size), *z = malloc(packed);
+    png_color white = {255, 255, 255}; /* what is see-through shows the paper */
+    int ok = px && z && png_image_finish_read(&im, &white, px, 0, NULL) && compress(z, &packed, px, size) == Z_OK;
+    if (ok) {
+        PUT(f,
+            "<< /Type /XObject /Subtype /Image /Width %u /Height %u /BitsPerComponent 8 /ColorSpace /DeviceRGB "
+            "/Filter /FlateDecode /Length %lu >>\nstream\n",
+            (unsigned)im.width, (unsigned)im.height, (unsigned long)packed);
+        pdfw_add(f, z, packed);
+        PUT(f, "\nendstream");
+    }
+    png_image_free(&im);
+    free(px);
+    free(z);
+    return ok;
+}
+
+int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *, int, void *), void *ud,
+              const PdfPic *pics, int npics)
+{
+    static const char *const faces[8] = {"Helvetica",   "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+                                         "Times-Roman", "Times-Bold",     "Times-Italic",      "Times-BoldItalic"};
+    /* 1 catalog, 2 page list, 3 resources, 4..11 faces, then pictures, then a page and its drawing for each */
+    int first_pic = 12, first_page = first_pic + npics, total = first_page + 2 * pages;
+    long *at = calloc(total, sizeof *at);
+    PdfOut f = {0}, page = {0};
+    page.high = h;
+    if (!at) return 0;
+    PUT(&f, "%%PDF-1.4\n%%\xe2\xe3\xcf\xd3\n");
+#define BEGIN(id)                                                                                                      \
+    do {                                                                                                               \
+        at[id] = (long)f.n;                                                                                            \
+        PUT(&f, "%d 0 obj\n", (int)(id));                                                                              \
+    } while (0)
+#define END() PUT(&f, "\nendobj\n")
+    BEGIN(1);
+    PUT(&f, "<< /Type /Catalog /Pages 2 0 R >>");
+    END();
+    BEGIN(2);
+    PUT(&f, "<< /Type /Pages /Count %d /Kids [", pages);
+    for (int k = 0; k < pages; k++)
+        PUT(&f, " %d 0 R", first_page + 2 * k);
+    PUT(&f, " ] >>");
+    END();
+    BEGIN(3);
+    PUT(&f, "<< /Font <<");
+    for (int i = 0; i < 8; i++)
+        PUT(&f, " /F%d %d 0 R", i, 4 + i);
+    PUT(&f, " >> /XObject <<");
+    for (int i = 0; i < npics; i++)
+        PUT(&f, " /I%d %d 0 R", i, first_pic + i);
+    PUT(&f, " >> >>");
+    END();
+    for (int i = 0; i < 8; i++) {
+        BEGIN(4 + i);
+        PUT(&f, "<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", faces[i]);
+        END();
+    }
+    for (int i = 0; i < npics; i++) {
+        BEGIN(first_pic + i);
+        if (!picture_out(&f, pics[i].data, pics[i].n))
+            PUT(&f, "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream");
+        END();
+    }
+    for (int k = 0; k < pages; k++) {
+        BEGIN(first_page + 2 * k);
+        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R >>", w,
+            h, first_page + 2 * k + 1);
+        END();
+        page.n = 0;
+        draw(&page, k, ud);
+        BEGIN(first_page + 2 * k + 1);
+        PUT(&f, "<< /Length %lu >>\nstream\n", (unsigned long)page.n);
+        pdfw_add(&f, page.s, page.n);
+        PUT(&f, "endstream");
+        END();
+    }
+    long xref = (long)f.n;
+    PUT(&f, "xref\n0 %d\n0000000000 65535 f \n", total);
+    for (int i = 1; i < total; i++)
+        PUT(&f, "%010ld 00000 n \n", at[i]);
+    PUT(&f, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%ld\n%%%%EOF\n", total, xref);
+    int ok = !f.bad && !page.bad;
+    if (ok) {
+        FILE *out = fopen(path, "wb");
+        ok = out && fwrite(f.s, 1, f.n, out) == f.n;
+        if (out && fclose(out) != 0) ok = 0;
+    }
+    free(at);
+    free(f.s);
+    free(page.s);
+    return ok;
+}
