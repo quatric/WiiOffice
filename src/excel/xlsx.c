@@ -773,6 +773,8 @@ static void cx_start(void *ud, const char *el, const char **a)
         c->type = 4;
     else if (!strcmp(l, "doughnutChart"))
         c->type = 5;
+    else if (!strcmp(l, "scatterChart"))
+        c->type = 6;
     else if (!strcmp(l, "showVal")) {
         const char *v = attr(a, "val");
         if (!v || !strcmp(v, "1") || !strcmp(v, "true")) c->values = 1;
@@ -1271,13 +1273,16 @@ static void write_chart(Buf *b, Chart *ch)
     } else
         buf_s(b, "<c:autoTitleDeleted val=\"1\"/>");
     buf_s(b, "<c:plotArea><c:layout/>");
-    static const char *const tags[6] = {"barChart", "lineChart", "pieChart", "barChart", "areaChart", "doughnutChart"};
-    const char *tag = tags[ch->type >= 0 && ch->type < 6 ? ch->type : 0];
+    static const char *const tags[7] = {"barChart",  "lineChart",     "pieChart",    "barChart",
+                                        "areaChart", "doughnutChart", "scatterChart"};
+    const char *tag = tags[ch->type >= 0 && ch->type < 7 ? ch->type : 0];
+    int xy = ch->type == 6;
     int round = ch->type == 2 || ch->type == 5;
     buf_f(b, "<c:%s>", tag);
     if (ch->type == 0) buf_s(b, "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>");
     if (ch->type == 3) buf_s(b, "<c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>");
     if (ch->type == 1 || ch->type == 4) buf_s(b, "<c:grouping val=\"standard\"/>");
+    if (xy) buf_s(b, "<c:scatterStyle val=\"lineMarker\"/>");
     buf_s(b, "<c:varyColors val=\"0\"/>");
     int ncols = ch->c2 - ch->c1 + 1, first = ncols > 1 ? ch->c1 + 1 : ch->c1,
         dr1 = ncols > 1 || 1 ? ch->r1 + 1 : ch->r1;
@@ -1287,18 +1292,19 @@ static void write_chart(Buf *b, Chart *ch)
         buf_f(b, "<c:ser><c:idx val=\"%d\"/><c:order val=\"%d\"/><c:tx><c:strRef><c:f>", idx, idx);
         put_ref_abs(b, sh, ch->r1, c);
         buf_s(b, "</c:f></c:strRef></c:tx>");
+        if (xy) buf_s(b, "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>"); /* points, not joined up */
         if (ncols > 1) {
-            buf_s(b, "<c:cat><c:strRef><c:f>");
+            buf_s(b, xy ? "<c:xVal><c:numRef><c:f>" : "<c:cat><c:strRef><c:f>");
             put_ref_abs(b, sh, dr1, ch->c1);
             char cn[8];
             col_name(ch->c1, cn);
-            buf_f(b, ":$%s$%d</c:f></c:strRef></c:cat>", cn, ch->r2 + 1);
+            buf_f(b, ":$%s$%d</c:f>%s", cn, ch->r2 + 1, xy ? "</c:numRef></c:xVal>" : "</c:strRef></c:cat>");
         }
-        buf_s(b, "<c:val><c:numRef><c:f>");
+        buf_s(b, xy ? "<c:yVal><c:numRef><c:f>" : "<c:val><c:numRef><c:f>");
         put_ref_abs(b, sh, dr1, c);
         char cn[8];
         col_name(c, cn);
-        buf_f(b, ":$%s$%d</c:f></c:numRef></c:val></c:ser>", cn, ch->r2 + 1);
+        buf_f(b, ":$%s$%d</c:f></c:numRef>%s</c:ser>", cn, ch->r2 + 1, xy ? "</c:yVal>" : "</c:val>");
         if (round) break;
     }
     if (ch->values)
@@ -1308,7 +1314,12 @@ static void write_chart(Buf *b, Chart *ch)
     if (ch->type == 5) buf_s(b, "<c:holeSize val=\"55\"/>");
     if (!round) buf_s(b, "<c:axId val=\"111\"/><c:axId val=\"222\"/>");
     buf_f(b, "</c:%s>", tag);
-    if (!round)
+    if (xy) /* both ways are numbers */
+        buf_s(
+            b,
+            "<c:valAx><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"222\"/></c:valAx>"
+            "<c:valAx><c:axId val=\"222\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:majorGridlines/><c:crossAx val=\"111\"/></c:valAx>");
+    else if (!round)
         buf_s(
             b,
             "<c:catAx><c:axId val=\"111\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"222\"/></c:catAx>"

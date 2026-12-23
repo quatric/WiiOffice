@@ -3015,9 +3015,9 @@ static void ribbon_draw(void)
         if (ui_btn(x + 216, y, 50, 56, "Values", 0, 11,
                    sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].values, sel_chart >= 0))
             do_cmd(CMD_CHARTVALUES, 0);
-        static const char *more[3] = {"Bar", "Area", "Ring"};
-        for (int i = 0; i < 3; i++)
-            if (ui_btn(x + 170, y + i * 20, 44, 19, more[i], 0, 11, 0, 1)) do_cmd(CMD_CHART, 3 + i);
+        static const char *more[4] = {"Bar", "Area", "Ring", "XY"};
+        for (int i = 0; i < 4; i++)
+            if (ui_btn(x + 170, y + i * 15, 44, 14, more[i], 0, 10, 0, 1)) do_cmd(CMD_CHART, 3 + i);
         static const char *cn[3] = {"Column", "Line", "Pie"};
         for (int i = 0; i < 3; i++) {
             float bx = x + i * 56;
@@ -3295,6 +3295,42 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
         return;
     }
     double top = nice_max(mx);
+    if (ch->type == 6) { /* scatter: the first column says how far along, the others how high */
+        double lo = mn < 0 ? -nice_max(-mn) : 0, left = 0, right = 0;
+        for (int i = 0; i < nrows; i++) {
+            Val v = cell_value(sh, dr1 + i, ch->c1);
+            double at = ncols > 1 ? v.n : i + 1;
+            if (ncols > 1 && v.t != V_NUM) continue;
+            if (at > right) right = at;
+            if (at < left) left = at;
+        }
+        right = nice_max(right);
+        if (left < 0) left = -nice_max(-left);
+        for (int g = 0; g <= 4; g++) {
+            float gy = py1 - (py1 - py0) * g / 4, gx = px0 + (px1 - px0) * g / 4;
+            gfx_line(px0, gy, px1, gy, RGB(217, 217, 217));
+            gfx_line(gx, py0, gx, py1, RGB(235, 235, 235));
+            char t[24];
+            double up = lo + (top - lo) * g / 4, along = left + (right - left) * g / 4;
+            snprintf(t, sizeof t, "%.4g", up);
+            gfx_text(0, 9, t, px0 - gfx_text_w(0, 9, t) - 3, gy + 3, RGB(89, 89, 89));
+            snprintf(t, sizeof t, "%.4g", along);
+            gfx_text(0, 9, t, gx - gfx_text_w(0, 9, t) / 2, py1 + 11, RGB(89, 89, 89));
+        }
+        for (int s = 0; s < nser; s++)
+            for (int i = 0; i < nrows; i++) {
+                Val u = cell_value(sh, dr1 + i, ch->c1), v = cell_value(sh, dr1 + i, first + s);
+                if (v.t != V_NUM || (ncols > 1 && u.t != V_NUM)) continue;
+                double at = ncols > 1 ? u.n : i + 1;
+                float cx = px0 + (float)((at - left) / (right - left)) * (px1 - px0);
+                float cy = py1 - (float)((v.n - lo) / (top - lo)) * (py1 - py0);
+                gfx_rect(cx - 3, cy - 3, 6, 6, series_col[s % 6]);
+                if (ch->values) chart_label(v.n, cx, cy - 4);
+            }
+        gfx_line(px0, py1, px1, py1, RGB(166, 166, 166));
+        gfx_line(px0, py0, px0, py1, RGB(166, 166, 166));
+        goto legend;
+    }
     if (ch->type == 3) { /* bars lie on their side: names down the left */
         float bx0 = x + 56, slot = (py1 - py0) / nrows;
         for (int g = 0; g <= 4; g++) {
