@@ -2477,6 +2477,13 @@ static int commit_input(const char *txt)
     }
     ckpt();
     sheet_set_input(SH(), ar, ac, txt);
+    if (txt[0] == '=') { /* a list shows as an error until it is given room, so say how */
+        int n = sheet_spill(SH(), ar, ac, 0);
+        if (n > 0)
+            ui_toast("This makes a list: Formulas > Spill Out shows all of it.");
+        else if (n == -1)
+            ui_toast("This makes a list: clear the cells below and right, then Spill Out.");
+    }
     return 1;
 }
 /* The editors hold 500 characters. Opening a longer cell in one would cut it, so it is left alone. */
