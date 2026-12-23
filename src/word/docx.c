@@ -1584,6 +1584,103 @@ int txt_load(const char *path)
     return 1;
 }
 
+/* one paragraph's words, with the marks Markdown has for bold, italic, struck out and linked text */
+static void md_text(Buf *b, const Para *p, int from, int upto, int heading)
+{
+    int bold = 0, ital = 0, gone = 0, link = 0;
+    for (int k = from; k <= upto; k++) {
+        Fmt f = {0};
+        if (k < upto) f = fmt_of(p->f[k]);
+        u32 c = k < upto ? p->t[k] : 0;
+        int nb = k < upto && !heading && (f.flags & F_B) != 0, ni = k < upto && (f.flags & F_I) != 0,
+            ns = k < upto && (f.flags & F_S) != 0, nl = k < upto ? f.link : 0;
+        int change = nb != bold || ni != ital || ns != gone || nl != link;
+        if (change) { /* a closing mark goes before the spaces it would otherwise follow */
+            size_t spaces = 0;
+            while (b->n > spaces && b->b[b->n - 1 - spaces] == ' ')
+                spaces++;
+            b->n -= spaces;
+            if (gone) buf_s(b, "~~");
+            if (ital) buf_s(b, "*");
+            if (bold) buf_s(b, "**");
+            if (link && nl != link) {
+                buf_s(b, "](");
+                buf_s(b, link_url(link));
+                buf_s(b, ")");
+            }
+            while (spaces--)
+                buf_s(b, " ");
+            while (c == ' ' && k < upto) { /* and an opening one after them */
+                buf_s(b, " ");
+                c = ++k < upto ? p->t[k] : 0;
+            }
+            if (nl && nl != link) buf_s(b, "[");
+            if (nb) buf_s(b, "**");
+            if (ni) buf_s(b, "*");
+            if (ns) buf_s(b, "~~");
+            bold = nb, ital = ni, gone = ns, link = nl;
+        }
+        if (k >= upto) break;
+        if (c == '\n')
+            buf_s(b, "  \n");
+        else if (c < 128 && c && strchr("\\`*_[]|<", (int)c)) {
+            buf_s(b, "\\");
+            buf_u8(b, c);
+        } else if (k == from && (c == '#' || c == '>' || c == '-' || c == '+')) {
+            buf_s(b, "\\"); /* not a heading, a quote or a list of its own */
+            buf_u8(b, c);
+        } else
+            buf_u8(b, c);
+    }
+}
+
+int md_save(const char *path)
+{
+    static const char *const head[ST_COUNT] = {"", "# ", "# ", "## ", "### "};
+    Buf b = {0};
+    for (int i = 0; i < D.n && !b.bad; i++) {
+        const Para *p = &D.p[i];
+        if (p->tbl) { /* a row: its cells are parted by tabs */
+            int first = !i || D.p[i - 1].tbl != p->tbl;
+            buf_s(&b, "|");
+            for (int from = 0, k = 0; k <= p->len; k++) {
+                if (k < p->len && p->t[k] != '\t') continue;
+                buf_s(&b, " ");
+                md_text(&b, p, from, k, 0);
+                buf_s(&b, " |");
+                from = k + 1;
+            }
+            buf_s(&b, "\n");
+            if (first) {
+                buf_s(&b, "|");
+                for (int k = 0; k < p->tbl; k++)
+                    buf_s(&b, " --- |");
+                buf_s(&b, "\n");
+            }
+            if (i + 1 >= D.n || D.p[i + 1].tbl != p->tbl) buf_s(&b, "\n");
+            continue;
+        }
+        if (!p->len) {
+            if (p->hr) buf_s(&b, "---\n\n");
+            continue;
+        }
+        if (p->list) {
+            for (int k = 0; k < p->indent; k++)
+                buf_s(&b, "    ");
+            char mark[16] = "- ";
+            if (p->list != 1) snprintf(mark, sizeof mark, "%d. ", para_number(i));
+            buf_s(&b, mark);
+        } else
+            buf_s(&b, head[p->style < ST_COUNT ? p->style : 0]);
+        md_text(&b, p, 0, p->len, p->style != ST_NORMAL);
+        /* the items of a list sit together; everything else is parted by an empty line */
+        buf_s(&b, p->list && i + 1 < D.n && D.p[i + 1].list ? "\n" : "\n\n");
+    }
+    int ok = !b.bad && file_save(path, b.b, b.n);
+    free(b.b);
+    return ok;
+}
+
 int txt_save(const char *path)
 {
     Buf b = {0};

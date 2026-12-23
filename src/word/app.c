@@ -356,7 +356,8 @@ static void fix_save_name(char *name, size_t cap)
 {
     for (char *c = name; *c; c++)
         if (*c == '/' || *c == '\\' || *c == ':') *c = '_';
-    if (!strcasecmp(ext_of(name), ".docx") || !strcasecmp(ext_of(name), ".txt")) return;
+    const char *ext = ext_of(name);
+    if (!strcasecmp(ext, ".docx") || !strcasecmp(ext, ".txt") || !strcasecmp(ext, ".md")) return;
     if (!strcasecmp(ext_of(name), ".doc")) name[strlen(name) - 4] = 0;
     strncat(name, ".docx", cap - strlen(name) - 1);
 }
@@ -364,6 +365,10 @@ static void fix_save_name(char *name, size_t cap)
 static int save_to(const char *p)
 {
     mkdir(DOC_DIR, 0777);
+    if (!strcasecmp(ext_of(p), ".md")) { /* a copy to hand on; the document stays what it was */
+        set_toast(md_save(p) ? "Exported as Markdown." : "Could not save (is an SD card inserted?).");
+        return 0; /* not a save, so nothing waiting on one goes ahead */
+    }
     int ok = !strcasecmp(ext_of(p), ".txt") ? txt_save(p) : docx_save(p);
     if (ok) {
         recent_add(DOC_DIR, p);

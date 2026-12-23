@@ -4,5 +4,6 @@ int docx_load(const char *path);
 int docx_save(const char *path);
 int txt_load(const char *path);
 int txt_save(const char *path);
+int md_save(const char *path); /* Markdown, to hand on: the document is not counted as saved by it */
 extern const char *font_names[4];
 #endif
