@@ -169,6 +169,7 @@ static const HelpRow help_rows[] = {
     {"F4 / Shift+F4", "Replace in this box, or skip"},
     {"Ctrl+Shift+S / F7", "Slide sorter"},
     {"Tab", "Next object"},
+    {"In a cell: arrows, Del", "Move, erase (F2 to start)"},
     {"In a table: type, Tab", "Fill cells, next cell"},
     {"Enter / F2", "Edit text"},
     {"Arrows (+Shift)", "Nudge object"},
@@ -649,6 +650,8 @@ static void show_prev_step(void)
 }
 
 static int tcell; /* the cell of the selected table that typing goes to */
+/* the cursor in that cell, once something has been typed there or F2 pressed: until then the arrows move the table */
+static int tcaret, tcaret_key = -1;
 
 static Obj *table_sel(void)
 {
@@ -2498,11 +2501,24 @@ static void canvas_draw_and_point(void)
         Obj *t = table_sel();
         float tx = sx + t->x * k, ty = sy + t->y * k, cw = t->w * k / t->cols, rh = t->h * k / t->rows;
         if (ui.click && ui_hover(tx, ty, t->w * k, t->h * k))
-            tcell = (int)((ui.my - ty) / rh) * t->cols + (int)((ui.mx - tx) / cw);
+            tcell = (int)((ui.my - ty) / rh) * t->cols + (int)((ui.mx - tx) / cw), tcaret_key = -1;
         if (tcell >= t->rows * t->cols) tcell = 0;
         float bx = tx + (tcell % t->cols) * cw, by = ty + (tcell / t->cols) * rh;
         gfx_frame(bx + 1, by + 1, cw - 1, rh - 1, C_ORANGE);
         gfx_frame(bx + 2, by + 2, cw - 3, rh - 3, C_ORANGE);
+        const SPara *p = tcell < t->np ? &t->p[tcell] : NULL;
+        int px = p ? (int)(p->size2 / 2.0f * k + 0.5f) : 0;
+        if (p && px >= 2 && tcaret_key == tcell + 1000 * cur && blink) { /* placed as the cell's text is drawn */
+            const char *line = p->s;
+            float ly = by + px + 4 * k;
+            int at = tcaret > (int)strlen(p->s) ? (int)strlen(p->s) : tcaret;
+            for (const char *nl; (nl = strchr(line, '\n')) && nl < p->s + at; line = nl + 1)
+                ly += px * 1.15f;
+            char before[200];
+            snprintf(before, sizeof before, "%.*s", (int)(p->s + at - line), line);
+            gfx_rect(bx + 6 * k + gfx_text_w(0, px, before), ly - px * 0.8f, 1.5f, px,
+                     tcell < t->cols ? RGB(255, 255, 255) : RGB(0, 0, 0));
+        }
     }
     for (int i = 0; i < s->n; i++) {
         Obj *o = &s->o[i];
@@ -2929,6 +2945,7 @@ static void handle_key(const input_key_event *ev)
         int cells = t->rows * t->cols;
         if (tcell >= cells) tcell = 0;
         if (ev->code == 0x2B) {
+            tcaret_key = -1;
             tcell = (tcell + ((ev->mods & INPUT_MOD_SHIFT) ? cells - 1 : 1)) % cells;
             return;
         }
@@ -2936,18 +2953,53 @@ static void handle_key(const input_key_event *ev)
             ui_osk("Cell text", t->p[tcell].s, 0, 190, on_osk_tcell);
             return;
         }
-        int len = (int)strlen(t->p[tcell].s);
-        if (ev->code == 0x2A || (ev->ch >= 32 && ev->ch < 127 && len < 190)) {
+        int len = (int)strlen(t->p[tcell].s), here = tcell + 1000 * cur, typing = tcaret_key == here;
+        if (tcaret > len) tcaret = len;
+        if (ev->code == 0x3B) { /* F2 */
+            tcaret_key = here, tcaret = len;
+            return;
+        }
+        if (typing) {
+            const char *s = t->p[tcell].s;
+            if (ev->code == 0x50) {
+                if (tcaret > 0) tcaret = char_left(s, tcaret);
+                return;
+            }
+            if (ev->code == 0x4F) {
+                if (tcaret < len) tcaret = char_right(s, tcaret);
+                return;
+            }
+            if (ev->code == 0x4A || ev->code == 0x4D) {
+                tcaret = ev->code == 0x4A ? 0 : len;
+                return;
+            }
+            if (ev->code == 0x29) {
+                tcaret_key = -1;
+                return;
+            }
+        }
+        int typed = ev->ch >= 32 && ev->ch < 127 && len < 190, back = ev->code == 0x2A;
+        int forward = typing && ev->code == 0x4C;
+        if (typed || back || forward) {
             char buf[200];
             static int last_cell = -1;
-            if (last_cell != tcell + 1000 * cur) ckpt(), last_cell = tcell + 1000 * cur;
+            if (last_cell != here) ckpt(), last_cell = here;
             t = table_sel();
             snprintf(buf, sizeof buf, "%s", t->p[tcell].s);
             len = (int)strlen(buf);
-            if (ev->code == 0x2A) {
-                if (len) buf[char_left(buf, len)] = 0;
-            } else
-                buf[len] = ev->ch, buf[len + 1] = 0;
+            if (!typing || tcaret > len) tcaret = len;
+            tcaret_key = here;
+            if (typed) {
+                memmove(buf + tcaret + 1, buf + tcaret, len - tcaret + 1);
+                buf[tcaret++] = ev->ch;
+            } else if (back && tcaret > 0) {
+                int from = char_left(buf, tcaret);
+                memmove(buf + from, buf + tcaret, len - tcaret + 1);
+                tcaret = from;
+            } else if (forward && tcaret < len) {
+                int to = char_right(buf, tcaret);
+                memmove(buf + tcaret, buf + to, len - to + 1);
+            }
             cell_set(t, tcell, buf);
             return;
         }
