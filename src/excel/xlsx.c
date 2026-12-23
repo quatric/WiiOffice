@@ -575,6 +575,10 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.type = above && (above[0] == '0' || above[0] == 'f') ? RULE_BELOW : RULE_ABOVE;
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "containsBlanks")) {
+            x->pend.type = RULE_BLANK;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+            x->rule = -1;
         } else if (x->rule >= 0 && t && !strcmp(t, "top10")) {
             const char *bottom = attr(a, "bottom"), *rank = attr(a, "rank"), *percent = attr(a, "percent");
             if (!percent || percent[0] == '0' || percent[0] == 'f') { /* a percentage is not a count */
@@ -1689,6 +1693,13 @@ int xlsx_save(const char *path)
                 buf_f(&sx,
                       "<cfRule type=\"top10\" dxfId=\"%d\" priority=\"%d\" rank=\"%d\"%s/></conditionalFormatting>",
                       q->type == RULE_TOP, i + 1, (int)q->val, q->type == RULE_BOTTOM ? " bottom=\"1\"" : "");
+                continue;
+            }
+            if (q->type == RULE_BLANK) {
+                buf_f(&sx,
+                      "<cfRule type=\"containsBlanks\" dxfId=\"2\" priority=\"%d\"><formula>LEN(TRIM(%s))=0</formula>"
+                      "</cfRule></conditionalFormatting>",
+                      i + 1, p1);
                 continue;
             }
             if (q->type == RULE_DUP) {

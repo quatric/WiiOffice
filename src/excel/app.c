@@ -3652,6 +3652,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Below average", CMD_RULE, RULE_BELOW, 0xFFFFFFFF, 0);
         ui_popup_add("Top 10", CMD_RULE, RULE_TOP, 0xFFFFFFFF, 0);
         ui_popup_add("Bottom 10", CMD_RULE, RULE_BOTTOM, 0xFFFFFFFF, 0);
+        ui_popup_add("Blank cells", CMD_RULE, RULE_BLANK, 0xFFFFFFFF, 0);
         ui_popup_add("Equal to...", CMD_RULE, RULE_EQ, 0xFFFFFFFF, 0);
         break;
     case CMD_RULE: {
@@ -4905,6 +4906,19 @@ static void draw_grid(void)
                     const u32 *at = k ? bsearch(&k, keys, n, sizeof *keys, key_order) : NULL;
                     if (at && ((at > keys && at[-1] == k) || (at + 1 < keys + n && at[1] == k)))
                         gfx_rect(x, y, cw(c), rh(r), RGB(255, 199, 206));
+                    x += cw(c);
+                }
+                y += rh(r);
+            }
+            continue;
+        }
+        if (q->type == RULE_BLANK) { /* before the sums: there may be no numbers at all */
+            y = gy0;
+            for (int r = first_row(); r <= lastr; r = next_row(r)) {
+                x = gx0;
+                for (int c = first_col(); c <= lastc; c = next_col(c)) {
+                    if (r >= q->r1 && r <= q->r2 && c >= q->c1 && c <= q->c2 && cell_value(sh, r, c).t == V_EMPTY)
+                        gfx_rect(x, y, cw(c), rh(r), RGB(255, 235, 156));
                     x += cw(c);
                 }
                 y += rh(r);
