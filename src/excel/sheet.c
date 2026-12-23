@@ -5,6 +5,7 @@
 #include <math.h>
 #include <ctype.h>
 #include <time.h>
+#include "rex.h"
 #include "sheet.h"
 #include "utf8step.h"
 
@@ -1782,6 +1783,105 @@ static Val fn_shape(const char *name, Val *a, int n)
     return list_done(len[0], len[1]);
 }
 
+/* REGEXTEST, REGEXEXTRACT and REGEXREPLACE */
+static Val fn_regex(const char *name, Val *a, int n)
+{
+    int test = !strcasecmp(name, "REGEXTEST"), swap = !strcasecmp(name, "REGEXREPLACE");
+    if (n < (swap ? 3 : 2)) return verr("#N/A");
+    Val v[5];
+    for (int k = 0; k < 5; k++) {
+        v[k] = k < n ? to_scalar(a[k]) : vstr("");
+        if (v[k].t == V_ERR) return v[k];
+    }
+    char text[256], pattern[256], with[256];
+    val_text(&v[0], 0, text, sizeof text);
+    val_text(&v[1], 0, pattern, sizeof pattern);
+    val_text(&v[2], 0, with, sizeof with);
+    int nocase_at = test ? 2 : swap ? 4 : 3;
+    Rex *r = rex_new(pattern, v[nocase_at].n != 0);
+    if (!r) return verr("#VALUE!");
+    int at[REX_GROUPS * 2], got = rex_find(r, text, 0, at);
+    Val out = verr("#VALUE!");
+    if (got < 0) {
+        /* too slow to finish */
+    } else if (test)
+        out = vbool(got);
+    else if (swap) {
+        /* occurrence: 0 every one, 2 the second, -1 the last */
+        int which = (int)v[3].n, total = 0, len = (int)strlen(text);
+        if (which < 0) {
+            for (int from = 0, m[REX_GROUPS * 2]; from <= len && rex_find(r, text, from, m) == 1; total++)
+                from = m[1] > m[0] ? m[1] : m[1] + 1;
+            which = total + which + 1;
+            if (which < 1) which = -1; /* there aren't that many */
+        }
+        char o[256];
+        size_t used = 0;
+        int done = 0, nth = 0;
+#define KEEP(s, k)                                                                                                     \
+    for (int q_ = 0; q_ < (k) && used < sizeof o - 1; q_++)                                                            \
+    o[used++] = (s)[q_]
+        for (int from = 0; got == 1 && from <= len;) {
+            if (!which || ++nth == which) {
+                KEEP(text + done, at[0] - done);
+                for (const char *p = with; *p; p++) {
+                    int brace = p[0] == '$' && p[1] == '{' && p[2] >= '0' && p[2] <= '9' && p[3] == '}';
+                    if (brace || (p[0] == '$' && p[1] >= '0' && p[1] <= '9')) {
+                        int g = p[1 + brace] - '0';
+                        if (at[g * 2] >= 0 && at[g * 2 + 1] >= at[g * 2])
+                            KEEP(text + at[g * 2], at[g * 2 + 1] - at[g * 2]);
+                        p += brace ? 3 : 1;
+                    } else if (p[0] == '$' && p[1] == '$')
+                        KEEP(p, 1), p++;
+                    else
+                        KEEP(p, 1);
+                }
+                done = at[1];
+            }
+            from = at[1] > at[0] ? at[1] : at[1] + 1;
+            if (from > len) break;
+            got = rex_find(r, text, from, at);
+        }
+        KEEP(text + done, (int)strlen(text + done));
+#undef KEEP
+        o[used] = 0;
+        if (got >= 0) out = vstr(o);
+    } else if (!got)
+        out = verr("#N/A");
+    else {
+        int mode = (int)v[2].n, len = (int)strlen(text), groups = rex_groups(r);
+        char piece[256];
+        if (mode == 0) {
+            snprintf(piece, sizeof piece, "%.*s", at[1] - at[0], text + at[0]);
+            out = vstr(piece);
+        } else if (mode == 1 || mode == 2) { /* every match, or the brackets of the first */
+            int count = 0, m[REX_GROUPS * 2];
+            if (mode == 1)
+                for (int from = 0; from <= len && rex_find(r, text, from, m) == 1; count++)
+                    from = m[1] > m[0] ? m[1] : m[1] + 1;
+            else
+                count = groups;
+            int rows = mode == 1 ? count : 1, cols = mode == 1 ? 1 : count;
+            if (count && list_fits(rows, cols)) {
+                for (int k = 0, from = 0; k < count; k++) {
+                    int b = -1, e = -1;
+                    if (mode == 2)
+                        b = at[(k + 1) * 2], e = at[(k + 1) * 2 + 1];
+                    else if (rex_find(r, text, from, m) == 1) {
+                        b = m[0], e = m[1];
+                        from = m[1] > m[0] ? m[1] : m[1] + 1;
+                    }
+                    snprintf(piece, sizeof piece, "%.*s", b >= 0 && e >= b ? e - b : 0, b >= 0 ? text + b : "");
+                    list_put(mode == 1 ? k : 0, mode == 1 ? 0 : k, 0, piece);
+                }
+                out = list_done(rows, cols);
+            }
+        }
+    }
+    rex_free(r);
+    return out;
+}
+
 /* TOCOL, TOROW, TEXTSPLIT, SORTBY and FREQUENCY */
 static Val fn_spread(const char *name, Val *a, int n)
 {
@@ -2877,6 +2977,8 @@ static Val call_fn(const char *name, Val *a, int n)
         !strcasecmp(name, "WRAPROWS") || !strcasecmp(name, "WRAPCOLS") || !strcasecmp(name, "EXPAND") ||
         !strcasecmp(name, "ARRAYTOTEXT") || !strcasecmp(name, "VALUETOTEXT"))
         return fn_shape(name, a, n);
+    if (!strcasecmp(name, "REGEXTEST") || !strcasecmp(name, "REGEXEXTRACT") || !strcasecmp(name, "REGEXREPLACE"))
+        return fn_regex(name, a, n);
     if (!strcasecmp(name, "TOCOL") || !strcasecmp(name, "TOROW") || !strcasecmp(name, "TEXTSPLIT") ||
         !strcasecmp(name, "SORTBY") || !strcasecmp(name, "FREQUENCY"))
         return fn_spread(name, a, n);
