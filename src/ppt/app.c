@@ -92,6 +92,8 @@ enum {
     CMD_SORTER,
     CMD_FINDTEXT,
     CMD_REPLTEXT,
+    CMD_REPLMENU,
+    CMD_REPLONE,
     CMD_HELP,
     CMD_TRANS,
     CMD_TRANSALL,
@@ -155,7 +157,8 @@ static const HelpRow help_rows[] = {
     {"Ctrl+] / [", "Bring front, send back"},
     {"Ctrl+Shift+E / M", "Centre across, down"},
     {"Ctrl+Up / Down", "Move slide earlier, later"},
-    {"Ctrl+F / H", "Find, replace all"},
+    {"Ctrl+F / H", "Find, replace"},
+    {"F4 / Shift+F4", "Replace in this box, or skip"},
     {"Ctrl+Shift+S / F7", "Slide sorter"},
     {"Tab", "Next object"},
     {"In a table: type, Tab", "Fill cells, next cell"},
@@ -392,9 +395,9 @@ static const char *find_nocase(const char *s, const char *what)
     return NULL;
 }
 
-static void on_osk_find(const char *w)
+/* select the next object that holds find_s */
+static void find_next(void)
 {
-    snprintf(find_s, sizeof find_s, "%.63s", w);
     if (!find_s[0]) return;
     /* the next object after the selected one that holds the text */
     for (int k = 0; k <= DK.n; k++) {
@@ -413,32 +416,47 @@ static void on_osk_find(const char *w)
     ui_toast("No matches found.");
 }
 
-static void on_osk_with(const char *with)
+static void on_osk_find(const char *w)
+{
+    snprintf(find_s, sizeof find_s, "%.63s", w);
+    find_next();
+}
+
+/* replace every match in one object; counts them, taking an undo step before the first of all */
+static int replace_obj(Obj *o, const char *with, int before)
 {
     int count = 0, n = (int)strlen(find_s);
-    if (!n) return;
+    for (int k = 0; k < o->np; k++) {
+        SPara *p = &o->p[k];
+        if (!find_nocase(p->s, find_s)) continue;
+        char out[2048];
+        int len = 0;
+        for (const char *c = p->s; *c && len < (int)sizeof out - 1;) {
+            if (!strncasecmp(c, find_s, n)) {
+                len += snprintf(out + len, sizeof out - len, "%s", with);
+                c += n;
+                if (!before && !count) ckpt();
+                count++;
+            } else
+                out[len++] = *c++;
+        }
+        out[len < (int)sizeof out ? len : (int)sizeof out - 1] = 0;
+        char *d = strdup(out);
+        if (d) {
+            free(p->s);
+            p->s = d;
+        }
+    }
+    return count;
+}
+
+static void on_osk_with(const char *with)
+{
+    int count = 0;
+    if (!find_s[0]) return;
     for (int i = 0; i < DK.n; i++)
         for (int j = 0; j < DK.s[i]->n; j++)
-            for (int k = 0; k < DK.s[i]->o[j].np; k++) {
-                SPara *p = &DK.s[i]->o[j].p[k];
-                if (!find_nocase(p->s, find_s)) continue;
-                char out[2048];
-                int len = 0;
-                for (const char *c = p->s; *c && len < (int)sizeof out - 1;) {
-                    if (!strncasecmp(c, find_s, n)) {
-                        len += snprintf(out + len, sizeof out - len, "%s", with);
-                        c += n;
-                        if (!count++) ckpt();
-                    } else
-                        out[len++] = *c++;
-                }
-                out[len < (int)sizeof out ? len : (int)sizeof out - 1] = 0;
-                char *d = strdup(out);
-                if (d) {
-                    free(p->s);
-                    p->s = d;
-                }
-            }
+            count += replace_obj(&DK.s[i]->o[j], with, count);
     if (count) deck_modified = 1, want_thumb = 1;
     static char msg[48];
     snprintf(msg, sizeof msg, "Replaced %d match%s.", count, count == 1 ? "" : "es");
@@ -449,6 +467,41 @@ static void on_osk_replace(const char *w)
 {
     snprintf(find_s, sizeof find_s, "%.63s", w);
     if (find_s[0]) ui_osk("Replace all with", "", 0, 63, on_osk_with);
+}
+
+/* one text box at a time */
+static char repl_from[64], repl_to[64];
+static int repl_ready;
+
+static int has_match(const Obj *o)
+{
+    for (int k = 0; k < o->np; k++)
+        if (find_nocase(o->p[k].s, find_s)) return 1;
+    return 0;
+}
+
+static void replace_here(void)
+{
+    snprintf(find_s, sizeof find_s, "%s", repl_from);
+    if (sel >= 0 && sel < DK.s[cur]->n && replace_obj(&DK.s[cur]->o[sel], repl_to, 0))
+        deck_modified = 1, want_thumb = 1;
+    find_next();
+}
+
+static void on_osk_one_with(const char *with)
+{
+    snprintf(repl_to, sizeof repl_to, "%.63s", with);
+    snprintf(find_s, sizeof find_s, "%s", repl_from);
+    repl_ready = 1;
+    edit_obj = -1;
+    if (!(sel >= 0 && sel < DK.s[cur]->n && has_match(&DK.s[cur]->o[sel]))) find_next();
+    ui_toast("F4 replaces in this box; Shift+F4 skips it.");
+}
+
+static void on_osk_one(const char *w)
+{
+    snprintf(repl_from, sizeof repl_from, "%.63s", w);
+    if (repl_from[0]) ui_osk("Replace with", repl_to, 0, 63, on_osk_one_with);
 }
 
 /* every slide at once, to jump about in the deck */
@@ -1689,6 +1742,18 @@ static void do_cmd(int cmd, int arg)
     case CMD_FINDTEXT:
         ui_osk("Find", find_s, 0, 63, on_osk_find);
         break;
+    case CMD_REPLMENU:
+        ui_popup_open(220, 140);
+        ui_popup_add("Replace all...", CMD_REPLTEXT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("One box at a time...", CMD_REPLONE, 1, 0xFFFFFFFF, 0);
+        if (repl_ready) ui_popup_add("Replace in this box (F4)", CMD_REPLONE, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_REPLONE:
+        if (arg || !repl_ready)
+            ui_osk("Find what", repl_from, 0, 63, on_osk_one);
+        else
+            replace_here();
+        break;
     case CMD_REPLTEXT:
         ui_osk("Find what", "", 0, 63, on_osk_replace);
         break;
@@ -2647,7 +2712,7 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_FINDTEXT, 0);
             return;
         case 'h':
-            do_cmd(CMD_REPLTEXT, 0);
+            do_cmd(CMD_REPLMENU, 0);
             return;
         case 'l':
             do_cmd(CMD_ALIGN, AL_L);
@@ -2720,6 +2785,13 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x45:
         do_cmd(CMD_SAVEAS, 0);
+        return;
+    case 0x3D:
+        if (repl_ready && shift) {
+            snprintf(find_s, sizeof find_s, "%s", repl_from);
+            find_next();
+        } else if (repl_ready)
+            do_cmd(CMD_REPLONE, 0);
         return;
     case 0x3E:
         start_show(!shift);
