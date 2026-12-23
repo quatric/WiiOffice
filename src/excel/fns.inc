@@ -1576,6 +1576,25 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         NUMRET((lo + hi) / 2);
     }
+    if (IS("ACCRINT")) { /* (issue, first interest, settlement, rate, par, payments a year, basis, from issue) */
+        WANT(6);
+        double issue = floor(ARG(0)), first = floor(ARG(1)), settle = floor(ARG(2)), rate = ARG(3), par = ARG(4);
+        int freq = IARG(5), basis = n > 6 ? IARG(6) : 0, whole = n > 7 ? ARG(7) != 0 : 1;
+        if (e || issue < 0 || first < 0 || settle <= issue || rate <= 0 || par <= 0 ||
+            (freq != 1 && freq != 2 && freq != 4) || basis < 0 || basis > 4)
+            RET(verr("#NUM!"));
+        double from = !whole && settle > first ? first : issue, part = 0;
+        if (basis != 1)
+            part = year_frac(from, settle, basis);
+        else /* actual days, each coupon period measured against its own length */
+            for (int k = -1200; k < 1200; k++) {
+                double a0 = coupon_date(first, -k * (12 / freq)), a1 = coupon_date(first, -(k + 1) * (12 / freq));
+                if (a0 >= settle) break;
+                if (a1 <= from) continue;
+                part += (fmin(a1, settle) - fmax(a0, from)) / (a1 - a0) / freq;
+            }
+        NUMRET(par * rate * part);
+    }
     if (IS("DISC") || IS("PRICEDISC") || IS("YIELDDISC") || IS("INTRATE") || IS("RECEIVED") || IS("ACCRINTM")) {
         WANT(IS("ACCRINTM") ? 3 : 4);
         double from = floor(ARG(0)), to = floor(ARG(1)), x = ARG(2);
