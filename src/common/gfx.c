@@ -197,6 +197,8 @@ void gfx_text_turned(int face, int px, const char *s, float x, float y, float de
     while ((cp = gfx_utf8_next(&s))) {
         GCell *g = gc_get(face, px, cp);
         if (g->tex) { /* each letter turns about its own middle, which is carried round the start */
+            g->tex->handlex = g->tex->handley = 0; /* or it would swing about a corner */
+            g->tex->offsetx = g->tex->offsety = 0;
             float mx = along + g->left + g->tex->w / 2.0f, my = g->tex->h / 2.0f - g->top;
             GRRLIB_DrawImg(x + mx * c + my * n - g->tex->w / 2.0f, y - mx * n + my * c - g->tex->h / 2.0f, g->tex, -deg,
                            1, 1, color);

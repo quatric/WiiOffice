@@ -186,6 +186,8 @@ enum {
     CMD_AREAMENU,
     CMD_GROUPMENU,
     CMD_PROTMENU,
+    CMD_TURNMENU,
+    CMD_TURN,
     CMD_PROTECT,
     CMD_GROUP,
     CMD_AREA,
@@ -2714,6 +2716,39 @@ static int cell_px(const CStyle *s, int usual)
     return s->size ? (usual * s->size + 5) / 11 : usual;
 }
 
+static void st_turn(CStyle *s, int a)
+{
+    s->turn = (u8)a;
+}
+
+/* rows grow to hold text that has just been stood at an angle; they are not shrunk again */
+static void fit_turned(void)
+{
+    Sheet *sh = SH();
+    for (int r = rmin(); r <= rmax() && r < MAXR; r++)
+        for (int c = cmin(); c <= cmax() && c < MAXC; c++) {
+            const Cell *x = sheet_cell(sh, r, c, 0);
+            if (!x || !sh->rowh[r]) continue;
+            CStyle st = style_get(x->style);
+            char t[128];
+            Val v = cell_value(sh, r, c);
+            val_text(&v, st.numfmt, t, sizeof t);
+            if (!st.turn || !t[0]) continue;
+            int px = cell_px(&st, 14), letters = 0;
+            float w = gfx_text_w(FACE(0, st.flags & S_B, st.flags & S_I), px, t), need;
+            for (const char *p = t; *p; p++)
+                letters += (*p & 0xC0) != 0x80;
+            if (st.turn == 255)
+                need = letters * px + 8;
+            else if (st.turn % 90 == 0)
+                need = w + 8;
+            else
+                need = (w + px) * 0.708f + 6;
+            if (need > 400) need = 400;
+            if (sh->rowh[r] < need) sh->rowh[r] = (int)need;
+        }
+}
+
 /* one step through the usual sizes, making the rows tall enough to hold it */
 static void grow_text(int dir)
 {
@@ -4129,6 +4164,19 @@ static void do_cmd(int cmd, int arg)
         SH()->no_zero = !SH()->no_zero;
         book_touch();
         break;
+    case CMD_TURNMENU: {
+        static const char *const how[6] = {"Level",        "Slant up",       "Slant down",
+                                           "Read upwards", "Read downwards", "Letters stacked"};
+        static const int turn[6] = {0, 45, 135, 90, 180, 255};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 6; i++)
+            ui_popup_add(how[i], CMD_TURN, turn[i], 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_TURN:
+        apply_style(st_turn, arg, 0);
+        fit_turned();
+        break;
     case CMD_PROTMENU:
         ui_popup_open(px_, py_);
         ui_popup_add(SH()->protect[0] ? "Unprotect sheet" : "Protect sheet", CMD_PROTECT, 0, 0xFFFFFFFF, 0);
@@ -4916,7 +4964,12 @@ static void ribbon_draw(void)
                                     : "Bottom",
                    0, 10, cs.valign != 0, 1))
             do_cmd(CMD_VALIGN, 0);
-        x += 132;
+        if (ui_btn(x + 134, y, 46, 24, "Angle v", 0, 10, cs.turn != 0, 1)) {
+            px_ = x + 134;
+            py_ = y + 24;
+            do_cmd(CMD_TURNMENU, 0);
+        }
+        x += 182;
         ui_group_label(x0, x - x0, "Alignment");
         ui_vsep(x, y, 62);
         x += 4;
