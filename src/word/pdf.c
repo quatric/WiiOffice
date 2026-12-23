@@ -45,7 +45,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             pdfw_words(o, run, n, face, pt, rx, ry, ink);
             n = 0;
         }
-        if ((f.flags & F_HL) && cp != '\n') pdfw_box(o, x, top, adv, l->h, 0xFFF05A);
+        if ((f.flags & F_HL) && cp != '\n') pdfw_box(o, x, top, adv, l->h, hl_colors[f.hl < HL_COUNT ? f.hl : 0]);
         if (((f.flags & F_U) || f.link) && cp != '\n') pdfw_box(o, x, base + 1.5f, adv, 0.7f, col);
         if ((f.flags & F_DBLU) && cp != '\n') {
             pdfw_box(o, x, base + 1.5f, adv, 0.6f, col);

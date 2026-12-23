@@ -1258,6 +1258,15 @@ static int sel_all_have(int flag)
     return 1;
 }
 
+const u32 hl_colors[HL_COUNT] = {0xFFF05A, 0x00FF00, 0x00FFFF, 0xFF00FF, 0x0000FF, 0xFF0000, 0x000080, 0x008080,
+                                 0x008000, 0x800080, 0x800000, 0x808000, 0x808080, 0xC0C0C0, 0x000000};
+const char *const hl_names[HL_COUNT] = {"Yellow",   "Bright green", "Turquoise", "Pink",       "Blue",
+                                        "Red",      "Dark blue",    "Teal",      "Green",      "Violet",
+                                        "Dark red", "Olive",        "Grey",      "Light grey", "Black"};
+const char *const hl_words[HL_COUNT] = {"yellow",  "green",      "cyan",     "magenta",   "blue",
+                                        "red",     "darkBlue",   "darkCyan", "darkGreen", "darkMagenta",
+                                        "darkRed", "darkYellow", "darkGray", "lightGray", "black"};
+
 static void fn_flag(Fmt *f, void *arg)
 {
     int v = *(int *)arg;
@@ -1265,6 +1274,22 @@ static void fn_flag(Fmt *f, void *arg)
         f->flags |= v;
     else
         f->flags &= ~(-v);
+    if (!(f->flags & F_HL)) f->hl = 0;
+}
+static void fn_hl(Fmt *f, void *arg)
+{
+    int which = *(int *)arg;
+    if (which < 0 || which >= HL_COUNT) {
+        f->flags &= ~F_HL;
+        f->hl = 0;
+    } else {
+        f->flags |= F_HL;
+        f->hl = which;
+    }
+}
+void ed_highlight(int which)
+{
+    apply_fmt(fn_hl, &which);
 }
 static void fn_size(Fmt *f, void *arg)
 {

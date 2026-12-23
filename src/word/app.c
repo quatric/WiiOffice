@@ -163,6 +163,8 @@ enum {
     CMD_TYPE,
     CMD_FONTMENU,
     CMD_COLORMENU,
+    CMD_HLMENU,
+    CMD_HIGHLIGHT,
     CMD_SIZEMENU,
     CMD_SIZE
 };
@@ -1044,6 +1046,10 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         ed_toggle(arg);
         break;
+    case CMD_HIGHLIGHT:
+        ck(0);
+        ed_highlight(arg);
+        break;
     case CMD_CASE:
         ck(0);
         ed_change_case();
@@ -1574,6 +1580,12 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < 8; i++)
             popup_add(palette_names[i], CMD_COLOR, palette[i], palette[i], 0);
         break;
+    case CMD_HLMENU:
+        pn = 0;
+        popup_add("No highlight", CMD_HIGHLIGHT, -1, 0xFFFFFFFF, 0);
+        for (int i = 0; i < HL_COUNT; i++)
+            popup_add(hl_names[i], CMD_HIGHLIGHT, i, hl_colors[i], 0);
+        break;
     case CMD_SIZEMENU:
         pn = 0;
         {
@@ -1710,7 +1722,11 @@ static void ribbon_draw(void)
         x0 = x;
         if (btn(x, y, 30, 24, "x\u00b2", 0, 13, cur_flag(F_SUP), 1)) do_cmd(CMD_FLAG, F_SUP);
         if (btn(x + 32, y, 30, 24, "x\u2082", 0, 13, cur_flag(F_SUB), 1)) do_cmd(CMD_FLAG, F_SUB);
-        if (btn(x + 64, y, 30, 24, NULL, 0, 13, cur_flag(F_HL), 1)) do_cmd(CMD_FLAG, F_HL);
+        if (btn(x + 64, y, 30, 24, NULL, 0, 13, cur_flag(F_HL), 1)) {
+            px_ = x + 64;
+            py_ = y + 25;
+            do_cmd(CMD_HLMENU, 0);
+        }
         gfx_rect(x + 69, y + 5, 20, 14, RGB(255, 240, 90));
         gfx_text(0, 12, "ab", x + 72, y + 16, C_TEXT);
         if (btn(x, y + 28, 30, 24, "Aa", 0, 13, 0, 1)) do_cmd(CMD_CASE, 0);
@@ -2077,7 +2093,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             adv = gfx_adv_em(face, shown_char(cp, f)) * pt;
         adv += ln_stretch(l, cp, i);
         if ((f.flags & F_HL) && cp != '\n' && !has_sel)
-            gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, RGB(255, 240, 90));
+            gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, (hl_colors[f.hl < HL_COUNT ? f.hl : 0] << 8) | 255);
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
             u32 col = f.link ? RGB(5, 99, 193) : f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
             gfx_glyph(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),

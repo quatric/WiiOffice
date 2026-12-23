@@ -748,7 +748,15 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->rf.flags &= ~F_CAPS;
         } else if (!strcmp(el, "w:highlight")) {
             const char *v = attr(a, "w:val");
-            if (v && strcmp(v, "none")) s->rf.flags |= F_HL;
+            if (v && strcmp(v, "none")) {
+                s->rf.flags |= F_HL;
+                s->rf.hl = 0;
+                for (int i = 1; i < HL_COUNT; i++)
+                    if (!strcmp(v, hl_words[i])) s->rf.hl = i;
+            } else if (v) {
+                s->rf.flags &= ~F_HL;
+                s->rf.hl = 0;
+            }
         } else if (!strcmp(el, "w:vertAlign")) {
             const char *v = attr(a, "w:val");
             if (v && !strcmp(v, "superscript")) s->rf.flags |= F_SUP;
@@ -1150,7 +1158,11 @@ static void put_rpr(Buf *b, Fmt f)
         buf_s(b, "<w:u w:val=\"double\"/>");
     else if (f.flags & F_U)
         buf_s(b, "<w:u w:val=\"single\"/>");
-    if (f.flags & F_HL) buf_s(b, "<w:highlight w:val=\"yellow\"/>");
+    if (f.flags & F_HL) {
+        buf_s(b, "<w:highlight w:val=\"");
+        buf_s(b, hl_words[f.hl < HL_COUNT ? f.hl : 0]);
+        buf_s(b, "\"/>");
+    }
     if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
     if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");
     if (f.color) {
