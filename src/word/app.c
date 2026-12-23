@@ -538,6 +538,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Z / Y", "Undo, redo"},
     {"Ctrl+X / C / V", "Cut, copy, paste"},
     {"Ctrl+Alt+V", "Paste text without formatting"},
+    {"Ctrl+Alt+C R T E", "Type \u00a9 \u00ae \u2122 \u20ac"},
     {"Alt+Shift+D / T", "Insert the date, the time"},
     {"Ctrl+A", "Select all"},
     {"Ctrl+F / G / H", "Find, next, replace"},
@@ -2146,6 +2147,17 @@ static void handle_key(const input_key_event *ev)
         do_cmd(CMD_DATE, ev->code == 0x17);
         want_scroll = 1;
         return;
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT)) { /* Ctrl+Alt+C, R, T, E: the signs Office types this way */
+        int sign = ev->code == 0x06   ? 0xA9
+                   : ev->code == 0x15 ? 0xAE
+                   : ev->code == 0x17 ? 0x2122
+                   : ev->code == 0x08 ? 0x20AC
+                                      : 0;
+        if (sign) {
+            do_cmd(CMD_SYMBOL, sign);
+            return;
+        }
     }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x19) { /* Ctrl+Alt+V */
         ck(0);
