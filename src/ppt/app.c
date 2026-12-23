@@ -124,6 +124,8 @@ enum {
     CMD_EDITTEXT,
     CMD_RESHAPEMENU,
     CMD_PAINTER,
+    CMD_GROUP,
+    CMD_UNGROUP,
     CMD_RESHAPE,
     CMD_SHAPEMENU
 };
@@ -907,6 +909,55 @@ static void group_clear(void)
         CS()->o[i].marked = 0;
 }
 
+static u16 next_group(const Slide *s)
+{
+    u16 top = 0;
+    for (int i = 0; i < s->n; i++)
+        if (s->o[i].grp > top) top = s->o[i].grp;
+    return (u16)(top + 1);
+}
+
+/* a member of a group brings the whole group into the selection */
+static void group_expand(void)
+{
+    if (!DK.n || sel < 0 || sel >= CS()->n || !CS()->o[sel].grp || edit_obj >= 0) return;
+    Slide *s = CS();
+    int members = 0;
+    for (int i = 0; i < s->n; i++)
+        members += s->o[i].grp == s->o[sel].grp;
+    for (int i = 0; members > 1 && i < s->n; i++)
+        if (s->o[i].grp == s->o[sel].grp) s->o[i].marked = 1;
+}
+
+/* several objects become one, standing together in the order where the topmost of them was */
+static void group_objects(void)
+{
+    Slide *s = CS();
+    int count = 0, top = 0;
+    for (int i = 0; i < s->n; i++)
+        if (chosen(i)) count++, top = i;
+    if (count < 2) {
+        ui_toast("Select two or more objects (Shift+click).");
+        return;
+    }
+    ckpt();
+    u16 id = next_group(s);
+    Obj *order = malloc(s->n * sizeof *order);
+    if (!order) return;
+    int n = 0, held = sel;
+    for (int i = 0; i < s->n; i++)
+        if (chosen(i)) s->o[i].grp = id, s->o[i].marked = 1;
+    for (int pass = 0; pass < 3; pass++) /* below, the group, above */
+        for (int i = 0; i < s->n; i++)
+            if (pass == (s->o[i].grp == id ? 1 : i < top ? 0 : 2)) {
+                if (i == held) sel = n;
+                order[n++] = s->o[i];
+            }
+    memcpy(s->o, order, n * sizeof *order);
+    free(order);
+    want_thumb = 1;
+}
+
 /* shift the others of the group by as much as the selected one moved */
 static void group_move(float dx, float dy)
 {
@@ -1589,6 +1640,22 @@ static void add_clone(const Obj *so, float dx, float dy)
     o->x = src.x + dx;
     o->y = src.y + dy;
     if (o->ph) o->ph = PH_NONE;
+    if (o->grp) { /* copies made together stay grouped with each other, not with what they came from */
+        static u16 from[8], to[8];
+        static int known;
+        static unsigned when;
+        if (when != ui.frame) known = 0, when = ui.frame;
+        int k = 0;
+        while (k < known && from[k] != o->grp)
+            k++;
+        if (k == known && known < 8) {
+            from[k] = o->grp;
+            o->grp = 0;
+            to[k] = next_group(s);
+            known++;
+        }
+        o->grp = k < known ? to[k] : 0;
+    }
     sel = s->n - 1;
 }
 
@@ -2074,6 +2141,17 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < (int)(sizeof shape_types / sizeof shape_types[0]); i++)
             ui_popup_add(shape_names[i], CMD_SHAPE, i, 0xFFFFFFFF, 0);
         break;
+    case CMD_GROUP:
+        group_objects();
+        break;
+    case CMD_UNGROUP:
+        if (o && o->grp) {
+            ckpt();
+            u16 id = o->grp;
+            for (int i = 0; i < CS()->n; i++)
+                if (CS()->o[i].grp == id) CS()->o[i].grp = 0, CS()->o[i].marked = 1;
+        }
+        break;
     case CMD_PAINTER:
         if (painting)
             painting = 0;
@@ -2251,6 +2329,8 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add("Space out down", CMD_PLACE, 7, 0xFFFFFFFF, 0);
             ui_popup_add("Same width", CMD_PLACE, 8, 0xFFFFFFFF, 0);
             ui_popup_add("Same height", CMD_PLACE, 9, 0xFFFFFFFF, 0);
+            ui_popup_add("Group", CMD_GROUP, 0, 0xFFFFFFFF, 0);
+            ui_popup_add("Ungroup", CMD_UNGROUP, 0, 0xFFFFFFFF, 0);
         }
         break;
     }
@@ -3080,6 +3160,8 @@ static void canvas_draw_and_point(void)
                             if (sel >= 0) s->o[sel].marked = 1;
                         }
                         o->marked = !o->marked;
+                        for (int j = 0; o->grp && j < s->n; j++)
+                            if (s->o[j].grp == o->grp) s->o[j].marked = o->marked;
                         sel = o->marked ? i : -1;
                         for (int j = 0; sel < 0 && j < s->n; j++)
                             if (s->o[j].marked) sel = j;
@@ -3625,8 +3707,13 @@ static void handle_key(const input_key_event *ev)
         case 'v':
             do_cmd(CMD_PASTE, 0);
             return;
-        case 'g':
-            do_cmd(CMD_GOTOSLIDE, 0);
+        case 'g': /* as in PowerPoint with objects selected; with none to group, go to a slide */
+            if (shift && SO() && SO()->grp)
+                do_cmd(CMD_UNGROUP, 0);
+            else if (grouped())
+                do_cmd(CMD_GROUP, 0);
+            else
+                do_cmd(CMD_GOTOSLIDE, 0);
             return;
         case 'q':
             do_cmd(CMD_EXIT, 0);
@@ -4131,6 +4218,7 @@ int main(int argc, char **argv)
             backstage_draw();
         } else {
             ui_layers_content(ui_overlay_active() || help_open || sorter);
+            group_expand();
             canvas_draw_and_point();
             thumbs_draw();
             int q = 0, clicked = ui_titlebar(path[0] ? ui_base(path) : "Presentation1", tab_names, NTABS, cur_tab,

@@ -165,6 +165,7 @@ typedef struct {
         float sx, sy, tx, ty;
     } grp[9];
     int ngrp, in_gpr;
+    int groups; /* outermost groups met so far on this slide */
     float gx, gy, gw, gh, gcx, gcy, gcw, gch;
     float ox, oy, ow, oh;
 } P;
@@ -231,6 +232,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         return;
     }
     if (!strcmp(el, "grpSp")) {
+        if (!p->ngrp) p->groups++;
         if (p->ngrp < 8) {
             p->grp[p->ngrp + 1] = p->grp[p->ngrp];
             p->ngrp++;
@@ -260,6 +262,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
     if (!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) {
         int t = el[0] == 's' ? OB_TEXT : el[0] == 'c' ? OB_LINE : OB_PIC;
         o = slide_add(p->sl, t, 0, 0, NOXF, NOXF);
+        if (o && p->ngrp) o->grp = (u16)p->groups; /* groups inside groups count as the outer one */
         if (!o) {
             p->skip = 1;
             return;
@@ -1180,6 +1183,26 @@ static void put_table(Buf *b, const Obj *o, int id)
     buf_s(b, "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
 }
 
+/* a grpSp round the objects from `first` that share its group number; their own places are the slide's */
+static void group_open(Buf *b, const Slide *s, int first)
+{
+    float l = 1e9f, t = 1e9f, r = -1e9f, m = -1e9f;
+    for (int i = first; i < s->n && s->o[i].grp == s->o[first].grp; i++) {
+        const Obj *o = &s->o[i];
+        l = fminf(l, fminf(o->x, o->x + o->w));
+        t = fminf(t, fminf(o->y, o->y + o->h));
+        r = fmaxf(r, fmaxf(o->x, o->x + o->w));
+        m = fmaxf(m, fmaxf(o->y, o->y + o->h));
+    }
+    long x = (long)(l * 12700), y = (long)(t * 12700), cx = (long)((r - l) * 12700), cy = (long)((m - t) * 12700);
+    buf_f(
+        b,
+        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"%d\" name=\"Group\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>"
+        "<a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/><a:chOff x=\"%ld\" y=\"%ld\"/><a:chExt cx=\"%ld\" cy=\"%ld\"/>"
+        "</a:xfrm></p:grpSpPr>",
+        1000 + first, x, y, cx, cy, x, y, cx, cy);
+}
+
 static void put_obj(Buf *b, const Obj *o, int id, int rid)
 {
     if (o->type == OB_TABLE) {
@@ -1511,6 +1534,7 @@ int pptx_save(const char *path)
         int rid = 2;
         for (int k = 0; k < s->n; k++) {
             Obj *o = &s->o[k];
+            if (o->grp && (!k || s->o[k - 1].grp != o->grp)) group_open(&b, s, k);
             if (o->type == OB_PIC && o->img) {
                 char nm[64];
                 const char *ext = !strcasecmp(o->imgext, "png") ? "png" : !strcasecmp(o->imgext, "gif") ? "gif" : "jpg";
@@ -1524,6 +1548,7 @@ int pptx_save(const char *path)
                 rid++;
             } else
                 put_obj(&b, o, k + 2, 0);
+            if (o->grp && (k + 1 == s->n || s->o[k + 1].grp != o->grp)) buf_s(&b, "</p:grpSp>");
         }
         if (DK.footer[0]) {
             buf_f(&b,

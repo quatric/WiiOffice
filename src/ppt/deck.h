@@ -51,6 +51,7 @@ typedef struct {
     u8 flip;       /* 1 mirrored left to right, 2 top to bottom */
     u16 xid;       /* its id in the file that was loaded */
     u8 marked;     /* one of several selected together (editor only) */
+    u16 grp;       /* objects of a slide with the same number are grouped; 0 is on its own */
     SPara *p;
     int np, pcap;
     u8 *img;
