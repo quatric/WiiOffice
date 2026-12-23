@@ -1632,20 +1632,15 @@ static void ribbon_draw(void)
             gfx_text(0, 8, d, x + 32, y + 9 + i * 6, C_TEXT);
             gfx_rect(x + 40, y + 7 + i * 6, 10, 2, C_TEXT);
         }
-        static const char *al[4] = {"L", "C", "R", "J"};
-        for (int i = 0; i < 4; i++) {
-            float bx = x + (i % 2) * 28, by = y + 28 + (i / 2) * 0;
-            (void)by;
-        }
-        for (int i = 0; i < 3; i++) {
-            float bx = x + i * 28 - 0, by = y + 28;
-            if (btn(bx, by, 26, 24, NULL, 0, 12, p->align == i, 1)) do_cmd(CMD_ALIGN, i);
+        for (int i = 0; i < 4; i++) { /* left, centre, right, justified */
+            float bx = x + i * 21, by = y + 28;
+            if (btn(bx, by, 20, 24, NULL, 0, 12, p->align == i, 1)) do_cmd(CMD_ALIGN, i);
             for (int k = 0; k < 4; k++) {
-                float lw = (k % 2) ? 10 : 16, lx = i == 0 ? bx + 5 : i == 1 ? bx + 13 - lw / 2 : bx + 21 - lw;
+                float lw = i == AL_JUSTIFY ? 14 : (k % 2) ? 8 : 14;
+                float lx = i == AL_CENTER ? bx + 10 - lw / 2 : i == AL_RIGHT ? bx + 17 - lw : bx + 3;
                 gfx_rect(lx, by + 5 + k * 4, lw, 2, C_TEXT);
             }
         }
-        (void)al;
         x += 86;
         group_label(x0, x - x0, "Paragraph");
         vsep(x, y, 62);
