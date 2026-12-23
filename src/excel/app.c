@@ -3569,13 +3569,16 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Repeated values", CMD_RULE, RULE_DUP, 0xFFFFFFFF, 0);
         ui_popup_add("Above average", CMD_RULE, RULE_ABOVE, 0xFFFFFFFF, 0);
         ui_popup_add("Below average", CMD_RULE, RULE_BELOW, 0xFFFFFFFF, 0);
+        ui_popup_add("Equal to...", CMD_RULE, RULE_EQ, 0xFFFFFFFF, 0);
         break;
     case CMD_RULE: {
         Sheet *sh = SH();
-        if (arg == RULE_GT || arg == RULE_LT) {
+        if (arg == RULE_GT || arg == RULE_LT || arg == RULE_EQ) {
             rule_kind = (u8)arg;
-            ui_osk(arg == RULE_GT ? "Highlight cells greater than" : "Highlight cells less than", "", 0, 24,
-                   on_osk_rule);
+            ui_osk(arg == RULE_GT   ? "Highlight cells greater than"
+                   : arg == RULE_LT ? "Highlight cells less than"
+                                    : "Highlight cells equal to",
+                   "", 0, 24, on_osk_rule);
             break;
         }
         ckpt();
@@ -4820,6 +4823,8 @@ static void draw_grid(void)
                     if (q->type == RULE_GT || q->type == RULE_LT) {
                         if (q->type == RULE_GT ? v.n > q->val : v.n < q->val)
                             gfx_rect(x, y, cw(c), rh(r), q->type == RULE_GT ? RGB(198, 239, 206) : RGB(255, 199, 206));
+                    } else if (q->type == RULE_EQ) {
+                        if (v.n == q->val) gfx_rect(x, y, cw(c), rh(r), RGB(255, 235, 156));
                     } else if (q->type == RULE_ABOVE || q->type == RULE_BELOW) {
                         double mean = sum / count;
                         if (q->type == RULE_ABOVE ? v.n > mean : v.n < mean)

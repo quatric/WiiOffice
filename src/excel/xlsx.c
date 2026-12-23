@@ -572,6 +572,8 @@ static void sx_start(void *ud, const char *el, const char **a)
             const char *op = attr(a, "operator");
             if (op && (!strcmp(op, "greaterThan") || !strcmp(op, "lessThan")))
                 x->pend.type = !strcmp(op, "greaterThan") ? RULE_GT : RULE_LT;
+            else if (op && !strcmp(op, "equal"))
+                x->pend.type = RULE_EQ;
         }
     } else if (!strcmp(l, "formula") && x->rule >= 0 && x->pend.type >= RULE_GT) {
         x->in_formula = 1;
@@ -1527,9 +1529,10 @@ int xlsx_save(const char *path)
     }
     buf_s(
         &stx,
-        "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"2\">"
+        "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"3\">"
         "<dxf><font><color rgb=\"FF9C0006\"/></font><fill><patternFill><bgColor rgb=\"FFFFC7CE\"/></patternFill></fill></dxf>"
         "<dxf><font><color rgb=\"FF006100\"/></font><fill><patternFill><bgColor rgb=\"FFC6EFCE\"/></patternFill></fill></dxf>"
+        "<dxf><font><color rgb=\"FF9C5700\"/></font><fill><patternFill><bgColor rgb=\"FFFFEB9C\"/></patternFill></fill></dxf>"
         "</dxfs></styleSheet>");
 
     buf_s(
@@ -1671,6 +1674,13 @@ int xlsx_save(const char *path)
             if (q->type == RULE_ABOVE || q->type == RULE_BELOW) {
                 buf_f(&sx, "<cfRule type=\"aboveAverage\" dxfId=\"%d\" priority=\"%d\"%s/></conditionalFormatting>",
                       q->type == RULE_ABOVE, i + 1, q->type == RULE_BELOW ? " aboveAverage=\"0\"" : "");
+                continue;
+            }
+            if (q->type == RULE_EQ) {
+                buf_f(&sx,
+                      "<cfRule type=\"cellIs\" dxfId=\"2\" priority=\"%d\" operator=\"equal\"><formula>%.15g</formula>"
+                      "</cfRule></conditionalFormatting>",
+                      i + 1, q->val);
                 continue;
             }
             if (q->type == RULE_GT || q->type == RULE_LT) {
