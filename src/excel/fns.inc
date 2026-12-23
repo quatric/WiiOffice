@@ -1138,6 +1138,143 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         RET(n > 3 ? to_scalar(a[3]) : verr("#N/A"));
     }
+    if (IS("CHISQ.TEST") || IS("CHITEST")) { /* counts seen against counts expected, laid out alike */
+        WANT(2);
+        if (a[0].t != V_RANGE || a[1].t != V_RANGE) RET(verr("#VALUE!"));
+        Rng g = rng_stack[(int)a[0].n], h = rng_stack[(int)a[1].n];
+        int rows = g.r2 - g.r1 + 1, cols = g.c2 - g.c1 + 1;
+        if (rows != h.r2 - h.r1 + 1 || cols != h.c2 - h.c1 + 1) RET(verr("#N/A"));
+        int df = rows > 1 && cols > 1 ? (rows - 1) * (cols - 1) : rows * cols - 1;
+        double sum = 0;
+        if (df < 1) RET(verr("#N/A"));
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++) {
+                Val s = rng_at(a[0], r, c), want = rng_at(a[1], r, c);
+                if (s.t != V_NUM || want.t != V_NUM) continue;
+                if (!want.n) RET(verr("#DIV/0!"));
+                sum += (s.n - want.n) * (s.n - want.n) / want.n;
+            }
+        NUMRET(1 - dist_below(0, sum, df, 0));
+    }
+    if (IS("T.TEST") || IS("TTEST") || IS("F.TEST") || IS("FTEST")) {
+        int student = name[0] == 'T';
+        WANT(student ? 4 : 2);
+        int tails = student ? (int)floor(ARG(2)) : 2, type = student ? (int)floor(ARG(3)) : 0;
+        if (student && (tails < 1 || tails > 2 || type < 1 || type > 3)) RET(verr("#NUM!"));
+        Nums x = nums_of(a, 0, 1), y = nums_of(a, 1, 2);
+        if (type == 1) { /* paired: one sample, of the differences */
+            int same = x.n == y.n;
+            for (int i = 0; same && i < x.n; i++)
+                x.v[i] -= y.v[i];
+            y.n = 0;
+            if (!same) x.n = 0;
+        }
+        double m[2] = {0, 0}, var[2] = {0, 0}, count[2] = {x.n, y.n};
+        Nums *both[2] = {&x, &y};
+        for (int k = 0; k < 2; k++) {
+            for (int i = 0; i < both[k]->n; i++)
+                m[k] += both[k]->v[i] / both[k]->n;
+            for (int i = 0; i < both[k]->n; i++)
+                var[k] += (both[k]->v[i] - m[k]) * (both[k]->v[i] - m[k]) / (both[k]->n - 1);
+        }
+        free(x.v);
+        free(y.v);
+        if (count[0] < 2 || (type != 1 && count[1] < 2)) RET(verr(type == 1 ? "#N/A" : "#DIV/0!"));
+        if (!student) {
+            if (!var[0] || !var[1]) RET(verr("#DIV/0!"));
+            double below = dist_below(2, var[0] / var[1], count[0] - 1, count[1] - 1);
+            NUMRET(2 * fmin(below, 1 - below));
+        }
+        double df, se;
+        if (type == 1) {
+            df = count[0] - 1;
+            se = sqrt(var[0] / count[0]);
+        } else if (type == 2) {
+            df = count[0] + count[1] - 2;
+            double pooled = ((count[0] - 1) * var[0] + (count[1] - 1) * var[1]) / df;
+            se = sqrt(pooled * (1 / count[0] + 1 / count[1]));
+        } else {
+            double u = var[0] / count[0], v = var[1] / count[1];
+            se = sqrt(u + v);
+            df = (u + v) * (u + v) / (u * u / (count[0] - 1) + v * v / (count[1] - 1));
+        }
+        if (!se) RET(verr("#DIV/0!"));
+        NUMRET(tails * dist_below(1, -fabs((m[0] - m[1]) / se), df, 0));
+    }
+    if (IS("Z.TEST") || IS("ZTEST")) { /* the chance of a mean above the sample's */
+        WANT(2);
+        Nums s = nums_of(a, 0, 1);
+        double mean = 0, var = 0, mu = ARG(1), size = s.n;
+        for (int i = 0; i < s.n; i++)
+            mean += s.v[i] / s.n;
+        for (int i = 0; i < s.n; i++)
+            var += (s.v[i] - mean) * (s.v[i] - mean) / (s.n - 1);
+        free(s.v);
+        if (size < 1) RET(verr("#N/A"));
+        double sd = n > 2 ? ARG(2) : sqrt(var);
+        if (sd <= 0) RET(verr("#DIV/0!"));
+        NUMRET(0.5 * erfc((mean - mu) / (sd / sqrt(size)) / sqrt(2)));
+    }
+    if (IS("PROB")) {
+        WANT(3);
+        Nums x = nums_of(a, 0, 1), pr = nums_of(a, 1, 2);
+        double from = ARG(2), to = n > 3 ? ARG(3) : from, total = 0, sum = 0;
+        int bad = x.n != pr.n || !x.n;
+        for (int i = 0; !bad && i < x.n; i++) {
+            bad = pr.v[i] < 0 || pr.v[i] > 1;
+            total += pr.v[i];
+            if (x.v[i] >= from && x.v[i] <= to) sum += pr.v[i];
+        }
+        free(x.v);
+        free(pr.v);
+        if (bad || fabs(total - 1) > 1e-7) RET(verr("#NUM!"));
+        NUMRET(sum);
+    }
+    if (IS("FVSCHEDULE")) { /* a sum grown by one rate after another */
+        WANT(2);
+        double total = ARG(0);
+        Nums s = nums_of(a, 1, n);
+        for (int i = 0; i < s.n; i++)
+            total *= 1 + s.v[i];
+        free(s.v);
+        NUMRET(total);
+    }
+    if (IS("XMATCH")) {
+        WANT(2);
+        if (a[1].t != V_RANGE) RET(verr("#VALUE!"));
+        Val key = to_scalar(a[0]);
+        Rng g = rng_stack[(int)a[1].n];
+        int down = g.c1 == g.c2, len = down ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1;
+        int mode = n > 2 ? (int)ARG(2) : 0, back = n > 3 && ARG(3) < 0, best = -1;
+        Val near_ = key;
+        for (int k = 0; k < len; k++) {
+            int i = back ? len - 1 - k : k;
+            Val v = rng_at(a[1], down ? i : 0, down ? 0 : i);
+            if (v.t == V_EMPTY) continue;
+            int c = cmp_vals(v, key);
+            if (!c) RET(vnum(i + 1));
+            /* failing an exact one: the largest below (-1) or the smallest above (1), of the same kind */
+            if (mode && v.t == key.t && (mode < 0 ? c < 0 : c > 0) && (best < 0 || cmp_vals(v, near_) * mode < 0)) {
+                best = i;
+                near_ = v;
+            }
+        }
+        RET(best < 0 ? verr("#N/A") : vnum(best + 1));
+    }
+    if (IS("ENCODEURL")) {
+        WANT(1);
+        Val v = to_scalar(a[0]);
+        val_text(&v, 0, t, sizeof t);
+        static char enc[1536];
+        int len = 0;
+        for (const unsigned char *s = (const unsigned char *)t; *s && len < (int)sizeof enc - 4; s++)
+            if (isalnum(*s) || strchr("-_.~", *s))
+                enc[len++] = (char)*s;
+            else
+                len += snprintf(enc + len, 4, "%%%02X", *s);
+        enc[len] = 0;
+        RET(vstr(enc));
+    }
     if (IS("SWITCH")) {
         WANT(3);
         Val key = to_scalar(a[0]);
