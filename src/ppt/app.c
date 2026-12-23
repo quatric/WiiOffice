@@ -879,13 +879,20 @@ static int space_out(int down)
             list[j] = list[j - 1], lead[j] = lead[j - 1], length[j] = length[j - 1];
             list[j - 1] = o, lead[j - 1] = l, length[j - 1] = s;
         }
-    float used = 0;
-    for (int i = 0; i < n; i++)
+    /* the outer edges of the whole selection stay put, also when the widest is not first or last by its centre */
+    float used = 0, low = lead[0], high = lead[0] + length[0];
+    for (int i = 0; i < n; i++) {
         used += length[i];
-    float gap = (lead[n - 1] + length[n - 1] - lead[0] - used) / (n - 1), next = lead[0];
+        low = fminf(low, lead[i]);
+        high = fmaxf(high, lead[i] + length[i]);
+    }
+    float gap = (high - low - used) / (n - 1), next = low;
+    /* too big to leave gaps: the two ends stay and the centres between them are spread evenly */
+    float first = lead[0] + length[0] / 2, step = (lead[n - 1] + length[n - 1] / 2 - first) / (n - 1);
     for (int i = 0; i < n; i++) {
         float *at = down ? &list[i]->y : &list[i]->x;
-        *at += next - lead[i];
+        float to = gap >= 0 ? next : first + step * i - length[i] / 2;
+        *at += to - lead[i];
         next += length[i] + gap;
     }
     return 1;
