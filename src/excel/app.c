@@ -173,7 +173,8 @@ static int ecur;
 static int sel_chart = -1;
 /* what the pointer is dragging on the grid */
 static int drag;
-enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH, D_FILL };
+enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH, D_FILL, D_MOVE };
+static int move_r, move_c, grab_r, grab_c;     /* where the block would land, and the cell pressed on */
 static int fill_r1, fill_c1, fill_r2, fill_c2; /* what the fill handle was dragged from */
 static struct {
     int top, left, ar, ac;
@@ -647,6 +648,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+End", "Last used cell"},
     {"Drag the fill handle", "Copy or continue a series"},
     {"Double-click it", "Fill down beside the data"},
+    {"Drag the border", "Move the cells"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -2227,6 +2229,32 @@ static void do_fill(int down)
 }
 
 static int cell_nonempty(int r, int c);
+
+/* the source block picked up and put down with its top left at r0, c0 */
+static void move_block(int r0, int c0)
+{
+    Sheet *sh = SH();
+    int h = fill_r2 - fill_r1 + 1, w = fill_c2 - fill_c1 + 1;
+    Cell **held = calloc((size_t)h * w, sizeof *held);
+    if (!held) return;
+    ckpt();
+    for (int i = 0; i < h; i++)
+        for (int j = 0; j < w; j++) {
+            held[i * w + j] = sh->cells[fill_r1 + i][fill_c1 + j];
+            sh->cells[fill_r1 + i][fill_c1 + j] = NULL;
+        }
+    for (int i = 0; i < h; i++)
+        for (int j = 0; j < w; j++) {
+            if (sh->cells[r0 + i][c0 + j]) { /* what was there is written over */
+                sheet_set_style(sh, r0 + i, c0 + j, 0);
+                sheet_clear_cell(sh, r0 + i, c0 + j);
+            }
+            sh->cells[r0 + i][c0 + j] = held[i * w + j];
+        }
+    free(held);
+    sheet_extent(sh);
+    book_touch();
+}
 
 static const char *const fill_days[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
 static const char *const fill_months[] = {"January", "February", "March",     "April",   "May",      "June",
@@ -4008,6 +4036,13 @@ static void draw_grid(void)
         gfx_frame(sx1 - 1, sy1 - 1, sx2 - sx1 + 2, sy2 - sy1 + 2, C_GREEN);
         gfx_rect(sx2 - 3, sy2 - 3, 6, 6, C_GREEN);
     }
+    if (drag == D_MOVE && (move_r != fill_r1 || move_c != fill_c1)) {
+        float x = cell_sx(move_c), y = cell_sy(move_r);
+        float x2 = cell_sx(move_c + fill_c2 - fill_c1) + cw(move_c + fill_c2 - fill_c1);
+        float y2 = cell_sy(move_r + fill_r2 - fill_r1) + rh(move_r + fill_r2 - fill_r1);
+        gfx_frame(x, y, x2 - x, y2 - y, RGB(120, 120, 120));
+        gfx_frame(x + 1, y + 1, x2 - x - 2, y2 - y - 2, RGB(120, 120, 120));
+    }
     const Note *q = note_at(ar, ac);
     if (q && !editing && row_shown(ar) && col_shown(ac)) {
         float bx = cell_sx(ac) + cw(ac) + 6, by = cell_sy(ar), bw = fminf(gfx_text_w(0, 13, q->text) + 14, 330);
@@ -4257,6 +4292,16 @@ static int hit_row(float my_)
     return -1;
 }
 
+/* is the pointer on the green outline, where a press picks the cells up? */
+static int on_selection_border(float mx, float my)
+{
+    if (sel_chart >= 0 || editing || !row_shown(rmin()) || !col_shown(cmin())) return 0;
+    float x1 = cell_sx(cmin()), y1 = cell_sy(rmin());
+    float x2 = cell_sx(cmax()) + cw(cmax()), y2 = cell_sy(rmax()) + rh(rmax());
+    if (mx < x1 - 3 || mx > x2 + 3 || my < y1 - 3 || my > y2 + 3) return 0;
+    return mx <= x1 + 3 || mx >= x2 - 3 || my <= y1 + 3 || my >= y2 - 3;
+}
+
 static void ref_into_edit(int r, int c)
 {
     char ref[16];
@@ -4407,6 +4452,11 @@ static void grid_pointer(void)
                         sr = fill_r1, sc = fill_c1, ar = end, ac = fill_c2;
                     }
                 }
+            } else if (on_selection_border(mx, my)) { /* pick the block up */
+                fill_r1 = rmin(), fill_r2 = rmax(), fill_c1 = cmin(), fill_c2 = cmax();
+                grab_r = hit_row(my), grab_c = hit_col(mx);
+                move_r = fill_r1, move_c = fill_c1;
+                drag = D_MOVE;
             } else {
                 int c = hit_col(mx), r = hit_row(my);
                 if (c >= 0 && r >= 0) {
@@ -4443,6 +4493,14 @@ static void grid_pointer(void)
     if (drag) {
         if (!ui.held) {
             if (drag == D_FILL) fill_to(rmin(), rmax(), cmin(), cmax());
+            if (drag == D_MOVE) {
+                if (move_r != fill_r1 || move_c != fill_c1) {
+                    move_block(move_r, move_c);
+                    sr = move_r, sc = move_c;
+                    ar = move_r + fill_r2 - fill_r1, ac = move_c + fill_c2 - fill_c1;
+                } else if (grab_r >= 0 && grab_c >= 0) /* not dragged: an ordinary click */
+                    ar = sr = grab_r, ac = sc = grab_c;
+            }
             drag = D_NONE;
             if (sh->nchart) {
             }
@@ -4453,6 +4511,27 @@ static void grid_pointer(void)
                 if (in_grid || my >= gy0) {
                     if (c >= 0) ac = c;
                     if (r >= 0) ar = r;
+                }
+                if (my < gy0 + 4 && top_row > 0) top_row--;
+                if (my > gy0 + gh - 4 && top_row < MAXR - 2) top_row++;
+                if (mx < gx0 + 4 && left_col > 0 && ui.frame % 6 == 0) left_col--;
+                if (mx > gx0 + gw - 4 && left_col < MAXC - 2 && ui.frame % 6 == 0) left_col++;
+                break;
+            }
+            case D_MOVE: {
+                int c = hit_col(mx), r = hit_row(my);
+                int h = fill_r2 - fill_r1, w = fill_c2 - fill_c1;
+                if (r >= 0 && c >= 0 && grab_r >= 0 && grab_c >= 0) {
+                    /* keep hold of the block by the same spot */
+                    int from_r = grab_r < fill_r1 ? fill_r1 : grab_r > fill_r2 ? fill_r2 : grab_r;
+                    int from_c = grab_c < fill_c1 ? fill_c1 : grab_c > fill_c2 ? fill_c2 : grab_c;
+                    if (r != grab_r || c != grab_c) {
+                        move_r = r - (from_r - fill_r1);
+                        move_c = c - (from_c - fill_c1);
+                    } else
+                        move_r = fill_r1, move_c = fill_c1;
+                    move_r = move_r < 0 ? 0 : move_r > MAXR - 1 - h ? MAXR - 1 - h : move_r;
+                    move_c = move_c < 0 ? 0 : move_c > MAXC - 1 - w ? MAXC - 1 - w : move_c;
                 }
                 if (my < gy0 + 4 && top_row > 0) top_row--;
                 if (my > gy0 + gh - 4 && top_row < MAXR - 2) top_row++;
