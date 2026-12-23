@@ -2215,6 +2215,9 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             if (li == p->nln - 1 && pi < sb.p && ss <= p->len) gfx_rect(px, y, 5, l->h * zoom, C_SEL);
         }
     }
+    int wrong_from[24], wrong_to[24], nwrong = 0, wrong = 0;
+    if (spell_ready()) /* underlines start once Spelling has been used, so that nothing is read before then */
+        nwrong = ed_misspelt(p, l->start, l->end, wrong_from, wrong_to, 24);
     for (int i = l->start; i < l->end; i++) {
         u32 cp = p->t[i];
         Fmt f = fmt_of(p->f[i]);
@@ -2255,6 +2258,12 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                      : f.color ? ((f.color << 8) | 255)
                                : RGB(0, 0, 0));
         if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
+        while (wrong < nwrong && i >= wrong_to[wrong])
+            wrong++;
+        /* a red zigzag, but not under the word still being typed */
+        if (wrong < nwrong && i >= wrong_from[wrong] && !(caret.p == pi && caret.i == wrong_to[wrong] && !has_sel))
+            for (float dx = 0; dx < adv * zoom; dx += 2)
+                gfx_rect(pen + dx, base + 2 + (((int)(pen + dx) >> 1) & 1) * 2, 2, 1.5f, RGB(220, 40, 40));
         if (f.flags & F_DSTRIKE) {
             gfx_rect(pen, base - pt * zoom * 0.3f - 1, adv * zoom, 1, RGB(0, 0, 0));
             gfx_rect(pen, base - pt * zoom * 0.3f + 1, adv * zoom, 1, RGB(0, 0, 0));

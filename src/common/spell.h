@@ -5,7 +5,8 @@
 #define SPELL_LEN 48 /* longer words are let through */
 
 void spell_set_file(const char *path);
-int spell_load(void); /* 0 when the list can't be read */
+int spell_load(void);  /* 0 when the list can't be read */
+int spell_ready(void); /* the list has been read */
 /* 1 when the word, as typed, needs no attention */
 int spell_ok(const char *word);
 void spell_ignore(const char *word); /* for as long as the app is open */

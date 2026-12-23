@@ -222,6 +222,7 @@ int ed_insert_caption(const char *words);
 int ed_update_contents(void);
 int ed_spell_next(char *word, int size); /* selects it; 0 when all are known */
 void ed_spell_replace(const char *with);
+int ed_misspelt(const Para *p, int from, int to, int *start, int *end, int max);
 int doc_ins_para(int at); /* a new empty paragraph */
 int ed_foot_here(void);   /* the note whose number the caret is at, or 0 */
 int ed_foot_insert(const char *text, int end);

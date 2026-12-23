@@ -78,6 +78,11 @@ int spell_load(void)
     return nword > 0;
 }
 
+int spell_ready(void)
+{
+    return nword > 0;
+}
+
 static int by_word(const void *key, const void *at)
 {
     return strcmp(key, *(char *const *)at);

@@ -2644,6 +2644,45 @@ static int in_address(const Para *p, int from)
     return b - a > 4 && p->t[a] == 'w' && p->t[a + 1] == 'w' && p->t[a + 2] == 'w' && p->t[a + 3] == '.';
 }
 
+/* the word that starts at i ends at the return value; *bad when the list doesn't have it */
+static int word_at_i(const Para *p, int i, char w[64], int *bad)
+{
+    int j = i + 1;
+    while (j < p->len && (word_letter(p->t[j]) || (apostrophe(p->t[j]) && j + 1 < p->len && word_letter(p->t[j + 1]))))
+        j++;
+    int n = 0, plain = j - i < 46;
+    for (int k = i; k < j && plain; k++) {
+        u32 c = apostrophe(p->t[k]) ? '\'' : p->t[k];
+        Fmt f = fmt_of(p->f[k]);
+        if (c >= 0x80 || f.foot || f.link)
+            plain = 0; /* other alphabets, note numbers and link text are left alone */
+        else
+            w[n++] = (char)c;
+    }
+    w[n] = 0;
+    *bad = plain && !spell_ok(w) && !in_address(p, i);
+    return j;
+}
+
+/* where the unknown words touching from..to begin and end, for underlining */
+int ed_misspelt(const Para *p, int from, int to, int *start, int *end, int max)
+{
+    int n = 0, i = from;
+    while (i > 0 && i < p->len && word_letter(p->t[i]) && word_letter(p->t[i - 1]))
+        i--;
+    while (i < to && i < p->len && n < max) {
+        if (!word_letter(p->t[i])) {
+            i++;
+            continue;
+        }
+        char w[64];
+        int bad, j = word_at_i(p, i, w, &bad);
+        if (bad) start[n] = i, end[n++] = j;
+        i = j;
+    }
+    return n;
+}
+
 /* Selects the next word the list doesn't have, from the caret on and round to where it began. */
 int ed_spell_next(char *out, int size)
 {
@@ -2655,29 +2694,16 @@ int ed_spell_next(char *out, int size)
         int pi = (start + turn) % D.n;
         const Para *p = &D.p[pi];
         int i = turn == 0 ? from.i : 0, stop = turn == D.n ? from.i : p->len;
-        while (i > 0 && i < p->len && word_letter(p->t[i]) && word_letter(p->t[i - 1]) && turn == 0)
+        while (turn == 0 && i > 0 && i < p->len && word_letter(p->t[i]) && word_letter(p->t[i - 1]))
             i--; /* the caret was inside a word */
         while (i < stop) {
             if (!word_letter(p->t[i])) {
                 i++;
                 continue;
             }
-            int j = i + 1;
-            while (j < p->len &&
-                   (word_letter(p->t[j]) || (apostrophe(p->t[j]) && j + 1 < p->len && word_letter(p->t[j + 1]))))
-                j++;
             char w[64];
-            int n = 0, plain = j - i < 46;
-            for (int k = i; k < j && plain; k++) {
-                u32 c = apostrophe(p->t[k]) ? '\'' : p->t[k];
-                Fmt f = fmt_of(p->f[k]);
-                if (c >= 0x80 || f.foot || f.link)
-                    plain = 0; /* other alphabets, note numbers and link text are left alone */
-                else
-                    w[n++] = (char)c;
-            }
-            w[n] = 0;
-            if (plain && !spell_ok(w) && !in_address(p, i)) {
+            int bad, j = word_at_i(p, i, w, &bad);
+            if (bad) {
                 anchor = (Pos){pi, i};
                 caret = (Pos){pi, j};
                 snprintf(out, size, "%s", w);
