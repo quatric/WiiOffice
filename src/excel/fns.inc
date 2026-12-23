@@ -511,6 +511,85 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if ((c & 0xE0) == 0xC0 && t[1]) c = (c & 31) << 6 | (t[1] & 63);
         RET(vnum(c));
     }
+    if (IS("AGGREGATE")) { /* which sum, what to leave out, then ranges */
+        WANT(3);
+        int what = IARG(0), opt = IARG(1);
+        if (e || what < 1 || what > 17 || opt < 0 || opt > 7) RET(verr("#VALUE!"));
+        int skip = opt == 2 || opt == 3 || opt == 6 || opt == 7; /* errors left out */
+        int ranges = what >= 14 ? 3 : n;                        /* from 14 on, a place or a share follows */
+        if (n < ranges) RET(verr("#VALUE!"));
+        Nums l = {0, 0, 0};
+        int filled = 0;
+        for (int i = 2; i < ranges; i++) {
+            Rng g = {0};
+            int cells = 1, w = 1;
+            if (a[i].t == V_RANGE) {
+                g = rng_stack[(int)a[i].n];
+                w = g.c2 - g.c1 + 1;
+                cells = size_of(a[i]);
+            }
+            for (int k = 0; k < cells; k++) {
+                Val v = a[i];
+                if (v.t == V_RANGE) {
+                    int r = g.r1 + k / w, c = g.c1 + k % w;
+                    if (r > g.r2 || r >= MAXR || c >= MAXC) continue;
+                    v = cell_val_in(B.s[g.sheet], r, c);
+                }
+                if (v.t == V_ERR && !skip) {
+                    free(l.v);
+                    RET(v);
+                }
+                if (v.t == V_NUM) nums_add(&l, v.n);
+                if (v.t != V_EMPTY && v.t != V_ERR) filled++;
+            }
+        }
+        double x = what >= 14 ? ARG(3) : 0, sum = 0, prod = 1, sq = 0;
+        qsort(l.v, l.n, sizeof *l.v, cmp_double);
+        for (int i = 0; i < l.n; i++)
+            sum += l.v[i], prod *= l.v[i];
+        double mean = l.n ? sum / l.n : 0;
+        for (int i = 0; i < l.n; i++)
+            sq += (l.v[i] - mean) * (l.v[i] - mean);
+        Val v = verr("#NUM!");
+        if (what == 1)
+            v = l.n ? vnum(mean) : verr("#DIV/0!");
+        else if (what == 2)
+            v = vnum(l.n);
+        else if (what == 3)
+            v = vnum(filled);
+        else if (what == 4 || what == 5)
+            v = vnum(l.n ? l.v[what == 4 ? l.n - 1 : 0] : 0);
+        else if (what == 6)
+            v = vnum(l.n ? prod : 0);
+        else if (what == 7 || what == 10)
+            v = l.n > 1 ? vnum(what == 7 ? sqrt(sq / (l.n - 1)) : sq / (l.n - 1)) : verr("#DIV/0!");
+        else if (what == 8 || what == 11)
+            v = l.n ? vnum(what == 8 ? sqrt(sq / l.n) : sq / l.n) : verr("#DIV/0!");
+        else if (what == 9)
+            v = vnum(sum);
+        else if (what == 12) {
+            if (l.n) v = vnum((l.v[(l.n - 1) / 2] + l.v[l.n / 2]) / 2);
+        } else if (what == 13) { /* the value met most often */
+            int best = 1, run = 1;
+            v = verr("#N/A");
+            for (int i = 1; i < l.n; i++) {
+                run = l.v[i] == l.v[i - 1] ? run + 1 : 1;
+                if (run > best) best = run, v = vnum(l.v[i]);
+            }
+        } else if (what == 14 || what == 15) {
+            int k = whole(ceil(x));
+            if (k >= 1 && k <= l.n) v = vnum(l.v[what == 14 ? l.n - k : k - 1]);
+        } else {
+            double share = what == 16 ? x : floor(x) / 4;
+            if (l.n && share >= 0 && share <= 1) {
+                double at = share * (l.n - 1);
+                int i = (int)at;
+                v = vnum(i + 1 < l.n ? l.v[i] + (at - i) * (l.v[i + 1] - l.v[i]) : l.v[i]);
+            }
+        }
+        free(l.v);
+        RET(v);
+    }
     /* dates */
     if (IS("DATE")) {
         WANT(3);

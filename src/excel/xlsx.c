@@ -1345,7 +1345,7 @@ static void write_formula(Buf *b, const char *f)
         "FLOOR.MATH",   "FORECAST.LINEAR", "NORM.DIST",    "NORM.S.DIST",  "NORM.INV",
         "NORM.S.INV",   "BINOM.DIST",      "POISSON.DIST", "GAMMA",        "BITAND",
         "BITOR",        "BITXOR",          "BITLSHIFT",    "BITRSHIFT",    "NETWORKDAYS.INTL",
-        "WORKDAY.INTL"};
+        "WORKDAY.INTL", "AGGREGATE"};
     char quote = 0;
     const char *done = f;
     for (const char *p = f; *p; p++) {
