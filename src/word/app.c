@@ -567,6 +567,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Backspace", "Delete word"},
     {"Ctrl+Delete", "Delete next word"},
     {"Ctrl+Left / Right", "Move by word"},
+    {"Ctrl+Up / Down", "Move by paragraph"},
     {"Ctrl+Home / End", "Start, end of document"},
     {"Shift+arrows", "Select"},
     {"F5", "Go to page"},
@@ -2435,11 +2436,20 @@ static void handle_key(const input_key_event *ev)
         want_scroll = 1;
         return;
     case 0x52:
-        ed_move(MV_UP, shift);
-        want_scroll = 1;
-        return;
     case 0x51:
-        ed_move(MV_DOWN, shift);
+        if (ctrl) { /* to the start of this or the previous paragraph, or of the next */
+            if (ev->code == 0x52) {
+                if (!caret.i && caret.p > 0) caret.p--;
+                caret.i = 0;
+            } else if (caret.p + 1 < D.n)
+                caret.p++, caret.i = 0;
+            else
+                caret.i = D.p[caret.p].len;
+            if (!shift) anchor = caret;
+            want_scroll = 1;
+            return;
+        }
+        ed_move(ev->code == 0x52 ? MV_UP : MV_DOWN, shift);
         want_scroll = 1;
         return;
     case 0x4A:
