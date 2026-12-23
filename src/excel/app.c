@@ -4678,7 +4678,7 @@ static void status_draw(void)
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     if (r1 != r2 || c1 != c2 || nextra) {
         double sum = 0, lo = 0, hi = 0;
-        int n = 0;
+        int n = 0, filled = 0; /* numbers, and cells with anything in them */
         Sheet *sh = SH();
         for (int i = 0; i <= nextra; i++) {
             range_at(i, &r1, &r2, &c1, &c2);
@@ -4686,6 +4686,7 @@ static void status_draw(void)
                 for (int c = c1; c <= c2 && c <= sh->maxc; c++)
                     if (sh->cells[r][c]) {
                         Val v = cell_value(sh, r, c);
+                        filled += v.t != V_EMPTY;
                         if (v.t == V_NUM) {
                             sum += v.n;
                             if (!n || v.n < lo) lo = v.n;
@@ -4694,9 +4695,12 @@ static void status_draw(void)
                         }
                     }
         }
-        if (n) {
-            snprintf(t, sizeof t, "Average: %.6g   Count: %d   Min: %.6g   Max: %.6g   Sum: %.10g", sum / n, n, lo, hi,
-                     sum);
+        if (!n && filled > 1) {
+            snprintf(t, sizeof t, "Count: %d", filled);
+            gfx_text(0, 11, t, 70, y + 14, C_WHITE);
+        } else if (n) {
+            snprintf(t, sizeof t, "Average: %.6g   Count: %d   Min: %.6g   Max: %.6g   Sum: %.10g", sum / n, filled, lo,
+                     hi, sum);
             gfx_text(0, 11, t, 70, y + 14, C_WHITE);
         }
     } else {
