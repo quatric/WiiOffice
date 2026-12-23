@@ -1,6 +1,7 @@
 /* WiiPoint - an Office-style presentation app for the Wii. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <dirent.h>
 #include <string.h>
 #include <strings.h>
 #include <math.h>
@@ -64,6 +65,8 @@ enum {
     CMD_NEWMENU,
     CMD_NEWSLIDE,
     CMD_AGENDA,
+    CMD_OUTLINEMENU,
+    CMD_OUTLINE,
     CMD_DUPSLIDE,
     CMD_DELSLIDE,
     CMD_SLIDEUP,
@@ -1643,6 +1646,74 @@ static void type_in(const char *t)
     deck_modified = 1;
 }
 
+static char outline_names[12][64]; /* the .txt files offered as outlines */
+
+/* slides from a text file, after the current one: each line at the margin starts a slide with that title, the
+   indented lines under it become its bullets */
+static void insert_outline(const char *name)
+{
+    enum { MOST = 16 * 1024, SLIDES = 40 };
+    char path[300];
+    snprintf(path, sizeof path, DOC_DIR "/%s", name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char *all = malloc(MOST + 1), *body = malloc(MOST + 1);
+    size_t len = all && body ? fread(all, 1, MOST, f) : 0;
+    fclose(f);
+    int added = 0;
+    if (len) {
+        all[len] = 0;
+        char *line = all + (strncmp(all, "\xEF\xBB\xBF", 3) ? 0 : 3);
+        const char *title = NULL;
+        int blen = 0, at = cur + 1;
+        body[0] = 0;
+        while (line || title) {
+            char *next = line ? strchr(line, '\n') : NULL;
+            int indented = 0;
+            if (line) {
+                if (next) *next++ = 0;
+                char *end = line + strlen(line);
+                while (end > line && (end[-1] == '\r' || end[-1] == ' ' || end[-1] == '\t'))
+                    *--end = 0;
+                while (*line == ' ' || *line == '\t')
+                    line++, indented = 1;
+                if (!*line) { /* blank */
+                    line = next;
+                    continue;
+                }
+                if (indented && title) {
+                    blen += snprintf(body + blen, MOST + 1 - blen, "%s%s", blen ? "\n" : "", line);
+                    if (blen > MOST) blen = MOST;
+                    line = next;
+                    continue;
+                }
+            }
+            if (title && added < SLIDES) { /* the slide gathered so far */
+                if (!added) ckpt();
+                Slide *s = slide_new_layout(at, 1);
+                if (!s) break;
+                for (int j = 0; j < s->n; j++)
+                    obj_set_text(&s->o[j], s->o[j].ph == PH_TITLE ? title : body);
+                at++;
+                added++;
+            }
+            title = line;
+            blen = 0, body[0] = 0;
+            line = next;
+        }
+    }
+    free(all);
+    free(body);
+    if (!added) {
+        ui_toast("Nothing to make slides from.");
+        return;
+    }
+    cur++;
+    sel = edit_obj = -1;
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
 static void do_cmd(int cmd, int arg)
 {
     Obj *o = SO();
@@ -1799,6 +1870,28 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_NEWSLIDE:
         new_slide(arg);
+        break;
+    case CMD_OUTLINEMENU: {
+        DIR *d = opendir(DOC_DIR);
+        int n = 0;
+        struct dirent *e;
+        while (d && n < 12 && (e = readdir(d))) {
+            const char *dot = strrchr(e->d_name, '.');
+            if (e->d_name[0] != '.' && dot && !strcasecmp(dot, ".txt"))
+                snprintf(outline_names[n++], 64, "%s", e->d_name);
+        }
+        if (d) closedir(d);
+        if (!n) {
+            ui_toast("Put .txt outlines in the /WiiPoint folder.");
+            break;
+        }
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < n; i++)
+            ui_popup_add(outline_names[i], CMD_OUTLINE, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_OUTLINE:
+        if (arg >= 0 && arg < 12) insert_outline(outline_names[arg]);
         break;
     case CMD_AGENDA: { /* a second slide listing the titles of the ones that follow the first */
         char list[1024];
@@ -2425,6 +2518,11 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
+        if (ui_btn(x + 68, y, 56, 52, "Outline", 0, 11, 0, 1)) {
+            px_ = x + 68;
+            py_ = y + 52;
+            do_cmd(CMD_OUTLINEMENU, 0);
+        }
         if (ui_btn(x, y, 64, 52, "Symbol v", 0, 11, 0, 1)) {
             px_ = x;
             py_ = y + 52;
