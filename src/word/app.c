@@ -117,6 +117,8 @@ enum {
     CMD_EXIT,
     CMD_PAGEBREAK,
     CMD_COVER,
+    CMD_TXTMENU,
+    CMD_TXTFILE,
     CMD_DATE,
     CMD_MARGIN,
     CMD_PAGENUM,
@@ -818,6 +820,7 @@ static void show_word_count(void)
     snprintf(modal.more, sizeof modal.more, "To read: %s.   To say aloud: %s.", read, say);
 }
 
+static char text_list[12][64]; /* the .txt files offered for inserting */
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -1108,6 +1111,43 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         ed_pagebreak();
         break;
+    case CMD_TXTMENU: {
+        DIR *d = opendir(DOC_DIR);
+        int n = 0;
+        struct dirent *e;
+        while (d && n < 12 && (e = readdir(d))) {
+            const char *dot = strrchr(e->d_name, '.');
+            if (e->d_name[0] != '.' && dot && !strcasecmp(dot, ".txt")) snprintf(text_list[n++], 64, "%s", e->d_name);
+        }
+        if (d) closedir(d);
+        popup_close();
+        for (int i = 0; i < n; i++)
+            popup_add(text_list[i], CMD_TXTFILE, i, 0xFFFFFFFF, 0);
+        if (!n) set_toast("Put .txt files in the /WiiWord folder.");
+        break;
+    }
+    case CMD_TXTFILE: { /* the file's words, typed in at the caret */
+        char p[300];
+        if (arg < 0 || arg >= 12) break;
+        snprintf(p, sizeof p, DOC_DIR "/%s", text_list[arg]);
+        FILE *f = fopen(p, "rb");
+        if (!f) break;
+        enum { MOST = 64 * 1024 };
+        char *all = malloc(MOST + 2);
+        size_t n = all ? fread(all, 1, MOST + 1, f) : 0;
+        fclose(f);
+        if (!n || n > MOST)
+            set_toast(n ? "That file is too long to insert (64 KB at most)." : "Nothing to insert.");
+        else {
+            if (all[n - 1] == '\n') n--; /* the file's last line end */
+            all[n] = 0;
+            ck(0);
+            ed_insert_utf8(!strncmp(all, "\xEF\xBB\xBF", 3) ? all + 3 : all);
+            want_scroll = 1;
+        }
+        free(all);
+        break;
+    }
     case CMD_COVER: {
         char b[48];
         time_t t = time(NULL);
@@ -1493,7 +1533,12 @@ static void ribbon_draw(void)
         }
         if (btn(x + 364, y, 60, 56, "Footer", 0, 11, PG.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
         if (btn(x + 426, y, 48, 56, "Cover", 0, 11, 0, 1)) do_cmd(CMD_COVER, 0);
-        x += 478;
+        if (btn(x + 476, y, 54, 56, "Text File", 0, 11, 0, 1)) {
+            do_cmd(CMD_TXTMENU, 0);
+            px_ = x + 440;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+        x += 534;
         group_label(x0, x - x0, "Page");
     } else if (cur_tab == TAB_LAYOUT) {
         float x0 = x;
