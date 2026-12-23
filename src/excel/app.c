@@ -1873,6 +1873,7 @@ static void duplicate_sheet(void)
     memcpy(to->parea, from->parea, sizeof to->parea);
     to->nparea = from->nparea;
     to->trow = from->trow, to->ntrows = from->ntrows;
+    to->turned = from->turned, to->fit = from->fit;
     to->nnotes = from->nnotes;
     memcpy(to->lists, from->lists, sizeof to->lists);
     to->nlists = from->nlists;
@@ -3861,9 +3862,26 @@ static void do_cmd(int cmd, int arg)
         if (SH()->nparea) ui_popup_add("Clear print area", CMD_AREA, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Repeat these rows", CMD_AREA, 2, 0xFFFFFFFF, 0);
         if (SH()->ntrows) ui_popup_add("Stop repeating rows", CMD_AREA, 3, 0xFFFFFFFF, 0);
+        ui_popup_add(SH()->turned == 0   ? "Pages: automatic"
+                     : SH()->turned == 1 ? "Pages: portrait"
+                                         : "Pages: landscape",
+                     CMD_AREA, 4, 0xFFFFFFFF, 0);
+        ui_popup_add(SH()->fit ? "All columns on a page: on" : "All columns on a page", CMD_AREA, 5, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
         ckpt();
+        if (arg >= 4) { /* how the pages are made */
+            if (arg == 4)
+                SH()->turned = (SH()->turned + 1) % 3;
+            else
+                SH()->fit = !SH()->fit;
+            book_touch();
+            ui_toast(arg == 5            ? (SH()->fit ? "PDF pages will take every column" : "PDF pages are full size")
+                     : SH()->turned == 0 ? "PDF pages stand as they best fit"
+                     : SH()->turned == 1 ? "PDF pages will be portrait"
+                                         : "PDF pages will be landscape");
+            break;
+        }
         if (arg >= 2) { /* the rows at the head of every page */
             SH()->trow = rmin();
             SH()->ntrows = arg == 2 ? rmax() - rmin() + 1 : 0;

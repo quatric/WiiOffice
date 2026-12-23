@@ -621,6 +621,12 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "tabColor")) {
         const char *rgb = attr(a, "rgb");
         if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
+    } else if (!strcmp(l, "pageSetup")) {
+        const char *way = attr(a, "orientation");
+        x->sh->turned = !way ? 0 : !strcmp(way, "portrait") ? 1 : !strcmp(way, "landscape") ? 2 : 0;
+    } else if (!strcmp(l, "pageSetUpPr")) {
+        const char *fit = attr(a, "fitToPage");
+        x->sh->fit = fit && (fit[0] == '1' || fit[0] == 't');
     } else if (!strcmp(l, "sheetView")) {
         const char *grid = attr(a, "showGridLines"), *head = attr(a, "showRowColHeaders");
         x->sh->no_grid = grid && (grid[0] == '0' || grid[0] == 'f');
@@ -1828,7 +1834,12 @@ int xlsx_save(const char *path)
             buf_s(
                 &sx,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
-            if (sh->tab) buf_f(&sx, "<sheetPr><tabColor rgb=\"FF%06X\"/></sheetPr>", sh->tab & 0xFFFFFF);
+            if (sh->tab || sh->fit) {
+                buf_s(&sx, "<sheetPr>");
+                if (sh->tab) buf_f(&sx, "<tabColor rgb=\"FF%06X\"/>", sh->tab & 0xFFFFFF);
+                if (sh->fit) buf_s(&sx, "<pageSetUpPr fitToPage=\"1\"/>");
+                buf_s(&sx, "</sheetPr>");
+            }
             buf_f(&sx, "<dimension ref=\"A1:%s\"/>", last);
         }
         buf_s(&sx, "<sheetViews><sheetView");
@@ -2020,6 +2031,12 @@ int xlsx_save(const char *path)
         }
         buf_s(&sx,
               "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
+        if (sh->turned || sh->fit) {
+            buf_s(&sx, "<pageSetup");
+            if (sh->turned) buf_f(&sx, " orientation=\"%s\"", sh->turned == 1 ? "portrait" : "landscape");
+            if (sh->fit) buf_s(&sx, " fitToWidth=\"1\" fitToHeight=\"0\"");
+            buf_s(&sx, "/>");
+        }
         if (sh->nchart) {
             ndrawings++;
             drawing_of_sheet[si] = ndrawings;

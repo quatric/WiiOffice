@@ -3894,6 +3894,7 @@ typedef struct {
     Merge parea[1];
     int nparea;
     int trow, ntrows;
+    u8 turned, fit;
     Note notes[MAXNOTES];
     int nnotes;
     u32 tab;
@@ -3937,6 +3938,7 @@ BookSnap *book_snap(void)
         memcpy(d->parea, sh->parea, sizeof d->parea);
         d->nparea = sh->nparea;
         d->trow = sh->trow, d->ntrows = sh->ntrows;
+        d->turned = sh->turned, d->fit = sh->fit;
         memcpy(d->notes, sh->notes, sizeof d->notes);
         d->nnotes = sh->nnotes;
         d->tab = sh->tab;
@@ -3990,6 +3992,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->parea, d->parea, sizeof sh->parea);
         sh->nparea = d->nparea;
         sh->trow = d->trow, sh->ntrows = d->ntrows;
+        sh->turned = d->turned, sh->fit = d->fit;
         memcpy(sh->notes, d->notes, sizeof sh->notes);
         sh->nnotes = d->nnotes;
         sh->tab = d->tab;

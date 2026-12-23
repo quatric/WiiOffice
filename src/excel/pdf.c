@@ -20,6 +20,7 @@ typedef struct {
     int ncols, nrows;            /* pages across and down */
     int col0[ACROSS], row0[512]; /* where each starts */
     int lastc, lastr;
+    float scale;                                           /* below 1 when shrunk to take every column */
     float th;                                              /* how tall the repeated rows are, 0 for none */
     int used[1024], nused;                                 /* the pages with something on them */
     void (*chart)(PdfOut *o, Chart *ch, float w, float h); /* draws one at the origin, as on screen */
@@ -98,6 +99,11 @@ static void draw_page(PdfOut *o, int k, void *ud)
     int across = j->used[k] / j->nrows, down = j->used[k] % j->nrows;
     int c1 = across + 1 < j->ncols ? j->col0[across + 1] - 1 : j->lastc;
     int r1 = down + 1 < j->nrows ? j->row0[down + 1] - 1 : j->lastr;
+    float paper = o->high;
+    if (j->scale < 1) { /* the cells on a larger page, shrunk; the foot stays full size */
+        PDFW_PUT(o, "q %.4f 0 0 %.4f 0 0 cm\n", j->scale, j->scale);
+        o->high = j->h;
+    }
     float y = EDGE;
     float th = j->th && j->row0[down] >= sh->trow + sh->ntrows ? j->th : 0; /* not where they are already */
     if (th)
@@ -135,10 +141,14 @@ static void draw_page(PdfOut *o, int k, void *ud)
         o->high = high;
         PDFW_PUT(o, "Q\nQ\n");
     }
+    if (j->scale < 1) {
+        PDFW_PUT(o, "Q\n");
+        o->high = paper;
+    }
     char num[24];
     snprintf(num, sizeof num, "%d / %d", k + 1, j->nused);
-    pdfw_label(o, sh->name, 8, EDGE, j->h - 18, 0, 0, 0x808080);
-    pdfw_label(o, num, 8, j->w - EDGE, j->h - 18, 2, 0, 0x808080);
+    pdfw_label(o, sh->name, 8, EDGE, paper - 18, 0, 0, 0x808080);
+    pdfw_label(o, num, 8, j->w * j->scale - EDGE, paper - 18, 2, 0, 0x808080);
 }
 
 int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *, float, float), const PdfPic *pics,
@@ -170,9 +180,12 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     float total = 0;
     for (int c = firstc; c <= j.lastc; c++)
         total += col_pt(sh, c);
-    int wide = total > 595 - 2 * EDGE;
-    j.w = wide ? 842 : 595;
-    j.h = wide ? 595 : 842;
+    int wide = sh->turned ? sh->turned == 2 : total > 595 - 2 * EDGE;
+    float paper_w = wide ? 842 : 595, paper_h = wide ? 595 : 842;
+    j.scale = 1;
+    if (sh->fit && total > paper_w - 2 * EDGE) j.scale = fmaxf(0.1f, (paper_w - 2 * EDGE) / total - 0.001f);
+    j.w = paper_w / j.scale; /* the page as the cells see it */
+    j.h = paper_h / j.scale;
     float used = 0;
     j.ncols = j.nrows = 1;
     for (int c = firstc; c <= j.lastc; used += col_pt(sh, c), c++)
@@ -190,5 +203,5 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     for (int k = 0; k < j.ncols * j.nrows && j.nused < 1024; k++)
         if (has_something(&j, k / j.nrows, k % j.nrows)) j.used[j.nused++] = k;
     if (!j.nused) j.used[j.nused++] = 0; /* an empty sheet still makes a page */
-    return pdfw_save(path, j.nused, j.w, j.h, draw_page, &j, pics, npics);
+    return pdfw_save(path, j.nused, paper_w, paper_h, draw_page, &j, pics, npics);
 }
