@@ -13,6 +13,7 @@
 #include <wiiupdate.h>
 #include "ui.h"
 #include "help.h"
+#include "symbols.h"
 #include "image.h"
 #include "recent.h"
 #include <strings.h>
@@ -76,6 +77,8 @@ enum {
     CMD_PICMENU,
     CMD_PICTURE,
     CMD_NOTES,
+    CMD_SYMBOLMENU,
+    CMD_SYMBOL,
     CMD_TABLEMENU,
     CMD_TABLE,
     CMD_TABLEOP,
@@ -1582,6 +1585,23 @@ static void do_cmd(int cmd, int arg)
         } else
             ui_toast("Select an object first.");
         break;
+    case CMD_SYMBOLMENU:
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < NSYMBOLS; i++)
+            ui_popup_add(symbol_name[i], CMD_SYMBOL, symbol_cp[i], 0xFFFFFFFF, 0);
+        break;
+    case CMD_SYMBOL: {
+        if (edit_obj < 0 && sel >= 0 && sel < CS()->n && text_capable(&CS()->o[sel])) start_edit(sel);
+        if (edit_obj < 0) {
+            ui_toast("Click a text box first.");
+            break;
+        }
+        char t[4];
+        symbol_utf8(arg, t);
+        ins_str(t);
+        deck_modified = 1;
+        break;
+    }
     case CMD_TABLEMENU: {
         static const char *sizes[4] = {"2 x 2", "3 columns, 4 rows", "4 columns, 5 rows", "6 columns, 6 rows"};
         static const int code[4] = {202, 403, 504, 606};
@@ -1993,6 +2013,16 @@ static void ribbon_draw(void)
         }
         x += 74;
         ui_group_label(x0, x - x0, "Slides");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 64, 52, "Symbol v", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 52;
+            do_cmd(CMD_SYMBOLMENU, 0);
+        }
+        x += 68;
+        ui_group_label(x0, x - x0, "Text");
     } else if (cur_tab == TAB_DESIGN) {
         x0 = x;
         for (int i = 0; i < NTHEMES; i++) {

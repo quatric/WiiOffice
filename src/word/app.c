@@ -21,6 +21,7 @@
 #include "docx.h"
 #include "icons.h"
 #include "help.h"
+#include "symbols.h"
 #include "image.h"
 #include "recent.h"
 
@@ -1033,18 +1034,11 @@ static void do_cmd(int cmd, int arg)
         ed_insert_cp(arg);
         want_scroll = 1;
         break;
-    case CMD_SYMBOLMENU: {
-        static const int cps[] = {0xA9, 0xAE, 0x2122, 0x20AC, 0xA3,   0xA5,   0xB0,
-                                  0xB1, 0xD7, 0xF7,   0xBD,   0x2192, 0x2022, 0x2026};
-        static const char *const names[] = {
-            "\u00a9  Copyright", "\u00ae  Registered", "\u2122  Trademark",     "\u20ac  Euro",    "\u00a3  Pound",
-            "\u00a5  Yen",       "\u00b0  Degree",     "\u00b1  Plus or minus", "\u00d7  Times",   "\u00f7  Divide",
-            "\u00bd  Half",      "\u2192  Arrow",      "\u2022  Bullet",        "\u2026  Ellipsis"};
+    case CMD_SYMBOLMENU:
         pn = 0;
-        for (int i = 0; i < 14; i++)
-            popup_add(names[i], CMD_SYMBOL, cps[i], 0xFFFFFFFF, 0);
+        for (int i = 0; i < NSYMBOLS; i++)
+            popup_add(symbol_name[i], CMD_SYMBOL, symbol_cp[i], 0xFFFFFFFF, 0);
         break;
-    }
     case CMD_SELALL:
         ed_select_all();
         break;
