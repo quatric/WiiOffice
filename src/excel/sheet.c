@@ -1127,6 +1127,85 @@ static Val list_done(int rows, int cols)
     return v;
 }
 
+static const Rng *sorting; /* the range SORT is ordering, and by which of its columns */
+static int sort_col, sort_down;
+
+static Val at_of(const Rng *g, int r, int c)
+{
+    return cell_val_in(sheet_at(g->sheet), g->r1 + r, g->c1 + c);
+}
+
+static int row_order(const void *a, const void *b)
+{
+    int x = *(const int *)a, y = *(const int *)b;
+    int c = cmp_vals(at_of(sorting, x, sort_col), at_of(sorting, y, sort_col));
+    return c ? (sort_down ? -c : c) : x - y; /* equal rows keep their order */
+}
+
+static int rows_alike(const Rng *g, int x, int y, int cols)
+{
+    for (int c = 0; c < cols; c++) {
+        Val a = at_of(g, x, c), b = at_of(g, y, c);
+        if (a.t != b.t || cmp_vals(a, b)) return 0;
+    }
+    return 1;
+}
+
+/* FILTER, SORT and UNIQUE: each picks rows of a range, which are then copied out as a list */
+static Val pick_rows(const char *name, Val *a, int n, int *keep)
+{
+    if (n < 1) return verr("#N/A");
+    if (a[0].t != V_RANGE) return verr("#VALUE!");
+    Rng g = rng_stack[(int)a[0].n];
+    int rows = g.r2 - g.r1 + 1, cols = g.c2 - g.c1 + 1, found = 0, e = 0;
+    if (rows > MAXR) return verr("#VALUE!");
+    if (!strcasecmp(name, "FILTER")) {
+        if (n < 2 || a[1].t != V_RANGE) return verr("#VALUE!");
+        Rng in = rng_stack[(int)a[1].n];
+        if (in.r2 - in.r1 + 1 != rows) return verr("#VALUE!");
+        for (int r = 0; r < rows; r++) {
+            Val v = at_of(&in, r, 0);
+            if (v.t == V_ERR) return v;
+            if (v.t != V_EMPTY && v.t != V_STR && v.n != 0) keep[found++] = r;
+        }
+        if (!found) return n > 2 ? to_scalar(a[2]) : verr("#N/A");
+    } else if (!strcasecmp(name, "SORT")) {
+        sort_col = n > 1 ? whole(as_num(a[1], &e)) - 1 : 0;
+        sort_down = n > 2 && as_num(a[2], &e) < 0;
+        if (e || sort_col < 0 || sort_col >= cols) return verr("#VALUE!");
+        for (int r = 0; r < rows; r++) { /* work the cells out first: one may sort something itself */
+            at_of(&g, r, sort_col);
+            keep[found++] = r;
+        }
+        sort_col = n > 1 ? whole(as_num(a[1], &e)) - 1 : 0;
+        sort_down = n > 2 && as_num(a[2], &e) < 0;
+        sorting = &g;
+        qsort(keep, found, sizeof *keep, row_order);
+    } else
+        for (int r = 0; r < rows; r++) {
+            int seen = 0;
+            for (int k = 0; k < found && !seen; k++)
+                seen = rows_alike(&g, keep[k], r, cols);
+            if (!seen) keep[found++] = r;
+        }
+    if (!list_fits(found, cols)) return verr("#VALUE!");
+    for (int r = 0; r < found; r++)
+        for (int c = 0; c < cols; c++) {
+            Val v = at_of(&g, keep[r], c);
+            list_put(r, c, v.n, v.t == V_STR ? v.s : NULL);
+        }
+    return list_done(found, cols);
+}
+
+static Val fn_rows(const char *name, Val *a, int n)
+{
+    int *keep = malloc(MAXR * sizeof *keep); /* its own, as a cell being read may filter or sort too */
+    if (!keep) return verr("#VALUE!");
+    Val v = pick_rows(name, a, n, keep);
+    free(keep);
+    return v;
+}
+
 /* TRANSPOSE, MMULT, MINVERSE, MUNIT and SEQUENCE: functions whose answer is a list for another to read */
 static Val fn_matrix(const char *name, Val *a, int n)
 {
@@ -1934,6 +2013,8 @@ static Val call_fn(const char *name, Val *a, int n)
     if (!strcasecmp(name, "TRANSPOSE") || !strcasecmp(name, "MMULT") || !strcasecmp(name, "MINVERSE") ||
         !strcasecmp(name, "MUNIT") || !strcasecmp(name, "SEQUENCE"))
         return fn_matrix(name, a, n);
+    if (!strcasecmp(name, "FILTER") || !strcasecmp(name, "SORT") || !strcasecmp(name, "UNIQUE"))
+        return fn_rows(name, a, n);
     if (!strcasecmp(name, "SUMPRODUCT")) { /* any number of ranges or lists of one shape; words count as 0 */
         NEED(1);
         int rows = 1, cols = 1;
