@@ -248,6 +248,23 @@ static int cmax(void)
     return ac > sc ? ac : sc;
 }
 
+/* ranges picked besides the current one with Ctrl+click: formatting, clearing and the totals cover them too */
+#define MAXEXTRA 16
+static struct {
+    int r1, r2, c1, c2;
+} extra[MAXEXTRA];
+static int nextra;
+static int extra_sig[5]; /* sheet and selection they were picked with: moving elsewhere drops them */
+
+/* range 0 is the selection, the rest the extra ones */
+static void range_at(int i, int *r1, int *r2, int *c1, int *c2)
+{
+    if (!i) {
+        *r1 = rmin(), *r2 = rmax(), *c1 = cmin(), *c2 = cmax();
+    } else
+        *r1 = extra[i - 1].r1, *r2 = extra[i - 1].r2, *c1 = extra[i - 1].c1, *c2 = extra[i - 1].c2;
+}
+
 /* the next line of wrapped text: copies it out, moves *from past it and gives its bytes */
 static int wrap_line(int face, int px, const char **from, float wide, char *line, int size)
 {
@@ -652,6 +669,7 @@ static const HelpRow help_rows[] = {
     {"Double-click it", "Fill down beside the data"},
     {"Drag the border", "Move the cells; Ctrl copies"},
     {"Double-click a border", "Fit a column or row"},
+    {"Ctrl+click", "Pick another range"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -1871,29 +1889,34 @@ static void on_osk_cell(const char *t)
 static void apply_style(void (*fn)(CStyle *, int), int arg, int toggle_flag)
 {
     Sheet *sh = SH();
-    int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
-    if ((long)(r2 - r1 + 1) * (c2 - c1 + 1) > 4000 && sh->maxr >= 0 && r2 > sh->maxr) r2 = sh->maxr;
-    if (r2 < r1) return;
-    int all = 1;
-    if (toggle_flag) {
-        for (int r = r1; r <= r2 && all; r++)
-            for (int c = c1; c <= c2; c++) {
-                Cell *x = sheet_cell(sh, r, c, 0);
-                if (!(style_get(x ? x->style : 0).flags & toggle_flag)) {
-                    all = 0;
-                    break;
+    int r1, r2, c1, c2, all = 1;
+    if (toggle_flag) { /* off only when every cell picked already has it */
+        for (int i = 0; i <= nextra && all; i++) {
+            range_at(i, &r1, &r2, &c1, &c2);
+            if ((long)(r2 - r1 + 1) * (c2 - c1 + 1) > 4000 && sh->maxr >= 0 && r2 > sh->maxr) r2 = sh->maxr;
+            for (int r = r1; r <= r2 && all; r++)
+                for (int c = c1; c <= c2; c++) {
+                    Cell *x = sheet_cell(sh, r, c, 0);
+                    if (!(style_get(x ? x->style : 0).flags & toggle_flag)) {
+                        all = 0;
+                        break;
+                    }
                 }
-            }
+        }
         arg = all ? -toggle_flag : toggle_flag;
     }
     ckpt();
-    for (int r = r1; r <= r2; r++)
-        for (int c = c1; c <= c2; c++) {
-            Cell *x = sheet_cell(sh, r, c, 0);
-            CStyle s = style_get(x ? x->style : 0);
-            fn(&s, arg);
-            sheet_set_style(sh, r, c, style_intern(s));
-        }
+    for (int i = 0; i <= nextra; i++) {
+        range_at(i, &r1, &r2, &c1, &c2);
+        if ((long)(r2 - r1 + 1) * (c2 - c1 + 1) > 4000 && sh->maxr >= 0 && r2 > sh->maxr) r2 = sh->maxr;
+        for (int r = r1; r <= r2; r++)
+            for (int c = c1; c <= c2; c++) {
+                Cell *x = sheet_cell(sh, r, c, 0);
+                CStyle s = style_get(x ? x->style : 0);
+                fn(&s, arg);
+                sheet_set_style(sh, r, c, style_intern(s));
+            }
+    }
     book_touch();
 }
 /* a heading row, banded rows below it and thin borders, over the selection */
@@ -2543,17 +2566,20 @@ static void do_clear(void)
 {
     ckpt();
     Sheet *sh = SH();
-    int r2 = rmax();
-    if (r2 > sh->maxr) r2 = sh->maxr;
-    for (int r = rmin(); r <= r2; r++)
-        for (int c = cmin(); c <= cmax(); c++) {
-            Cell *x = sheet_cell(sh, r, c, 0);
-            if (!x) continue;
-            int st = x->style;
-            sheet_clear_cell(sh, r, c);
-            Cell *y = sheet_cell(sh, r, c, 0);
-            if (y) y->style = st;
-        }
+    for (int i = 0; i <= nextra; i++) {
+        int r1, r2, c1, c2;
+        range_at(i, &r1, &r2, &c1, &c2);
+        if (r2 > sh->maxr) r2 = sh->maxr;
+        for (int r = r1; r <= r2; r++)
+            for (int c = c1; c <= c2; c++) {
+                Cell *x = sheet_cell(sh, r, c, 0);
+                if (!x) continue;
+                int st = x->style;
+                sheet_clear_cell(sh, r, c);
+                Cell *y = sheet_cell(sh, r, c, 0);
+                if (y) y->style = st;
+            }
+    }
     book_touch();
 }
 
@@ -2566,14 +2592,17 @@ static void clear_what(int what)
     }
     ckpt();
     Sheet *sh = SH();
-    int r2 = rmax();
-    if (r2 > sh->maxr) r2 = sh->maxr;
-    for (int r = rmin(); r <= r2; r++)
-        for (int c = cmin(); c <= cmax(); c++) {
-            if (!sheet_cell(sh, r, c, 0)) continue;
-            if (what == 2) sheet_clear_cell(sh, r, c);
-            if (sheet_cell(sh, r, c, 0)) sheet_set_style(sh, r, c, 0);
-        }
+    for (int i = 0; i <= nextra; i++) {
+        int r1, r2, c1, c2;
+        range_at(i, &r1, &r2, &c1, &c2);
+        if (r2 > sh->maxr) r2 = sh->maxr;
+        for (int r = r1; r <= r2; r++)
+            for (int c = c1; c <= c2; c++) {
+                if (!sheet_cell(sh, r, c, 0)) continue;
+                if (what == 2) sheet_clear_cell(sh, r, c);
+                if (sheet_cell(sh, r, c, 0)) sheet_set_style(sh, r, c, 0);
+            }
+    }
     book_touch();
 }
 
@@ -4046,6 +4075,21 @@ static void draw_grid(void)
               cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom;
         draw_chart(ch, cx, cy, ch->w * zoom, ch->h * zoom, i == sel_chart);
     }
+    /* the extra ranges, while the selection they go with stands */
+    if (nextra) {
+        int now[5] = {B.active, sr, sc, ar, ac};
+        if (drag == D_CELLS)
+            memcpy(extra_sig, now, sizeof now);
+        else if (memcmp(extra_sig, now, sizeof now))
+            nextra = 0;
+    }
+    for (int i = 0; i < nextra; i++) {
+        int y1 = extra[i].r1, y2 = extra[i].r2, x1 = extra[i].c1, x2 = extra[i].c2;
+        if (!row_shown(y2) || !col_shown(x2)) continue;
+        float ex = row_shown(y1) && col_shown(x1) ? cell_sx(x1) : gx0;
+        float ey = row_shown(y1) ? cell_sy(y1) : gy0;
+        gfx_rect(ex, ey, cell_sx(x2) + cw(x2) - ex, cell_sy(y2) + rh(y2) - ey, COL(33, 115, 70, 60));
+    }
     /* selection */
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     float sx1 = cell_sx(c1), sy1 = cell_sy(r1), sx2 = cell_sx(c2) + cw(c2), sy2 = cell_sy(r2) + rh(r2);
@@ -4266,21 +4310,24 @@ static void status_draw(void)
     char t[160];
     gfx_text(0, 11, editing ? (edit_enter ? "Enter" : "Edit") : "Ready", 8, y + 14, C_WHITE);
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
-    if (r1 != r2 || c1 != c2) {
+    if (r1 != r2 || c1 != c2 || nextra) {
         double sum = 0, lo = 0, hi = 0;
         int n = 0;
         Sheet *sh = SH();
-        for (int r = r1; r <= r2 && r <= sh->maxr; r++)
-            for (int c = c1; c <= c2 && c <= sh->maxc; c++)
-                if (sh->cells[r][c]) {
-                    Val v = cell_value(sh, r, c);
-                    if (v.t == V_NUM) {
-                        sum += v.n;
-                        if (!n || v.n < lo) lo = v.n;
-                        if (!n || v.n > hi) hi = v.n;
-                        n++;
+        for (int i = 0; i <= nextra; i++) {
+            range_at(i, &r1, &r2, &c1, &c2);
+            for (int r = r1; r <= r2 && r <= sh->maxr; r++)
+                for (int c = c1; c <= c2 && c <= sh->maxc; c++)
+                    if (sh->cells[r][c]) {
+                        Val v = cell_value(sh, r, c);
+                        if (v.t == V_NUM) {
+                            sum += v.n;
+                            if (!n || v.n < lo) lo = v.n;
+                            if (!n || v.n > hi) hi = v.n;
+                            n++;
+                        }
                     }
-                }
+        }
         if (n) {
             snprintf(t, sizeof t, "Average: %.6g   Count: %d   Min: %.6g   Max: %.6g   Sum: %.10g", sum / n, n, lo, hi,
                      sum);
@@ -4522,6 +4569,12 @@ static void grid_pointer(void)
                         last_click_frame = ui.frame;
                         last_click_r = r;
                         last_click_c = c;
+                        if (ui.ctrl && !ui.shift && nextra < MAXEXTRA) {
+                            extra[nextra].r1 = rmin(), extra[nextra].r2 = rmax();
+                            extra[nextra].c1 = cmin(), extra[nextra].c2 = cmax();
+                            nextra++;
+                        } else
+                            nextra = 0;
                         ar = r;
                         ac = c;
                         if (!ui.shift) {
