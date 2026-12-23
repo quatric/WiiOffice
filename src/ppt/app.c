@@ -162,10 +162,12 @@ static int show_num, show_blank;     /* slide number being typed; 1 black, 2 whi
 static struct {
     s16 x, y;
     u8 start, col; /* first point of a stroke, and which pen drew it */
+    u8 wide;       /* drawn with the highlighter */
 } ink[INK_MAX];
 #define NPENS 4
 static const u32 pens[NPENS] = {0xE61E1E, 0xFFD400, 0x2FBF4A, 0x2E86FF}; /* red, yellow, green, blue */
 static int pen_col;
+static int marker; /* the pen is the highlighter */
 static int ink_n, ink_slide = -1, pen_on, pen_down, auto_on, auto_t;
 static int rehearsing; /* the show is noting how long is spent on each slide */
 static int show_over;  /* past the last slide, waiting to be closed */
@@ -1898,7 +1900,7 @@ static void start_show(int from_start)
     show_idx = from_start ? 0 : cur;
     show_prev = -1;
     show_num = show_blank = 0;
-    pen_on = auto_on = ink_n = 0;
+    pen_on = auto_on = ink_n = marker = 0;
     show_all = 0;
     show_over = 0;
     ink_slide = -1;
@@ -4219,16 +4221,23 @@ static void ink_draw(void)
         if (!pen_down || x != ink[ink_n - 1].x || y != ink[ink_n - 1].y) {
             ink[ink_n].x = x, ink[ink_n].y = y, ink[ink_n].start = !pen_down;
             ink[ink_n].col = pen_col;
+            ink[ink_n].wide = marker;
             ink_n++;
         }
         pen_down = 1;
     } else
         pen_down = 0;
     for (int i = 1; i < ink_n; i++)
-        if (!ink[i].start)
-            for (int k = 0; k < 9; k++)
-                gfx_line(ink[i - 1].x + k % 3 - 1, ink[i - 1].y + k / 3 - 1, ink[i].x + k % 3 - 1, ink[i].y + k / 3 - 1,
-                         (pens[ink[i].col] << 8) | 255);
+        if (!ink[i].start) {
+            float x0 = ink[i - 1].x, y0 = ink[i - 1].y, x1 = ink[i].x, y1 = ink[i].y;
+            u32 rgb = pens[ink[i].col] << 8;
+            if (ink[i].wide) /* a flat tip held upright, and what is under it shows through */
+                for (int k = -8; k <= 8; k++)
+                    gfx_line(x0, y0 + k, x1, y1 + k, rgb | 80);
+            else
+                for (int k = 0; k < 9; k++)
+                    gfx_line(x0 + k % 3 - 1, y0 + k / 3 - 1, x1 + k % 3 - 1, y1 + k / 3 - 1, rgb | 255);
+        }
 }
 
 static void show_slide(int i, float dx)
@@ -4395,7 +4404,9 @@ static void show_run(void)
         show_t = 0;
     }
     if (pen_on || auto_on) {
-        const char *m = pen_on ? "Pen: hold A to draw, C colour, E erases" : "Auto";
+        const char *m = !pen_on  ? "Auto"
+                        : marker ? "Highlighter: hold A to mark, C colour, E erases"
+                                 : "Pen: hold A to draw, C colour, E erases";
         gfx_text(0, 11, m, 10, 16, pen_on ? (pens[pen_col] << 8) | 255 : RGB(230, 60, 60));
     }
     if (show_over) {
@@ -4448,7 +4459,14 @@ static void show_input(void)
                 continue;
             }
             if (ev.ch == 'd' || ev.ch == 'D') {
-                pen_on = !pen_on;
+                pen_on = !pen_on || marker;
+                marker = 0;
+                continue;
+            }
+            if (ev.ch == 'h' || ev.ch == 'H') {
+                pen_on = !pen_on || !marker;
+                marker = 1;
+                if (!pen_col) pen_col = 1; /* yellow, unless a colour has been picked */
                 continue;
             }
             if (ev.code == 0x2A && pen_on && ink_n) { /* Backspace: take back the last line drawn */
@@ -4511,7 +4529,15 @@ static void show_input(void)
         ui.down = 0;
         if (ui.click) ui_consume();
     }
-    if (ui.down & WPAD_BUTTON_2) pen_on = !pen_on;
+    if (ui.down & WPAD_BUTTON_2) { /* off, pen, highlighter, off */
+        if (!pen_on)
+            pen_on = 1, marker = 0;
+        else if (!marker) {
+            marker = 1;
+            if (!pen_col) pen_col = 1;
+        } else
+            pen_on = 0;
+    }
     if (pen_on) ui.down &= ~WPAD_BUTTON_A; /* A draws */
     if (ui.down & (WPAD_BUTTON_A | WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN | WPAD_BUTTON_PLUS)) {
         show_next();
