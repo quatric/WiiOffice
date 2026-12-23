@@ -202,6 +202,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+] / [", "Bring to front, send to back"},
     {"Ctrl+Shift+E / M", "Centre across, down"},
     {"Ctrl+Up / Down", "Move slide earlier, later"},
+    {"Ctrl+Shift+Up / Down", "Move slide to the start, end"},
     {"Ctrl+F / H", "Find, replace"},
     {"F4 / Shift+F4", "Replace in this box, or skip"},
     {"Ctrl+Shift+S / F7", "Slide sorter"},
@@ -2321,22 +2322,17 @@ static void do_cmd(int cmd, int arg)
             want_thumb = 1;
         }
         break;
-    case CMD_SLIDEUP:
-        if (cur > 0) {
+    case CMD_SLIDEUP: /* arg: all the way to the start, or for DOWN the end */
+    case CMD_SLIDEDOWN: {
+        int to = cmd == CMD_SLIDEUP ? (arg ? 0 : cur - 1) : (arg ? DK.n - 1 : cur + 1);
+        if (to >= 0 && to < DK.n && to != cur) {
             ckpt();
-            slide_move(cur, cur - 1);
-            cur--;
+            slide_move(cur, to);
+            cur = to;
             want_thumb = 1;
         }
         break;
-    case CMD_SLIDEDOWN:
-        if (cur < DK.n - 1) {
-            ckpt();
-            slide_move(cur, cur + 1);
-            cur++;
-            want_thumb = 1;
-        }
-        break;
+    }
     case CMD_SHAPEMENU:
         ui_popup_open(px_, py_);
         for (int i = 0; i < (int)(sizeof shape_types / sizeof shape_types[0]); i++)
@@ -3980,11 +3976,11 @@ static void handle_key(const input_key_event *ev)
             }
         }
         if (ev->code == 0x52) {
-            do_cmd(CMD_SLIDEUP, 0);
+            do_cmd(CMD_SLIDEUP, shift != 0);
             return;
         }
         if (ev->code == 0x51) {
-            do_cmd(CMD_SLIDEDOWN, 0);
+            do_cmd(CMD_SLIDEDOWN, shift != 0);
             return;
         }
         switch (c) {
