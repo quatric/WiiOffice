@@ -565,7 +565,7 @@ static const char *palette_names[8] = {"Automatic", "Dark Red", "Orange", "Green
 
 static void set_zoom(float z)
 {
-    if (z < 0.4f) z = 0.4f;
+    if (z < 0.3f) z = 0.3f;
     if (z > 4.0f) z = 4.0f;
     float cy = (scroll_y + view_h() / 2) / zoom;
     zoom = z;
@@ -1316,7 +1316,11 @@ static void do_cmd(int cmd, int arg)
         set_zoom(arg / 100.0f * 1.3333f);
         break;
     case CMD_FIT:
-        set_zoom((view_w() - 24) / PG.w);
+        set_zoom(arg ? (view_h() - 20) / PG.h : (view_w() - 24) / PG.w);
+        if (arg) { /* the page at the top of the window, all of it showing */
+            int page = (int)(scroll_y / ((PG.h + PAGE_GAP) * zoom) + 0.5f);
+            scroll_y = page * (PG.h + PAGE_GAP) * zoom;
+        }
         break;
     case CMD_PICMENU: {
         DIR *d = opendir(DOC_DIR);
@@ -1797,7 +1801,8 @@ static void ribbon_draw(void)
         if (btn(x, y + 28, 80, 26, "Marks", 0, 11, show_marks, 1)) do_cmd(CMD_MARKS, 0);
         if (btn(x + 84, y, 60, 26, "Ruler", 0, 11, show_ruler, 1)) do_cmd(CMD_RULER, 0);
         if (btn(x + 84, y + 28, 100, 26, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
-        x += 188;
+        if (btn(x + 190, y, 80, 26, "Whole Page", 0, 11, 0, 1)) do_cmd(CMD_FIT, 1);
+        x += 278;
         group_label(x0, x - x0, "Fit");
     }
 }
@@ -2264,10 +2269,10 @@ static void status_draw(void)
     float zx = W - 170;
     if (btn(zx, y + 2, 16, 16, "-", 0, 12, 0, 1)) set_zoom(zoom - 0.1333f);
     gfx_rect(zx + 20, y + 9, 90, 2, RGB(200, 215, 240));
-    float zf = (zoom - 0.4f) / 3.6f;
+    float zf = (zoom - 0.3f) / 3.7f;
     gfx_rect(zx + 20 + zf * 90 - 2, y + 4, 4, 12, C_WHITE);
     if (hover(zx + 20, y + 2, 90, 16) && ui_click) {
-        set_zoom(0.4f + (mx - zx - 20) / 90.0f * 3.6f);
+        set_zoom(0.3f + (mx - zx - 20) / 90.0f * 3.7f);
         ui_click = 0;
         click_raw = 0;
     }
