@@ -36,6 +36,15 @@ float font_adv(int face, u32 cp, float pt)
     return gfx_adv_em(face, cp) * pt;
 }
 
+/* the letter that starts at byte i of UTF-8 text, and where the one after it starts */
+static u32 cp_at(const char *t, int i, int *next)
+{
+    const char *q = t + i;
+    u32 c = gfx_utf8_next(&q);
+    *next = c ? (int)(q - t) : i + 1;
+    return c;
+}
+
 /* ------------------------------------------------------------- model */
 int deck_reveal = -1;
 float deck_fly = 1;
@@ -487,8 +496,8 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
         do {
             float x = 0, brkx = 0;
             int brk = -1, i = start, end = -1, hard = 0;
-            for (; i < len; i++) {
-                unsigned char c = p->s[i];
+            for (int nx; i < len; i = nx) {
+                u32 c = cp_at(p->s, i, &nx);
                 if (c == '\n') {
                     end = i;
                     i++;
@@ -514,8 +523,10 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
             if (end < 0) end = i;
             if (end > len) end = len;
             float w = 0;
-            for (int k = start; k < end; k++)
-                if (p->s[k] != '\n') w += font_adv(face, (unsigned char)p->s[k], pt);
+            for (int k = start, nx; k < end; k = nx) {
+                u32 c = cp_at(p->s, k, &nx);
+                if (c != '\n') w += font_adv(face, c, pt);
+            }
             int e2 = end;
             while (e2 > start && p->s[e2 - 1] == ' ') {
                 w -= font_adv(face, ' ', pt);
@@ -581,9 +592,9 @@ int obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx)
     int face = pface(p);
     float x = l->x;
     int k = l->start;
-    for (; k < l->end; k++) {
+    for (int nx; k < l->end; k = nx) {
         if (p->s[k] == '\n') break;
-        float a = font_adv(face, (unsigned char)p->s[k], pt);
+        float a = font_adv(face, cp_at(p->s, k, &nx), pt);
         if (lx < x + a / 2) break;
         x += a;
     }
@@ -606,8 +617,8 @@ int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h)
         int last = i + 1 >= L.n || L.ln[i + 1].para != para;
         if (idx < l->end || last) {
             float cx = l->x;
-            for (int k = l->start; k < idx && k < l->end; k++)
-                cx += font_adv(face, (unsigned char)p->s[k], pt);
+            for (int k = l->start, nx; k < idx && k < l->end; k = nx)
+                cx += font_adv(face, cp_at(p->s, k, &nx), pt);
             *x = cx;
             *y = l->y;
             *h = l->h;
@@ -882,8 +893,8 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             gfx_glyph(face, (int)(px + 0.5f), 0x2022, x + (l->x - BULLET_IND * L.scale * 0.8f) * k, base, col);
         }
         float pen = lx;
-        for (int c = l->start; c < l->end; c++) {
-            unsigned char ch = p->s[c];
+        for (int c = l->start, nx; c < l->end; c = nx) {
+            u32 ch = cp_at(p->s, c, &nx);
             if (ch == '\n') continue;
             float adv = font_adv(face, ch, pt) * k;
             if (ch != ' ')

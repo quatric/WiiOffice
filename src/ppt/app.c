@@ -17,6 +17,7 @@
 #include "recent.h"
 #include <strings.h>
 #include "deck.h"
+#include "utf8step.h"
 
 #define APP_NAME    "WiiPoint"
 #define APP_VERSION "0.4.0"
@@ -129,6 +130,7 @@ static int show_step, step_slide = -1, notes_on;
 static int sorter, help_open, help_page, help_frame;
 
 static const HelpRow help_rows[] = {
+    {"Ctrl+Backspace / Delete", "Delete a word of slide text"},
     {"Ctrl+N / O / S", "New, open, save"},
     {"F12", "Save as"},
     {"Up / Down, Enter", "Pick a file (Open)"},
@@ -870,14 +872,34 @@ static void para_del_at(Obj *o, int i)
     memmove(&o->p[i], &o->p[i + 1], (o->np - i - 1) * sizeof(SPara));
     o->np--;
 }
+/* the start of this or the previous word, and of the next one */
+static int word_left(const char *t, int i)
+{
+    while (i > 0 && t[i - 1] == ' ')
+        i--;
+    while (i > 0 && t[i - 1] != ' ')
+        i--;
+    return i;
+}
+
+static int word_right(const char *t, int i)
+{
+    while (t[i] && t[i] != ' ')
+        i++;
+    while (t[i] == ' ')
+        i++;
+    return i;
+}
+
 static void backspace(void)
 {
     Obj *o = &CS()->o[edit_obj];
     SPara *p = &o->p[ep];
     int n = strlen(p->s);
     if (eidx > 0) {
-        memmove(p->s + eidx - 1, p->s + eidx, n - eidx + 1);
-        eidx--;
+        int from = char_left(p->s, eidx);
+        memmove(p->s + from, p->s + eidx, n - eidx + 1);
+        eidx = from;
         deck_modified = 1;
     } else if (ep > 0) {
         SPara *pr = &o->p[ep - 1];
@@ -898,7 +920,8 @@ static void del_fwd(void)
     SPara *p = &o->p[ep];
     int n = strlen(p->s);
     if (eidx < n) {
-        memmove(p->s + eidx, p->s + eidx + 1, n - eidx);
+        int to = char_right(p->s, eidx);
+        memmove(p->s + eidx, p->s + to, n - to + 1);
         deck_modified = 1;
     } else if (ep + 1 < o->np) {
         SPara *nx = &o->p[ep + 1];
@@ -926,6 +949,31 @@ static void caret_move_vert(int dir)
 static void edit_key(const input_key_event *ev)
 {
     Obj *o = &CS()->o[edit_obj];
+    if ((ev->mods & INPUT_MOD_CTRL) && o->p[ep].s) { /* by whole words */
+        char *t = o->p[ep].s;
+        int n = (int)strlen(t);
+        if (ev->code == 0x2A && eidx > 0) {
+            int from = word_left(t, eidx);
+            memmove(t + from, t + eidx, n - eidx + 1);
+            eidx = from;
+            deck_modified = 1;
+            return;
+        }
+        if (ev->code == 0x4C && eidx < n) {
+            int to = word_right(t, eidx);
+            memmove(t + eidx, t + to, n - to + 1);
+            deck_modified = 1;
+            return;
+        }
+        if (ev->code == 0x50 && eidx > 0) {
+            eidx = word_left(t, eidx);
+            return;
+        }
+        if (ev->code == 0x4F && eidx < n) {
+            eidx = word_right(t, eidx);
+            return;
+        }
+    }
     switch (ev->code) {
     case 0x29:
         stop_edit();
@@ -942,7 +990,7 @@ static void edit_key(const input_key_event *ev)
         return;
     case 0x50:
         if (eidx > 0)
-            eidx--;
+            eidx = char_left(o->p[ep].s, eidx);
         else if (ep > 0) {
             ep--;
             eidx = strlen(o->p[ep].s);
@@ -950,7 +998,7 @@ static void edit_key(const input_key_event *ev)
         return;
     case 0x4F:
         if (eidx < (int)strlen(o->p[ep].s))
-            eidx++;
+            eidx = char_right(o->p[ep].s, eidx);
         else if (ep + 1 < o->np) {
             ep++;
             eidx = 0;
@@ -2337,14 +2385,15 @@ static void handle_key(const input_key_event *ev)
             snprintf(buf, sizeof buf, "%s", t->p[tcell].s);
             len = (int)strlen(buf);
             if (ev->code == 0x2A) {
-                if (len) buf[len - 1] = 0;
+                if (len) buf[char_left(buf, len)] = 0;
             } else
                 buf[len] = ev->ch, buf[len + 1] = 0;
             cell_set(t, tcell, buf);
             return;
         }
     }
-    if (edit_obj >= 0 && !(ev->mods & INPUT_MOD_CTRL)) {
+    int by_word = ev->code == 0x2A || ev->code == 0x4C || ev->code == 0x50 || ev->code == 0x4F;
+    if (edit_obj >= 0 && (!(ev->mods & INPUT_MOD_CTRL) || by_word)) {
         edit_key(ev);
         return;
     }

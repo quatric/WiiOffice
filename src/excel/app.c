@@ -19,6 +19,7 @@
 #include <strings.h>
 #include "sheet.h"
 #include "xlsx.h"
+#include "utf8step.h"
 
 #define APP_NAME    "WiiExcel"
 #define APP_VERSION "0.4.0"
@@ -4130,25 +4131,29 @@ static void edit_key(const input_key_event *ev)
             return;
         }
         if (ecur > 0) {
-            memmove(ebuf + ecur - 1, ebuf + ecur, n - ecur + 1);
-            ecur--;
+            int from = char_left(ebuf, ecur);
+            memmove(ebuf + from, ebuf + ecur, n - ecur + 1);
+            ecur = from;
         }
         return;
     case 0x4C:
         ac_off = 1;
-        if (ecur < n) memmove(ebuf + ecur, ebuf + ecur + 1, n - ecur);
+        if (ecur < n) {
+            int to = char_right(ebuf, ecur);
+            memmove(ebuf + ecur, ebuf + to, n - to + 1);
+        }
         return;
     case 0x50:
         if (edit_enter)
             end_edit(1, 0, -1);
         else if (ecur > 0)
-            ecur--;
+            ecur = char_left(ebuf, ecur);
         return;
     case 0x4F:
         if (edit_enter)
             end_edit(1, 0, 1);
         else if (ecur < n)
-            ecur++;
+            ecur = char_right(ebuf, ecur);
         return;
     case 0x52:
         if (edit_enter) end_edit(1, -1, 0);
