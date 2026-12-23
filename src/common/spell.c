@@ -238,6 +238,18 @@ int spell_suggest(const char *w, char out[][SPELL_LEN], int max)
     int n = 0, len;
     if (!nword || !lower_of(w, low)) return 0;
     len = (int)strlen(low);
+    /* the commonest slip of all first: a double letter typed once, or a single one twice; consonants before vowels,
+     * which are doubled far less */
+    for (int vowels = 0; vowels < 2; vowels++)
+        for (int i = 0; i < len; i++) {
+            if (!!strchr("aeiou", low[i]) != vowels) continue;
+            snprintf(t, sizeof t, "%.*s%c%s", i, low, low[i], low + i);
+            offer(t, w, 0, out, max, &n);
+            if (i && low[i] == low[i - 1]) {
+                snprintf(t, sizeof t, "%.*s%s", i, low, low + i + 1);
+                offer(t, w, 0, out, max, &n);
+            }
+        }
     /* the likeliest slips first; then the same again allowing plurals and the like */
     for (int strict = 1; strict >= 0; strict--) {
         for (int i = 0; i + 1 < len; i++) { /* two letters the wrong way round */
