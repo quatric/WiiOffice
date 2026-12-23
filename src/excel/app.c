@@ -132,6 +132,8 @@ enum {
     CMD_HIDE,
     CMD_FILLSEL,
     CMD_COPYUP,
+    CMD_COPYVALUP,
+    CMD_REGION,
     CMD_TIME,
     CMD_GOALSEEK,
     CMD_FILTERMENU,
@@ -613,6 +615,8 @@ static const HelpRow help_rows[] = {
     {"Alt+Enter, typing", "A new line in the cell"},
     {"Ctrl+Shift+;", "The time"},
     {"Ctrl+'", "Copy the cell above"},
+    {"Ctrl+Shift+\"", "Copy the value above"},
+    {"Ctrl+Shift+8", "Select the block of data"},
     {"Ctrl+Enter", "Fill the selection"},
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
@@ -2777,6 +2781,24 @@ static void do_cmd(int cmd, int arg)
             start_edit(0, t);
         }
         break;
+    case CMD_COPYVALUP: /* as above, but a formula's answer in place of the formula */
+        if (ar > 0 && SH()->cells[ar - 1][ac]) {
+            char t[600];
+            if (SH()->cells[ar - 1][ac]->isf) {
+                Val v = cell_value(SH(), ar - 1, ac);
+                val_text(&v, NF_GENERAL, t, sizeof t);
+            } else
+                cell_input_text(SH(), ar - 1, ac, t, sizeof t);
+            start_edit(0, t);
+        }
+        break;
+    case CMD_REGION: { /* the block of filled cells around the active one */
+        int r1, c1, r2, c2;
+        current_region(&r1, &c1, &r2, &c2);
+        sr = r1, sc = c1, ar = r2, ac = c2;
+        sel_chart = -1;
+        break;
+    }
     case CMD_TIME: {
         time_t now = time(NULL);
         struct tm *tm = localtime(&now);
@@ -4655,7 +4677,16 @@ static void handle_key(const input_key_event *ev)
             do_cmd(shift ? CMD_UNHIDE : CMD_HIDE, 0);
             return;
         case '\'':
-            do_cmd(CMD_COPYUP, 0);
+            do_cmd(shift ? CMD_COPYVALUP : CMD_COPYUP, 0);
+            return;
+        case '"':
+            do_cmd(CMD_COPYVALUP, 0);
+            return;
+        case '*':
+            do_cmd(CMD_REGION, 0);
+            return;
+        case '8':
+            if (shift) do_cmd(CMD_REGION, 0);
             return;
         case ':':
             do_cmd(CMD_TIME, 0);
