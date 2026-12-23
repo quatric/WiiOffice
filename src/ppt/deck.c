@@ -509,6 +509,7 @@ Slide *slide_dup(int at)
     d->bg = src->bg;
     d->fade = src->fade;
     d->trans = src->trans;
+    d->speed = src->speed;
     d->hidden = src->hidden;
     d->notes = src->notes ? strdup(src->notes) : NULL;
     for (int i = 0; i < src->n; i++) {
@@ -579,6 +580,7 @@ static Slide *slide_clone(const Slide *src)
     d->bg = src->bg;
     d->fade = src->fade;
     d->trans = src->trans;
+    d->speed = src->speed;
     d->hidden = src->hidden;
     d->notes = src->notes ? strdup(src->notes) : NULL;
     d->o = malloc((src->n ? src->n : 1) * sizeof(Obj));

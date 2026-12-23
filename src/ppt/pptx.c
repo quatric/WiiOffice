@@ -995,6 +995,11 @@ int pptx_load(const char *path)
                             for (int t = 0; t < 7; t++)
                                 if (k + (long)strlen(tr[t]) <= bn && !memcmp(sx + k, tr[t], strlen(tr[t])))
                                     s->trans = t + 1;
+                        for (long k = at; k + 11 < bn && k < at + 80 && sx[k] != '>'; k++)
+                            if (!memcmp(sx + k, "spd=\"med\"", 9))
+                                s->speed = 1;
+                            else if (!memcmp(sx + k, "spd=\"slow\"", 10))
+                                s->speed = 2;
                         break;
                     }
                 read_tables(s, (const char *)sx, bn);
@@ -1639,7 +1644,9 @@ int pptx_save(const char *path)
         buf_s(&b, "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
         if (s->trans) {
             static const char *const kind[7] = {"fade", "push", "wipe", "cover", "zoom", "split", "blinds"};
-            if (s->trans <= 7) buf_f(&b, "<p:transition><p:%s/></p:transition>", kind[s->trans - 1]);
+            static const char *const spd[3] = {"", " spd=\"med\"", " spd=\"slow\""};
+            if (s->trans <= 7)
+                buf_f(&b, "<p:transition%s><p:%s/></p:transition>", spd[s->speed % 3], kind[s->trans - 1]);
         }
         put_timing(&b, s);
         buf_s(&b, "</p:sld>");

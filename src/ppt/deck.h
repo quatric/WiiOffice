@@ -69,6 +69,7 @@ typedef struct {
     u32 bg;
     u8 fade;   /* the background shades downwards into fade_colour() */
     u8 trans;  /* slide show transition into this slide: TR_* */
+    u8 speed;  /* and how long it takes: 0 fast, 1 medium, 2 slow */
     u8 hidden; /* left out of the show */
     char *notes;
 } Slide;

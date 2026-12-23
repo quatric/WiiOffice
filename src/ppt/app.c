@@ -121,6 +121,7 @@ enum {
     CMD_HELP,
     CMD_TRANS,
     CMD_TRANSALL,
+    CMD_SPEED,
     CMD_SHOW,
     CMD_UNDO,
     CMD_REDO,
@@ -2436,10 +2437,15 @@ static void do_cmd(int cmd, int arg)
         DK.s[cur]->trans = arg;
         deck_modified = 1;
         break;
+    case CMD_SPEED:
+        ckpt();
+        DK.s[cur]->speed = arg;
+        deck_modified = 1;
+        break;
     case CMD_TRANSALL:
         ckpt();
         for (int i = 0; i < DK.n; i++)
-            DK.s[i]->trans = DK.s[cur]->trans;
+            DK.s[i]->trans = DK.s[cur]->trans, DK.s[i]->speed = DK.s[cur]->speed;
         deck_modified = 1;
         ui_toast("Transition applied to every slide.");
         break;
@@ -3047,7 +3053,11 @@ static void ribbon_draw(void)
             if (ui_btn(x + (i % 3) * 61, y + (i / 3) * 19, 59, 18, tn[i], 0, 10, DK.s[cur]->trans == i, 1))
                 do_cmd(CMD_TRANS, i);
         if (ui_btn(x + 122, y + 38, 59, 18, "All", 0, 10, 0, 1)) do_cmd(CMD_TRANSALL, 0);
-        x += 186;
+        static const char *const sp[3] = {"Fast", "Medium", "Slow"};
+        for (int i = 0; i < 3; i++)
+            if (ui_btn(x + 184, y + i * 19, 52, 18, sp[i], 0, 10, DK.s[cur]->speed == i, DK.s[cur]->trans != 0))
+                do_cmd(CMD_SPEED, i);
+        x += 240;
         ui_group_label(x0, x - x0, "Transition");
         ui_vsep(x, y, 62);
         x += 6;
@@ -4161,7 +4171,7 @@ static void handle_key(const input_key_event *ev)
 }
 
 /* ------------------------------------------------------------ slide show */
-#define TR_FRAMES   30
+#define TR_DONE     1000 /* more frames than any transition takes */
 #define AUTO_FRAMES (6 * 60)
 static void ink_draw(void)
 {
@@ -4242,8 +4252,9 @@ static void show_run(void)
         deck_fly = fminf(1, (ui.frame - since) / 24.0f);
     }
     int tr = DK.s[show_idx]->trans;
-    if (show_t < TR_FRAMES && tr) {
-        float t = (float)++show_t / TR_FRAMES, e = t * t * (3 - 2 * t);
+    int frames = 30 + DK.s[show_idx]->speed * 24;
+    if (show_t < frames && tr) {
+        float t = (float)++show_t / frames, e = t * t * (3 - 2 * t);
         int from = show_prev >= 0 && show_prev < DK.n ? show_prev : -1;
         if (tr == TR_PUSH) {
             if (from >= 0) show_slide(from, -e * W);
@@ -4444,7 +4455,7 @@ static void show_input(void)
                 if (ui.mx >= x && ui.mx < x + w && ui.my >= y && ui.my < y + h) {
                     show_idx = i;
                     show_over = show_all = 0;
-                    show_t = TR_FRAMES;
+                    show_t = TR_DONE;
                     was = i;
                 }
             }
@@ -4464,7 +4475,7 @@ static void show_input(void)
     if (ui.click) ui_consume();
     if (show_idx != was) { /* going on plays the transition, going back does not */
         show_prev = was;
-        show_t = show_idx > was ? 0 : TR_FRAMES;
+        show_t = show_idx > was ? 0 : TR_DONE;
     }
     if (!showing) {
         cur = show_idx;
