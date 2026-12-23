@@ -229,6 +229,20 @@ static int picture_out(PdfOut *f, const u8 *d, long n)
     return ok;
 }
 
+void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url)
+{
+    if (!o->links || !url[0] || url[0] == '#' || w <= 0) return;
+    float k = o->zoom > 0 ? o->zoom : 1, low = (o->high - y - h) * k;
+    PDFW_PUT(o->links,
+             "<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [%.2f %.2f %.2f %.2f] /A << /S /URI /URI (", x * k,
+             low, (x + w) * k, low + h * k);
+    for (const char *c = url; *c; c++) { /* brackets and backslashes would end the string early */
+        if (*c == '(' || *c == ')' || *c == '\\') pdfw_add(o->links, "\\", 1);
+        pdfw_add(o->links, c, 1);
+    }
+    pdfw_add(o->links, ") >> >>\n", 7);
+}
+
 int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *, int, void *), void *ud,
               const PdfPic *pics, int npics)
 {
@@ -237,8 +251,9 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     /* 1 catalog, 2 page list, 3 resources, 4..11 faces, then pictures, then a page and its drawing for each */
     int first_pic = 12, first_page = first_pic + npics, total = first_page + 2 * pages;
     long *at = calloc(total, sizeof *at);
-    PdfOut f = {0}, page = {0};
+    PdfOut f = {0}, page = {0}, links = {0};
     page.high = h;
+    page.links = &links;
     page.pics = pics;
     page.npics = npics;
     if (!at) return 0;
@@ -279,14 +294,22 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
         END();
     }
     for (int k = 0; k < pages; k++) {
-        BEGIN(first_page + 2 * k);
-        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R >>", w, h,
-            first_page + 2 * k + 1);
-        END();
         page.n = 0;
         page.clipped = 0;
+        page.zoom = 0;
+        links.n = 0;
         draw(&page, k, ud);
         pdfw_unclip(&page);
+        BEGIN(first_page + 2 * k);
+        PUT(&f, "<< /Type /Page /Parent 2 0 R /Resources 3 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R", w, h,
+            first_page + 2 * k + 1);
+        if (links.n) {
+            PUT(&f, " /Annots [\n");
+            pdfw_add(&f, links.s, links.n);
+            PUT(&f, "]");
+        }
+        PUT(&f, " >>");
+        END();
         BEGIN(first_page + 2 * k + 1);
         PUT(&f, "<< /Length %lu >>\nstream\n", (unsigned long)page.n);
         pdfw_add(&f, page.s, page.n);
@@ -298,7 +321,7 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     for (int i = 1; i < total; i++)
         PUT(&f, "%010ld 00000 n \n", at[i]);
     PUT(&f, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%ld\n%%%%EOF\n", total, xref);
-    int ok = !f.bad && !page.bad;
+    int ok = !f.bad && !page.bad && !links.bad;
     if (ok) {
         FILE *out = fopen(path, "wb");
         ok = out && fwrite(f.s, 1, f.n, out) == f.n;
@@ -307,5 +330,6 @@ int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut
     free(at);
     free(f.s);
     free(page.s);
+    free(links.s);
     return ok;
 }

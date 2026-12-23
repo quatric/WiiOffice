@@ -60,9 +60,17 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
                                                                               : 0;
     float at = how == 1 ? x + w / 2 : how == 2 ? x + w - 2 : x + 2;
     float base = y + h - (h - pt * 0.72f) / 2;
+    const char *url = NULL;
+    for (int i = 0; i < sh->nlinks && !url; i++)
+        if (sh->links[i].r == r && sh->links[i].c == c) url = sh->links[i].url;
     PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h,
              how == 0 && wide > w - 4 && v.t != V_NUM ? wide + 4 : w, h); /* long words run on to the right */
-    pdfw_label(o, t, pt, at, base, how, face, st.color & 0xFFFFFF);
+    pdfw_label(o, t, pt, at, base, how, face, url ? 0x0563C1 : st.color & 0xFFFFFF);
+    if (url) { /* underlined, as on screen, and the whole cell clicks through */
+        float line = fminf(wide, w - 4), from = how == 1 ? at - line / 2 : how == 2 ? at - line : at;
+        pdfw_box(o, from, base + 1.5f, line, 0.6f, 0x0563C1);
+        pdfw_link(o, x, y, w, h, url);
+    }
     PDFW_PUT(o, "Q\n");
 }
 
@@ -103,6 +111,7 @@ static void draw_page(PdfOut *o, int k, void *ud)
     if (j->scale < 1) { /* the cells on a larger page, shrunk; the foot stays full size */
         PDFW_PUT(o, "q %.4f 0 0 %.4f 0 0 cm\n", j->scale, j->scale);
         o->high = j->h;
+        o->zoom = j->scale;
     }
     float y = EDGE;
     float th = j->th && j->row0[down] >= sh->trow + sh->ntrows ? j->th : 0; /* not where they are already */
@@ -144,6 +153,7 @@ static void draw_page(PdfOut *o, int k, void *ud)
     if (j->scale < 1) {
         PDFW_PUT(o, "Q\n");
         o->high = paper;
+        o->zoom = 0;
     }
     char num[24];
     snprintf(num, sizeof num, "%d / %d", k + 1, j->nused);

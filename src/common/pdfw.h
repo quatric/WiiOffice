@@ -13,6 +13,8 @@ typedef struct PdfOut {
     float high;                /* the page's height, to measure from its top */
     const struct PdfPic *pics; /* the pictures the file holds */
     int npics, clipped;
+    struct PdfOut *links; /* the page's clickable areas, as they are collected */
+    float zoom;           /* what the drawing is being shrunk by, when it is; 0 is not at all */
 } PdfOut;
 
 typedef struct PdfPic {
@@ -44,6 +46,8 @@ void pdfw_clip(PdfOut *o, float x, float y, float w, float h);
 void pdfw_unclip(PdfOut *o);
 /* picture "data" in the box, turned so many quarter turns clockwise */
 void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn);
+/* makes the box open the address when clicked; places within a document are left alone */
+void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url);
 /* writes pages of one size, drawn by draw(); picture i is shown with "/Ii Do". 0 when it could not be written */
 int pdfw_save(const char *path, int pages, float w, float h, void (*draw)(PdfOut *o, int page, void *ud), void *ud,
               const PdfPic *pics, int npics);

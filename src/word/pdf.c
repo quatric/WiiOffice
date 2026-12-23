@@ -57,6 +57,15 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         run[n++] = pdfw_western(shown_char(cp, f));
     }
     pdfw_words(o, run, n, face, pt, rx, ry, ink);
+    for (int i = l->start, j; i < l->end; i = j) { /* one area for each stretch of a link */
+        int id = fmt_of(p->f[i]).link;
+        for (j = i + 1; j < l->end && fmt_of(p->f[j]).link == id; j++) {
+        }
+        if (id) {
+            float x = line_x_at(p, l, i);
+            pdfw_link(o, x, top, line_x_at(p, l, j) - x, l->h, link_url(id));
+        }
+    }
     if (li == 0 && p->list) {
         Fmt f = p->len ? fmt_of(p->f[0]) : curfmt;
         float size = f.size2 / 2.0f, x = PG.ml + l->cx0 + 18 + p->indent * 36;
