@@ -1150,8 +1150,10 @@ static int inserting; /* the file is going into the document that is open, at th
 static void make_room(void)
 {
     ed_delete_sel();
-    if (caret.i > 0) ed_newline();
-    if (!doc_ins_para(caret.p)) return;
+    int after = D.p[caret.p].pic != 0; /* a picture stays above what is put in */
+    if (!after && caret.i > 0) ed_newline();
+    if (!doc_ins_para(caret.p + after)) return;
+    caret.p += after;
     Para *p = &D.p[caret.p];
     p->style = ST_NORMAL;
     p->align = p->list = p->pagebreak = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->note = 0;
