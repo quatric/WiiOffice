@@ -424,7 +424,11 @@ static void sl_start(void *ud, const char *el0, const char **a)
     } else if (!strcmp(el, "pPr") && p->in_p) {
         SPara *s = cur_para(p);
         const char *v = attr(a, "algn");
-        if (s && v) s->align = !strcmp(v, "ctr") ? AL_C : !strcmp(v, "r") ? AL_R : AL_L;
+        if (s && v)
+            s->align = !strcmp(v, "ctr")                          ? AL_C
+                       : !strcmp(v, "r")                          ? AL_R
+                       : !strcmp(v, "just") || !strcmp(v, "dist") ? AL_J
+                                                                  : AL_L;
         p->in_pPr = 1;
     } else if (!strcmp(el, "lnSpc") && p->in_pPr) {
         p->in_lnSpc = 1;
@@ -1168,7 +1172,11 @@ static void put_xfrm(Buf *b, const Obj *o)
 
 static void put_para(Buf *b, const SPara *p)
 {
-    buf_f(b, "<a:p><a:pPr algn=\"%s\"", p->align == AL_C ? "ctr" : p->align == AL_R ? "r" : "l");
+    buf_f(b, "<a:p><a:pPr algn=\"%s\"",
+          p->align == AL_C   ? "ctr"
+          : p->align == AL_R ? "r"
+          : p->align == AL_J ? "just"
+                             : "l");
     char gap[72] = "";
     if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
     if (p->bullet == 2)

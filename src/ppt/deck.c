@@ -753,6 +753,15 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
                 l->y = y;
                 float bx = ind;
                 l->x = INSET + bx + (p->align == AL_C ? (wmax - w) / 2 : p->align == AL_R ? wmax - w : 0);
+                l->sp = 0;
+                l->jend = 0;
+                /* justified: every line but the last, and one broken by hand, reaches both sides */
+                if (p->align == AL_J && !hard && end < len && e2 > start && wmax > w) {
+                    int spaces = 0;
+                    for (int k = start; k < e2; k++)
+                        spaces += p->s[k] == ' ';
+                    if (spaces) l->sp = (wmax - w) / spaces, l->jend = e2, l->w = wmax;
+                }
             }
             y += lh;
             start = hard ? i : end; /* a hard break: continue after the '\n', or this line repeats forever */
@@ -804,7 +813,7 @@ int obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx)
     int k = l->start;
     for (int nx; k < l->end; k = nx) {
         if (p->s[k] == '\n') break;
-        float a = font_adv(face, cp_at(p->s, k, &nx), pt);
+        float a = font_adv(face, cp_at(p->s, k, &nx), pt) + (p->s[k] == ' ' && k < l->jend ? l->sp : 0);
         if (lx < x + a / 2) break;
         x += a;
     }
@@ -828,7 +837,7 @@ int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h)
         if (idx < l->end || last) {
             float cx = l->x;
             for (int k = l->start, nx; k < idx && k < l->end; k = nx)
-                cx += font_adv(face, cp_at(p->s, k, &nx), pt);
+                cx += font_adv(face, cp_at(p->s, k, &nx), pt) + (p->s[k] == ' ' && k < l->jend ? l->sp : 0);
             *x = cx;
             *y = l->y;
             *h = l->h;
@@ -1181,7 +1190,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         for (int c = l->start, nx; c < l->end; c = nx) {
             u32 ch = cp_at(p->s, c, &nx);
             if (ch == '\n') continue;
-            float adv = font_adv(face, ch, pt) * k;
+            float adv = (font_adv(face, ch, pt) + (ch == ' ' && c < l->jend ? l->sp : 0)) * k;
             if (ch != ' ')
                 gfx_glyph(face, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
             if (p->flags & F_U) gfx_rect(pen, base + 1.5f, adv, 1, col);

@@ -216,7 +216,7 @@ static const HelpRow help_rows[] = {
     {"Double-click in a box", "Select a word"},
     {"Alt+Shift+D / T", "Type the date, the time"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
-    {"Ctrl+L / E / R", "Align text"},
+    {"Ctrl+L / E / R / J", "Align / justify text"},
     {"Ctrl+] / [", "Bring forward, send backward"},
     {"Ctrl+Shift+] / [", "Bring to front, send to back"},
     {"Ctrl+Shift+E / M", "Centre across, down"},
@@ -3272,11 +3272,12 @@ static void ribbon_draw(void)
                 gfx_rect(x + 5, y + 6 + k * 6, 3, 3, C_TEXT);
             gfx_rect(x + 11, y + 7 + k * 6, 10, 2, C_TEXT);
         }
-        for (int i = 0; i < 3; i++) {
-            float bx = x + 28 + i * 26;
-            if (ui_btn(bx, y, 24, 24, NULL, 0, 12, cp && cp->align == i, cp != NULL)) do_cmd(CMD_ALIGN, i);
+        for (int i = 0; i < 4; i++) { /* left, centre, right, justified */
+            float bx = x + 28 + i * 19.5f;
+            if (ui_btn(bx, y, 19, 24, NULL, 0, 12, cp && cp->align == i, cp != NULL)) do_cmd(CMD_ALIGN, i);
             for (int k = 0; k < 4; k++) {
-                float lw = (k % 2) ? 9 : 15, lx = i == 0 ? bx + 5 : i == 1 ? bx + 12 - lw / 2 : bx + 19 - lw;
+                float lw = i == AL_J ? 13 : (k % 2) ? 8 : 13;
+                float lx = i == AL_C ? bx + 9.5f - lw / 2 : i == AL_R ? bx + 16 - lw : bx + 3;
                 gfx_rect(lx, y + 5 + k * 4, lw, 2, C_TEXT);
             }
         }
@@ -4470,6 +4471,9 @@ static void handle_key(const input_key_event *ev)
             return;
         case 'r':
             do_cmd(CMD_ALIGN, AL_R);
+            return;
+        case 'j':
+            do_cmd(CMD_ALIGN, AL_J);
             return;
         case ']': /* a step, as Office does; with Shift all the way */
             do_cmd(CMD_STEP, 1);

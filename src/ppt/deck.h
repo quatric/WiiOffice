@@ -28,7 +28,7 @@ enum {
     OB_HEART
 };
 enum { PH_NONE, PH_TITLE, PH_BODY, PH_SUBTITLE };
-enum { AL_L, AL_C, AL_R };
+enum { AL_L, AL_C, AL_R, AL_J };
 enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8 };
 enum { VA_TOP, VA_MID, VA_BOT };
 enum { TR_NONE, TR_FADE, TR_PUSH, TR_WIPE, TR_COVER, TR_ZOOM, TR_SPLIT, TR_BLINDS };
@@ -132,6 +132,8 @@ void deck_snap_free(DeckSnap *s);
 typedef struct {
     int para, start, end;
     float x, y, w, h, asc;
+    float sp; /* in a justified line, what each space before jend is widened by */
+    int jend;
 } TLine;
 typedef struct {
     TLine ln[256];
