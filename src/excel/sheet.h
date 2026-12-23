@@ -107,8 +107,8 @@ typedef struct {
 } Merge;
 typedef struct {
     s16 r, c;
-    char text[128];
-} Note; /* a cell comment */
+    char text[2048]; /* as much as the keyboard holds */
+} Note;              /* a cell comment */
 
 typedef struct {
     char name[32];

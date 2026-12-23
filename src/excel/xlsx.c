@@ -1168,6 +1168,10 @@ static void load_notes(const u8 *z, long zn, Sheet *sh, const char *sheet_path)
                         q->text[len++] = '<', t += 4;
                     else if (!strncmp(t, "&gt;", 4))
                         q->text[len++] = '>', t += 4;
+                    else if (!strncmp(t, "&quot;", 6))
+                        q->text[len++] = '"', t += 6;
+                    else if (!strncmp(t, "&apos;", 6))
+                        q->text[len++] = '\'', t += 6;
                     else
                         q->text[len++] = *t++;
                 }

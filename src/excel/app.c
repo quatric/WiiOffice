@@ -4046,7 +4046,8 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_NOTE: {
         Note *q = note_at(ar, ac);
-        ui_osk("Comment (empty to delete)", q ? q->text : "", 0, 126, on_osk_note);
+        ui_osk("Comment (empty to delete)", q ? q->text : "", OSK_FLAG_MULTILINE, sizeof((Note *)0)->text - 1,
+               on_osk_note);
         break;
     }
     case CMD_FLASH:
@@ -5150,6 +5151,45 @@ static void trace_frame(int r, int c, u32 col)
     gfx_frame(x + 2, y + 2, cw(c) - 4, rh(r) - 4, col);
 }
 
+/* the comment of the current cell beside it, wrapped, as many lines as the grid has room for */
+static void draw_note(const char *text, float gx0, float gy0, float gw, float gh)
+{
+    static char line[32][128];
+    int n = 0, len = 0, word = 0, most = (int)((gh - 8) / 16);
+    float wide = 0;
+    if (most > 32) most = 32;
+    for (const char *p = text; n < most && (*p || len);) {
+        const char *from = p;
+        u32 cp = *p ? gfx_utf8_next(&p) : 0;
+        int end = !cp || cp == '\n';
+        if (!end) {
+            memcpy(line[n] + len, from, p - from);
+            len += (int)(p - from);
+            if (cp == ' ') word = len;
+            line[n][len] = 0;
+            if ((gfx_text_w(0, 13, line[n]) <= 316 || cp == ' ') && len < 120) continue;
+        }
+        int cut = !end && word ? word : len; /* a wrapped line ends before its last word */
+        int over = len - cut;
+        char rest[128];
+        memcpy(rest, line[n] + cut, over);
+        line[n][cut] = 0;
+        wide = fmaxf(wide, gfx_text_w(0, 13, line[n]));
+        n++;
+        if (n < 32) memcpy(line[n], rest, over);
+        len = over;
+        word = 0;
+    }
+    float bw = fminf(wide + 14, 330), bh = 8 + n * 16;
+    float bx = cell_sx(ac) + cw(ac) + 6, by = cell_sy(ar);
+    if (bx + bw > gx0 + gw) bx = cell_sx(ac) - bw - 6;
+    if (by + bh > gy0 + gh) by = gy0 + gh - bh;
+    gfx_rect(bx, by, bw, bh, RGB(255, 255, 225));
+    gfx_frame(bx, by, bw, bh, RGB(90, 90, 90));
+    for (int i = 0; i < n; i++)
+        gfx_text(0, 13, line[i], bx + 7, by + 17 + i * 16, RGB(0, 0, 0));
+}
+
 static void draw_trace(Sheet *sh)
 {
     int r1, c1, r2, c2;
@@ -5525,15 +5565,7 @@ static void draw_grid(void)
         gfx_frame(x + 1, y + 1, x2 - x - 2, y2 - y - 2, RGB(120, 120, 120));
     }
     const Note *q = note_at(ar, ac);
-    if (q && !editing && row_shown(ar) && col_shown(ac)) {
-        float bx = cell_sx(ac) + cw(ac) + 6, by = cell_sy(ar), bw = fminf(gfx_text_w(0, 13, q->text) + 14, 330);
-        if (bx + bw > gx0 + gw) bx = cell_sx(ac) - bw - 6;
-        gfx_rect(bx, by, bw, 24, RGB(255, 255, 225));
-        gfx_frame(bx, by, bw, 24, RGB(90, 90, 90));
-        gfx_clip((int)bx, (int)by, (int)bw - 2, 24);
-        gfx_text(0, 13, q->text, bx + 7, by + 17, RGB(0, 0, 0));
-        gfx_clip(gx0, gy0, gw, gh);
-    }
+    if (q && !editing && row_shown(ar) && col_shown(ac)) draw_note(q->text, gx0, gy0, gw, gh);
     /* in-cell editor */
     if (editing && row_shown(ar) && col_shown(ac)) {
         if (strchr(ebuf, '\n')) {
