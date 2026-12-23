@@ -223,6 +223,7 @@ void names_sheets_swapped(int i, int j);
 const PickList *list_at(const Sheet *sh, int r, int c); /* NULL when the cell takes anything */
 int list_choices(Sheet *sh, const PickList *l, char out[][40], int max);
 int list_allows(Sheet *sh, const PickList *l, const char *text);
+int list_limits(const PickList *l, double *lo, double *hi); /* "1..10": numbers from one to the other, no choices */
 
 typedef struct BookSnap BookSnap;
 BookSnap *book_snap(void);

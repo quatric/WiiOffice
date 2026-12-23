@@ -1617,6 +1617,26 @@ static const char *fn_rest(void)
 
 static void merge_cells(void);
 /* drop-down lists: making one, and picking from it */
+static void refused(const PickList *l)
+{
+    static char msg[64];
+    double lo, hi;
+    if (list_limits(l, &lo, &hi))
+        snprintf(msg, sizeof msg, "This cell takes a %s from %g to %g.",
+                 lo == floor(lo) && hi == floor(hi) ? "whole number" : "number", lo, hi);
+    else
+        snprintf(msg, sizeof msg, "That is not one of this cell's choices.");
+    ui_toast(msg);
+}
+
+/* whether the current cell drops down a list of choices */
+static int has_choices(Sheet *sh)
+{
+    const PickList *l = list_at(sh, ar, ac);
+    double lo, hi;
+    return l && !list_limits(l, &lo, &hi);
+}
+
 static void on_osk_list(const char *t)
 {
     Sheet *sh = SH();
@@ -2195,7 +2215,7 @@ static void commit_input(const char *txt)
 {
     const PickList *pl = list_at(SH(), ar, ac);
     if (pl && !list_allows(SH(), pl, txt)) {
-        ui_toast("That is not one of this cell's choices.");
+        refused(pl);
         return;
     }
     ckpt();
@@ -3978,7 +3998,7 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_LIST: {
         const PickList *l = list_at(SH(), ar, ac);
-        ui_osk("Choices: a,b,c or =A1:A5 (empty removes)", l ? l->items : "", 0, 127, on_osk_list);
+        ui_osk("a,b,c or =A1:A5, or 1..10 (empty removes)", l ? l->items : "", 0, 127, on_osk_list);
         break;
     }
     case CMD_PICK:
@@ -5389,7 +5409,7 @@ static void draw_grid(void)
                  st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));
         gfx_clip(gx0, gy0, gw, gh);
     }
-    if (!editing && list_at(sh, ar, ac) && row_shown(ar) && col_shown(ac)) { /* the arrow beside a list cell */
+    if (!editing && has_choices(sh) && row_shown(ar) && col_shown(ac)) { /* the arrow beside a list cell */
         float bx = cell_sx(ac) + cw(ac), by = cell_sy(ar), bh = rh(ar);
         gfx_rect(bx, by, 14, bh, RGB(235, 235, 235));
         gfx_frame(bx, by, 14, bh, RGB(130, 130, 130));
@@ -5878,7 +5898,7 @@ static void grid_pointer(void)
                 }
             }
             /* the arrow beside a list cell sits over its neighbour */
-            if (hitc < 0 && !editing && list_at(sh, ar, ac) && row_shown(ar) && col_shown(ac)) {
+            if (hitc < 0 && !editing && has_choices(sh) && row_shown(ar) && col_shown(ac)) {
                 float bx = cell_sx(ac) + cw(ac), by = cell_sy(ar);
                 if (mx >= bx && mx < bx + 14 && my >= by && my < by + rh(ar)) {
                     pick_menu(bx, by + rh(ar));
@@ -6558,7 +6578,7 @@ static void handle_key(const input_key_event *ev)
         do_cmd(CMD_NAMEMENU, 0);
         return;
     }
-    if ((ev->mods & INPUT_MOD_ALT) && ev->code == 0x51 && list_at(SH(), ar, ac)) { /* Alt+Down: the choices */
+    if ((ev->mods & INPUT_MOD_ALT) && ev->code == 0x51 && has_choices(SH())) { /* Alt+Down: the choices */
         pick_menu(200, 120);
         return;
     }

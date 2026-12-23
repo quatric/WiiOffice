@@ -481,6 +481,7 @@ typedef struct {
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
     int in_list;    /* the choices of a drop-down list */
+    int limits;     /* the validation being read holds numbers between two */
     PickList list;
     Buf cf;
     SS *ss;
@@ -512,7 +513,9 @@ static void sx_start(void *ud, const char *el, const char **a)
         int r1, c1, r2, c2, n = 0;
         memset(&x->list, 0, sizeof x->list);
         x->list.r1 = -1;
-        if (!t || strcmp(t, "list") || !ref) return;
+        const char *op = attr(a, "operator");
+        x->limits = t && (!strcmp(t, "whole") || !strcmp(t, "decimal")) && (!op || !strcmp(op, "between"));
+        if (!t || (strcmp(t, "list") && !x->limits) || !ref) return;
         while (*ref && *ref != ':' && *ref != ' ' && n < 15)
             one[n++] = *ref++;
         one[n] = 0;
@@ -526,7 +529,7 @@ static void sx_start(void *ud, const char *el, const char **a)
         if (two[0] && ref_parse(two, &r2, &c2) != 0) return;
         if (r1 >= 0 && c1 >= 0 && r2 < MAXR && c2 < MAXC && r2 >= r1 && c2 >= c1)
             x->list = (PickList){r1, c1, r2, c2, ""};
-    } else if (!strcmp(l, "formula1") && x->list.r1 >= 0) {
+    } else if ((!strcmp(l, "formula1") || (x->limits && !strcmp(l, "formula2"))) && x->list.r1 >= 0) {
         x->in_list = 1;
         buf_clear(&x->cf);
     } else if (!strcmp(l, "mergeCell")) {
@@ -690,7 +693,19 @@ static void sx_end(void *ud, const char *el)
     const char *l = local(el);
     if (!strcmp(l, "v"))
         x->in_v = 0;
-    else if (!strcmp(l, "formula1") && x->in_list) {
+    else if (x->limits && (!strcmp(l, "formula1") || !strcmp(l, "formula2")) && x->in_list) {
+        x->in_list = 0;
+        const char *f = x->cf.b ? (char *)x->cf.b : "";
+        int at = (int)strlen(x->list.items);
+        if (!strcmp(l, "formula1"))
+            snprintf(x->list.items, sizeof x->list.items, "%s", f);
+        else {
+            double lo, hi;
+            snprintf(x->list.items + at, sizeof x->list.items - at, "..%s", f);
+            if (list_limits(&x->list, &lo, &hi) && x->sh->nlists < MAXLISTS) x->sh->lists[x->sh->nlists++] = x->list;
+            x->list.r1 = -1;
+        }
+    } else if (!strcmp(l, "formula1") && x->in_list) {
         x->in_list = 0;
         const char *f = x->cf.b ? (char *)x->cf.b : "";
         int n = (int)strlen(f);
@@ -1937,6 +1952,14 @@ int xlsx_save(const char *path)
                 char p1[16], p2[16];
                 ref_str(l->r1, l->c1, p1);
                 ref_str(l->r2, l->c2, p2);
+                double lo, hi;
+                if (list_limits(l, &lo, &hi)) {
+                    buf_f(&sx,
+                          "<dataValidation type=\"%s\" operator=\"between\" allowBlank=\"1\" showErrorMessage=\"1\" "
+                          "sqref=\"%s:%s\"><formula1>%.15g</formula1><formula2>%.15g</formula2></dataValidation>",
+                          lo == floor(lo) && hi == floor(hi) ? "whole" : "decimal", p1, p2, lo, hi);
+                    continue;
+                }
                 buf_f(&sx,
                       "<dataValidation type=\"list\" allowBlank=\"1\" showInputMessage=\"1\" showErrorMessage=\"1\" "
                       "sqref=\"%s:%s\"><formula1>",

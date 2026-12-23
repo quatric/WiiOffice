@@ -4077,9 +4077,26 @@ const PickList *list_at(const Sheet *sh, int r, int c)
     return NULL;
 }
 
+int list_limits(const PickList *l, double *lo, double *hi)
+{
+    const char *dots = strstr(l->items, "..");
+    if (l->items[0] == '=' || !dots) return 0;
+    char first[64], *end;
+    int len = (int)(dots - l->items);
+    if (len < 1 || len > 63) return 0;
+    memcpy(first, l->items, len);
+    first[len] = 0;
+    *lo = strtod(first, &end);
+    if (end == first || *end) return 0;
+    *hi = strtod(dots + 2, &end);
+    return end != dots + 2 && !*end;
+}
+
 int list_choices(Sheet *sh, const PickList *l, char out[][40], int max)
 {
     int n = 0;
+    double lo, hi;
+    if (list_limits(l, &lo, &hi)) return 0;
     if (l->items[0] == '=') { /* what a range of cells holds */
         char t[64];
         int k = 0, r1, c1, r2, c2;
@@ -4112,6 +4129,13 @@ int list_choices(Sheet *sh, const PickList *l, char out[][40], int max)
 
 int list_allows(Sheet *sh, const PickList *l, const char *text)
 {
+    double lo, hi;
+    if (list_limits(l, &lo, &hi)) { /* whole limits take whole numbers */
+        char *end;
+        double v = strtod(text, &end);
+        if (!*text) return 1;
+        return end != text && !*end && v >= lo && v <= hi && (lo != floor(lo) || hi != floor(hi) || v == floor(v));
+    }
     static char all[64][40];
     int n = list_choices(sh, l, all, 64);
     for (int i = 0; i < n; i++)
