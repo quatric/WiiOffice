@@ -170,6 +170,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+A / Shift+click", "Select all, or several"},
     {"Drag a box", "Select what is inside"},
     {"Ctrl+M", "New slide"},
+    {"Ctrl+Enter", "Next text box, or slide"},
     {"Ctrl+G", "Go to a slide"},
     {"Ctrl+Shift+D", "Duplicate slide"},
     {"Ctrl+drag a thumbnail", "Copy the slide there"},
@@ -3563,6 +3564,26 @@ static void goto_slide(int i)
     }
 }
 
+/* Ctrl+Enter, as PowerPoint has it: type in the next box on the slide, or on a new slide after the last */
+static void next_text_box(void)
+{
+    int from = edit_obj >= 0 ? edit_obj : -1;
+    stop_edit();
+    for (int i = from + 1; i < CS()->n; i++) {
+        const Obj *o = &CS()->o[i];
+        if (o->ph || o->type == OB_TEXT) {
+            start_edit(i);
+            return;
+        }
+    }
+    do_cmd(CMD_NEWSLIDE, 1);
+    for (int i = 0; i < CS()->n; i++)
+        if (CS()->o[i].ph) {
+            start_edit(i);
+            return;
+        }
+}
+
 static void handle_key(const input_key_event *ev)
 {
     if (ui_modal_active() || ui_osk_active()) return;
@@ -3752,6 +3773,10 @@ static void handle_key(const input_key_event *ev)
             table_fit(t);
             return;
         }
+    }
+    if ((ev->mods & INPUT_MOD_CTRL) && (ev->code == 0x28 || ev->code == 0x58)) { /* on to the next box of text */
+        next_text_box();
+        return;
     }
     if (edit_obj >= 0 && (ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) &&
         (ev->code == 0x52 || ev->code == 0x51)) { /* swap this line with the one above or below */
