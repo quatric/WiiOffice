@@ -4431,6 +4431,155 @@ static void draw_lines_editor(int fpx)
     }
 }
 
+static const char *const fn_sigs[] = {"SUM(number1, number2, ...)",
+                                      "AVERAGE(number1, number2, ...)",
+                                      "COUNT(value1, value2, ...)",
+                                      "COUNTA(value1, value2, ...)",
+                                      "COUNTBLANK(range)",
+                                      "MAX(number1, number2, ...)",
+                                      "MIN(number1, number2, ...)",
+                                      "MEDIAN(number1, number2, ...)",
+                                      "PRODUCT(number1, number2, ...)",
+                                      "IF(test, if_true, [if_false])",
+                                      "IFERROR(value, if_error)",
+                                      "IFNA(value, if_na)",
+                                      "IFS(test1, value1, ...)",
+                                      "SWITCH(value, match1, result1, ...)",
+                                      "AND(test1, test2, ...)",
+                                      "OR(test1, test2, ...)",
+                                      "NOT(test)",
+                                      "XOR(test1, test2, ...)",
+                                      "CHOOSE(index, value1, value2, ...)",
+                                      "SUMIF(range, criteria, [sum_range])",
+                                      "SUMIFS(sum_range, range1, criteria1, ...)",
+                                      "COUNTIF(range, criteria)",
+                                      "COUNTIFS(range1, criteria1, ...)",
+                                      "AVERAGEIF(range, criteria, [average_range])",
+                                      "AVERAGEIFS(average_range, range1, criteria1, ...)",
+                                      "MAXIFS(max_range, range1, criteria1, ...)",
+                                      "MINIFS(min_range, range1, criteria1, ...)",
+                                      "VLOOKUP(value, table, column, [approximate])",
+                                      "HLOOKUP(value, table, row, [approximate])",
+                                      "XLOOKUP(value, lookup, results, [if_missing])",
+                                      "XMATCH(value, range, [match_mode], [search_mode])",
+                                      "MATCH(value, range, [type])",
+                                      "INDEX(range, row, [column])",
+                                      "LOOKUP(value, lookup, [results])",
+                                      "OFFSET(start, rows, columns, [height], [width])",
+                                      "INDIRECT(text)",
+                                      "ROW([cell])",
+                                      "COLUMN([cell])",
+                                      "ROWS(range)",
+                                      "ROUND(number, digits)",
+                                      "ROUNDUP(number, digits)",
+                                      "ROUNDDOWN(number, digits)",
+                                      "MROUND(number, multiple)",
+                                      "CEILING(number, multiple)",
+                                      "FLOOR(number, multiple)",
+                                      "INT(number)",
+                                      "ABS(number)",
+                                      "MOD(number, divisor)",
+                                      "POWER(number, power)",
+                                      "SQRT(number)",
+                                      "LOG(number, [base])",
+                                      "LN(number)",
+                                      "EXP(number)",
+                                      "RANDBETWEEN(low, high)",
+                                      "SUMPRODUCT(range1, range2, ...)",
+                                      "SUBTOTAL(function, range1, ...)",
+                                      "LARGE(range, k)",
+                                      "SMALL(range, k)",
+                                      "RANK(number, range, [ascending])",
+                                      "LEFT(text, [count])",
+                                      "RIGHT(text, [count])",
+                                      "MID(text, start, count)",
+                                      "LEN(text)",
+                                      "UPPER(text)",
+                                      "LOWER(text)",
+                                      "PROPER(text)",
+                                      "TRIM(text)",
+                                      "FIND(find, within, [start])",
+                                      "SEARCH(find, within, [start])",
+                                      "SUBSTITUTE(text, old, new, [which])",
+                                      "REPLACE(text, start, count, new)",
+                                      "CONCAT(text1, text2, ...)",
+                                      "TEXTJOIN(separator, skip_empty, text1, ...)",
+                                      "TEXT(value, format)",
+                                      "VALUE(text)",
+                                      "REPT(text, times)",
+                                      "EXACT(text1, text2)",
+                                      "TODAY()",
+                                      "NOW()",
+                                      "DATE(year, month, day)",
+                                      "TIME(hour, minute, second)",
+                                      "YEAR(date)",
+                                      "MONTH(date)",
+                                      "DAY(date)",
+                                      "WEEKDAY(date, [type])",
+                                      "DATEDIF(start, end, unit)",
+                                      "EDATE(start, months)",
+                                      "EOMONTH(start, months)",
+                                      "NETWORKDAYS(start, end, [holidays])",
+                                      "WORKDAY(start, days, [holidays])",
+                                      "PMT(rate, periods, loan, [final], [at_start])",
+                                      "FV(rate, periods, payment, [present], [at_start])",
+                                      "PV(rate, periods, payment, [final], [at_start])",
+                                      "NPV(rate, value1, value2, ...)",
+                                      "IRR(values, [guess])",
+                                      "RATE(periods, payment, present, [final], [at_start])",
+                                      "NPER(rate, payment, present, [final], [at_start])"};
+
+/* under the cell: what the function around the cursor takes, the argument being typed picked out */
+static void draw_arg_hint(float x, float y, float below_row)
+{
+    int open[16], commas[16], depth = 0, quoted = 0;
+    if (ebuf[0] != '=') return;
+    for (int i = 1; i < ecur && ebuf[i]; i++) {
+        if (ebuf[i] == '"') quoted = !quoted;
+        if (quoted) continue;
+        if (ebuf[i] == '(' && depth < 16)
+            open[depth] = i, commas[depth++] = 0;
+        else if (ebuf[i] == ')' && depth)
+            depth--;
+        else if (ebuf[i] == ',' && depth)
+            commas[depth - 1]++;
+    }
+    const char *sig = NULL;
+    int arg = 0;
+    while (depth && !sig) { /* brackets that only group are passed over */
+        int end = open[--depth], from = end;
+        while (from > 1 && (isalnum((unsigned char)ebuf[from - 1]) || ebuf[from - 1] == '.'))
+            from--;
+        for (int i = 0; from < end && i < (int)(sizeof fn_sigs / sizeof fn_sigs[0]); i++)
+            if (!strncasecmp(fn_sigs[i], ebuf + from, end - from) && fn_sigs[i][end - from] == '(') {
+                sig = fn_sigs[i];
+                arg = commas[depth];
+            }
+        if (!sig && from < end) return; /* a function without a hint: do not show an outer one */
+    }
+    if (!sig) return;
+    float w = gfx_text_w(0, 12, sig) + 12;
+    if (x + w > gfx_w() - 4) x = fmaxf(4, gfx_w() - 4 - w);
+    float top = y + below_row + 3;
+    if (top + 20 > gfx_h() - 48) top = y - 23;
+    gfx_rect(x, top, w, 20, RGB(255, 255, 225));
+    gfx_frame(x, top, w, 20, RGB(90, 90, 90));
+    const char *at = strchr(sig, '(') + 1;
+    char part[64];
+    snprintf(part, sizeof part, "%.*s", (int)(at - sig), sig);
+    float tx = x + 6 + gfx_text(0, 12, part, x + 6, top + 14, RGB(0, 0, 0));
+    for (int k = 0; *at && *at != ')'; k++) {
+        int len = (int)strcspn(at, ",)"), last = at[len] != ',';
+        snprintf(part, sizeof part, "%.*s", len, at);
+        if (k == arg || (last && k < arg && !strcmp(part, "...")))
+            gfx_rect(tx, top + 3, gfx_text_w(0, 12, part), 14, RGB(184, 212, 250));
+        tx += gfx_text(0, 12, part, tx, top + 14, RGB(0, 0, 0));
+        at += len;
+        if (!last) tx += gfx_text(0, 12, ", ", tx, top + 14, RGB(0, 0, 0)), at += 2;
+    }
+    gfx_text(0, 12, ")", tx, top + 14, RGB(0, 0, 0));
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -4742,6 +4891,7 @@ static void draw_grid(void)
             snprintf(tmp, sizeof tmp, "%.*s", ecur, ebuf);
             if ((ui.frame / 30) % 2 == 0)
                 gfx_rect(ax + 3 + gfx_text_w(0, fpx, tmp), ay + 2, 1, rh(ar) - 4, RGB(0, 0, 0));
+            draw_arg_hint(ax, ay, rh(ar));
         }
     }
     gfx_unclip();
