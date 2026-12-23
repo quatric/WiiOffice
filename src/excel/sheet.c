@@ -1067,6 +1067,93 @@ static Val parse_postfix(Parser *p)
     return v;
 }
 
+static int cmp_vals(Val a, Val b);
+
+/* one operator on two single values: a character for arithmetic and '&', 1..6 for the comparisons */
+static Val op_one(int op, Val a, Val b)
+{
+    if (a.t == V_ERR) return a;
+    if (b.t == V_ERR) return b;
+    if (op == '&') {
+        char t1[256], t2[256], o[256];
+        val_text(&a, 0, t1, sizeof t1);
+        val_text(&b, 0, t2, sizeof t2);
+        snprintf(o, sizeof o, "%s%s", t1, t2);
+        return vstr(o);
+    }
+    if (op >= 1 && op <= 6) {
+        int c = cmp_vals(a, b);
+        return vbool(op == 1   ? c != 0
+                     : op == 2 ? c <= 0
+                     : op == 3 ? c >= 0
+                     : op == 4 ? c < 0
+                     : op == 5 ? c > 0
+                               : c == 0);
+    }
+    int e = 0;
+    double x = as_num(a, &e), y = as_num(b, &e);
+    if (e) return verr("#VALUE!");
+    if (op == '/' && y == 0) return verr("#DIV/0!");
+    double r = op == '+' ? x + y : op == '-' ? x - y : op == '*' ? x * y : op == '/' ? x / y : pow(x, y);
+    return isnan(r) || isinf(r) ? verr("#NUM!") : vnum(r);
+}
+
+static const Rng *block_of(Val v) /* the range behind a value of more than one cell */
+{
+    if (v.t != V_RANGE) return NULL;
+    const Rng *g = &rng_stack[(int)v.n];
+    return g->r1 == g->r2 && g->c1 == g->c2 ? NULL : g;
+}
+
+/* the same, but over ranges and lists cell by cell, a single value or line being repeated to fit, so that
+   (A1:A3>1)*B1:B3 means what it does in Excel; the result is another list */
+static Val op_any(int op, Val a, Val b)
+{
+    const Rng *ga = block_of(a), *gb = block_of(b);
+    if (!ga && !gb) return op_one(op, to_scalar(a), to_scalar(b));
+    Val sa = ga ? a : to_scalar(a), sb = gb ? b : to_scalar(b);
+    if (!ga && sa.t == V_ERR) return sa;
+    if (!gb && sb.t == V_ERR) return sb;
+    int ar = ga ? ga->r2 - ga->r1 + 1 : 1, ac = ga ? ga->c2 - ga->c1 + 1 : 1;
+    int br = gb ? gb->r2 - gb->r1 + 1 : 1, bc = gb ? gb->c2 - gb->c1 + 1 : 1;
+    if ((ar != br && ar != 1 && br != 1) || (ac != bc && ac != 1 && bc != 1)) return verr("#N/A");
+    int rows = ar > br ? ar : br, cols = ac > bc ? ac : bc;
+    if (!arrays) arrays = calloc(1, sizeof *arrays);
+    if (!arrays || arr_row + rows > MAXR || cols > MAXC) return verr("#VALUE!");
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            Val x = sa, y = sb;
+            if (ga) x = cell_val_in(sheet_at(ga->sheet), ga->r1 + (ar > 1 ? r : 0), ga->c1 + (ac > 1 ? c : 0));
+            if (gb) y = cell_val_in(sheet_at(gb->sheet), gb->r1 + (br > 1 ? r : 0), gb->c1 + (bc > 1 ? c : 0));
+            Val v = op_one(op, x, y);
+            if (v.t == V_ERR) return v;
+            Cell *o = sheet_cell(arrays, arr_row + r, c, 1);
+            if (!o) return verr("#VALUE!");
+            free(o->text);
+            o->text = v.t == V_STR ? strdup(v.s) : NULL;
+            o->type = v.t == V_STR ? V_STR : V_NUM;
+            o->num = v.n;
+        }
+    /* lists that only this operator wanted can make room: slide the answer down over them */
+    int base = arr_row;
+    if (ga && ga->sheet == ARRAY_SHEET && ga->r1 < base) base = ga->r1;
+    if (gb && gb->sheet == ARRAY_SHEET && gb->r1 < base) base = gb->r1;
+    for (int r = 0; base < arr_row && r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            Cell *t = arrays->cells[base + r][c];
+            arrays->cells[base + r][c] = arrays->cells[arr_row + r][c];
+            arrays->cells[arr_row + r][c] = t;
+        }
+    if (rng_sp >= 64) rng_sp = 0;
+    rng_stack[rng_sp] = (Rng){ARRAY_SHEET, base, 0, base + rows - 1, cols - 1};
+    arr_row = base + rows;
+    Val v;
+    memset(&v, 0, sizeof v);
+    v.t = V_RANGE;
+    v.n = rng_sp++;
+    return v;
+}
+
 static Val parse_unary(Parser *p)
 {
     if (++p->depth > 64) {
@@ -1078,10 +1165,8 @@ static Val parse_unary(Parser *p)
     if (*p->p == '-') {
         p->p++;
         Val v = parse_unary(p);
-        int e = 0;
-        double d = as_num(v, &e);
         p->depth--;
-        return e ? verr("#VALUE!") : vnum(-d);
+        return op_any('*', v, vnum(-1));
     }
     if (*p->p == '+') {
         p->p++;
@@ -1107,17 +1192,8 @@ static Val parse_pow(Parser *p)
         if (*p->p != '^') return a;
         p->p++;
         Val b = parse_unary(p);
-        Val sa = to_scalar(a), sb = to_scalar(b);
-        PROPAGATE(sa);
-        PROPAGATE(sb);
-        int e = 0;
-        double x = as_num(sa, &e), y = as_num(sb, &e);
-        if (e)
-            a = verr("#VALUE!");
-        else {
-            double r = pow(x, y);
-            a = isnan(r) || isinf(r) ? verr("#NUM!") : vnum(r);
-        }
+        a = op_any('^', a, b);
+        PROPAGATE(a);
     }
 }
 
@@ -1130,17 +1206,8 @@ static Val parse_mul(Parser *p)
         if (op != '*' && op != '/') return a;
         p->p++;
         Val b = parse_pow(p);
-        Val sa = to_scalar(a), sb = to_scalar(b);
-        PROPAGATE(sa);
-        PROPAGATE(sb);
-        int e = 0;
-        double x = as_num(sa, &e), y = as_num(sb, &e);
-        if (e)
-            a = verr("#VALUE!");
-        else if (op == '/' && y == 0)
-            a = verr("#DIV/0!");
-        else
-            a = vnum(op == '*' ? x * y : x / y);
+        a = op_any(op, a, b);
+        PROPAGATE(a);
     }
 }
 
@@ -1153,12 +1220,8 @@ static Val parse_add(Parser *p)
         if (op != '+' && op != '-') return a;
         p->p++;
         Val b = parse_mul(p);
-        Val sa = to_scalar(a), sb = to_scalar(b);
-        PROPAGATE(sa);
-        PROPAGATE(sb);
-        int e = 0;
-        double x = as_num(sa, &e), y = as_num(sb, &e);
-        a = e ? verr("#VALUE!") : vnum(op == '+' ? x + y : x - y);
+        a = op_any(op, a, b);
+        PROPAGATE(a);
     }
 }
 
@@ -1170,14 +1233,8 @@ static Val parse_concat(Parser *p)
         if (*p->p != '&') return a;
         p->p++;
         Val b = parse_add(p);
-        Val sa = to_scalar(a), sb = to_scalar(b);
-        PROPAGATE(sa);
-        PROPAGATE(sb);
-        char t1[256], t2[256], o[256];
-        val_text(&sa, 0, t1, sizeof t1);
-        val_text(&sb, 0, t2, sizeof t2);
-        snprintf(o, sizeof o, "%s%s", t1, t2);
-        a = vstr(o);
+        a = op_any('&', a, b);
+        PROPAGATE(a);
     }
 }
 
@@ -1217,30 +1274,8 @@ static Val parse_cmp(Parser *p)
         } else
             return a;
         Val b = parse_concat(p);
-        Val sa = to_scalar(a), sb = to_scalar(b);
-        PROPAGATE(sa);
-        PROPAGATE(sb);
-        int c = cmp_vals(sa, sb), r = 0;
-        switch (op) {
-        case 1:
-            r = c != 0;
-            break;
-        case 2:
-            r = c <= 0;
-            break;
-        case 3:
-            r = c >= 0;
-            break;
-        case 4:
-            r = c < 0;
-            break;
-        case 5:
-            r = c > 0;
-            break;
-        default:
-            r = c == 0;
-        }
-        a = vbool(r);
+        a = op_any(op, a, b);
+        PROPAGATE(a);
     }
 }
 
@@ -1780,17 +1815,29 @@ static Val call_fn(const char *name, Val *a, int n)
         if (best < 0) return verr("#N/A");
         return sh->cells[best][g.c1 + col] ? cell_val_in(sh, best, g.c1 + col) : (Val){V_EMPTY};
     }
-    if (!strcasecmp(name, "SUMPRODUCT")) {
-        NEED(2);
-        if (a[0].t != V_RANGE || a[1].t != V_RANGE) return verr("#VALUE!");
-        Rng g = rng_stack[(int)a[0].n], h = rng_stack[(int)a[1].n];
+    if (!strcasecmp(name, "SUMPRODUCT")) { /* any number of ranges or lists of one shape; words count as 0 */
+        NEED(1);
+        int rows = 1, cols = 1;
+        for (int k = 0; k < n; k++) {
+            const Rng *g = a[k].t == V_RANGE ? &rng_stack[(int)a[k].n] : NULL;
+            int h = g ? g->r2 - g->r1 + 1 : 1, w = g ? g->c2 - g->c1 + 1 : 1;
+            if (!k) rows = h, cols = w;
+            if (h != rows || w != cols) return verr("#VALUE!");
+        }
         double s = 0;
-        if ((g.r2 - g.r1) != (h.r2 - h.r1) || (g.c2 - g.c1) != (h.c2 - h.c1)) return verr("#VALUE!");
-        for (int r = 0; r <= g.r2 - g.r1; r++)
-            for (int c = 0; c <= g.c2 - g.c1; c++) {
-                Val x = cell_val_in(sheet_at(g.sheet), g.r1 + r, g.c1 + c),
-                    y = cell_val_in(sheet_at(h.sheet), h.r1 + r, h.c1 + c);
-                if (x.t == V_NUM && y.t == V_NUM) s += x.n * y.n;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++) {
+                double term = 1;
+                for (int k = 0; k < n; k++) {
+                    Val x = a[k];
+                    if (x.t == V_RANGE) {
+                        const Rng *g = &rng_stack[(int)x.n];
+                        x = cell_val_in(sheet_at(g->sheet), g->r1 + r, g->c1 + c);
+                    }
+                    if (x.t == V_ERR) return x;
+                    term *= x.t == V_NUM ? x.n : 0;
+                }
+                s += term;
             }
         return vnum(s);
     }
@@ -1804,7 +1851,7 @@ static Val call_fn(const char *name, Val *a, int n)
 static Val parse_args_call(Parser *p, const char *name)
 {
     Val args[16];
-    int n = 0;
+    int n = 0, rows = arr_row;
     skip_ws(p);
     if (*p->p == ')') {
         p->p++;
@@ -1826,7 +1873,9 @@ static Val parse_args_call(Parser *p, const char *name)
         return verr("#ERROR!");
     }
     calling_sheet = p->sh; /* INDIRECT reads its reference from there */
-    return call_fn(name, args, n);
+    Val out = call_fn(name, args, n);
+    if (out.t != V_RANGE) arr_row = rows; /* the lists its arguments made are done with */
+    return out;
 }
 
 static Val eval_formula(Sheet *sh, const char *f)
