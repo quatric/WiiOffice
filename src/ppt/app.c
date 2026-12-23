@@ -150,6 +150,7 @@ static const HelpRow help_rows[] = {
     {"Drag a box", "Select what is inside"},
     {"Ctrl+M", "New slide"},
     {"Ctrl+Shift+D", "Duplicate slide"},
+    {"Ctrl+drag a thumbnail", "Copy the slide there"},
     {"Ctrl+Shift+C / V", "Copy, paste formatting"},
     {"Ctrl+Shift+N", "Speaker notes"},
     {"Ctrl+Shift+H", "Hide slide"},
@@ -2563,7 +2564,12 @@ static void thumbs_draw(void)
         } else {
             if (to != thumb_from && ui.mx < PANE_W) { /* let go off the list and nothing moves */
                 ckpt();
-                slide_move(thumb_from, to);
+                if (ui.ctrl && slide_dup(thumb_from)) { /* the copy lands just after the slide: take it from there */
+                    int from = thumb_from + 1;
+                    if (to > thumb_from && to < DK.n - 1) to++;
+                    slide_move(from, to);
+                } else if (!ui.ctrl)
+                    slide_move(thumb_from, to);
                 cur = to;
                 sel = edit_obj = -1;
                 deck_modified = 1;
