@@ -154,6 +154,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
+    {"Ctrl+drag", "Drag away a copy"},
     {"Shift+arrows, drag", "Select text in a box"},
     {"Double-click in a box", "Select a word"},
     {"Alt+Shift+D / T", "Type the date, the time"},
@@ -2657,6 +2658,29 @@ static void canvas_draw_and_point(void)
                             osk_edit(i);
                     } else {
                         ckpt();
+                        if (ui.ctrl) { /* leave the originals where they are and drag copies away */
+                            if (!grouped()) {
+                                group_clear();
+                                add_clone(o, 0, 0);
+                            } else
+                                for (int j = 0, n = CS()->n, held = sel; j < n; j++) {
+                                    if (!CS()->o[j].marked) continue;
+                                    CS()->o[j].marked = 0;
+                                    add_clone(&CS()->o[j], 0, 0);
+                                    if (CS()->n > n) CS()->o[CS()->n - 1].marked = 1;
+                                    if (j != held) continue;
+                                    held = CS()->n - 1;
+                                    for (int m = j + 1; m < n; m++)
+                                        if (CS()->o[m].marked) { /* the one under the pointer stays chosen */
+                                            CS()->o[m].marked = 0;
+                                            add_clone(&CS()->o[m], 0, 0);
+                                            CS()->o[CS()->n - 1].marked = 1;
+                                        }
+                                    sel = held;
+                                    break;
+                                }
+                            if (sel >= 0 && sel < CS()->n) o = &CS()->o[sel];
+                        }
                         drag = D_MOVE;
                         d_mx = px;
                         d_my = py;

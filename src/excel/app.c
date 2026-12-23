@@ -648,7 +648,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+End", "Last used cell"},
     {"Drag the fill handle", "Copy or continue a series"},
     {"Double-click it", "Fill down beside the data"},
-    {"Drag the border", "Move the cells"},
+    {"Drag the border", "Move the cells; Ctrl copies"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -4505,7 +4505,17 @@ static void grid_pointer(void)
             if (drag == D_MOVE) {
                 if (move_r != fill_r1 || move_c != fill_c1) {
                     ckpt();
-                    sheet_move(SH(), fill_r1, fill_c1, fill_r2, fill_c2, SH(), move_r, move_c);
+                    if (ui.ctrl) { /* a copy: work from the far side so an overlap is read before it is written */
+                        Sheet *sh = SH();
+                        int h = fill_r2 - fill_r1 + 1, w = fill_c2 - fill_c1 + 1;
+                        for (int i = 0; i < h; i++)
+                            for (int j = 0; j < w; j++) {
+                                int y = move_r > fill_r1 ? h - 1 - i : i, x = move_c > fill_c1 ? w - 1 - j : j;
+                                copy_cell(sh, fill_r1 + y, fill_c1 + x, move_r + y, move_c + x);
+                            }
+                        sheet_extent(sh);
+                    } else
+                        sheet_move(SH(), fill_r1, fill_c1, fill_r2, fill_c2, SH(), move_r, move_c);
                     book_touch();
                     sr = move_r, sc = move_c;
                     ar = move_r + fill_r2 - fill_r1, ac = move_c + fill_c2 - fill_c1;
