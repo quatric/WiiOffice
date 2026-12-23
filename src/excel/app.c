@@ -120,6 +120,7 @@ enum {
     CMD_FREEZE,
     CMD_SERIES,
     CMD_DEDUPE,
+    CMD_SPLIT,
     CMD_TRANSPOSE,
     CMD_TODAY,
     CMD_FORMAT_MENU
@@ -890,6 +891,45 @@ static void st_preset(CStyle *s, int i)
 }
 
 static void do_cmd(int cmd, int arg);
+
+/* Text to Columns: the selected cells of one column are cut at their commas (or tabs, semicolons, spaces) */
+static void split_columns(void)
+{
+    Sheet *sh = SH();
+    int c = cmin(), r2 = rmax() > sh->maxr ? sh->maxr : rmax();
+    char t[600], sep = 0;
+    const char *seps = "\t;, ";
+    for (const char *s = seps; *s && !sep; s++)
+        for (int r = rmin(); r <= r2; r++) {
+            cell_input_text(sh, r, c, t, sizeof t);
+            if (t[0] != '=' && strchr(t, *s)) sep = *s;
+        }
+    if (!sep) {
+        ui_toast("Nothing to split: no commas, semicolons, tabs or spaces.");
+        return;
+    }
+    for (int pass = 0; pass < 2; pass++) { /* first look that nothing would be written over */
+        if (pass) ckpt();
+        for (int r = rmin(); r <= r2; r++) {
+            cell_input_text(sh, r, c, t, sizeof t);
+            if (t[0] == '=' || !strchr(t, sep)) continue;
+            char *part = t;
+            for (int k = 0; part; k++) {
+                char *next = strchr(part, sep);
+                if (next) *next++ = 0;
+                while (*part == ' ')
+                    part++;
+                if (!pass && (c + k >= MAXC || (k && sh->cells[r][c + k]))) {
+                    ui_toast("Make room to the right first; nothing was changed.");
+                    return;
+                }
+                if (pass) sheet_set_input(sh, r, c + k, part);
+                part = next;
+            }
+        }
+    }
+    book_touch();
+}
 
 /* Goal Seek: change one cell until the formula in another gives the number wanted */
 static double goal_target;
@@ -1969,6 +2009,9 @@ static void do_cmd(int cmd, int arg)
     case CMD_SERIES:
         fill_series();
         break;
+    case CMD_SPLIT:
+        split_columns();
+        break;
     case CMD_DEDUPE:
         remove_duplicates();
         break;
@@ -2308,8 +2351,9 @@ static void ribbon_draw(void)
         x0 = x;
         if (ui_btn(x, y, 118, 18, "Fill Series", 0, 10, 0, 1)) do_cmd(CMD_SERIES, 0);
         if (ui_btn(x, y + 19, 118, 18, "Remove Duplicates", 0, 10, 0, 1)) do_cmd(CMD_DEDUPE, 0);
+        if (ui_btn(x + 119, y, 40, 52, "Split", 0, 11, 0, 1)) do_cmd(CMD_SPLIT, 0);
         if (ui_btn(x, y + 38, 118, 18, "Paste Transposed", 0, 10, 0, 1)) do_cmd(CMD_TRANSPOSE, 0);
-        x += 122;
+        x += 163;
         ui_group_label(x0, x - x0, "Data Tools");
         ui_vsep(x, y, 62);
         x += 4;

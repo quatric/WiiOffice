@@ -91,6 +91,7 @@ enum {
     CMD_UNDO,
     CMD_REDO,
     CMD_SELALL,
+    CMD_SORT,
     CMD_SAVE,
     CMD_SAVEAS,
     CMD_NEW,
@@ -831,6 +832,11 @@ static void do_cmd(int cmd, int arg)
     case CMD_REPLACE:
         osk_open(4, "Find", find_s, 0);
         break;
+    case CMD_SORT:
+        ck(0);
+        if (!ed_sort_paras()) set_toast("Tables, pictures and page breaks cannot be sorted.");
+        want_scroll = 1;
+        break;
     case CMD_COUNT:
         show_word_count();
         break;
@@ -1335,12 +1341,13 @@ static void ribbon_draw(void)
         group_label(x0, x - x0, "Editing");
         vsep(x, y, 62);
         x += 6;
+        if (btn(x + 74, y, 70, 56, "Sort A-Z", 0, 11, 0, 1)) do_cmd(CMD_SORT, 0);
         if (btn(x, y, 70, 56, "Headings", 0, 11, 0, 1)) {
             do_cmd(CMD_HEADINGS, 0);
             px_ = x;
             py_ = TITLE_H + TAB_H + 2;
         }
-        x += 74;
+        x += 148;
         vsep(x, y, 62);
         x += 6;
         if (btn(x, y, 90, 56, "AutoCorrect", 0, 11, autocorrect, 1)) do_cmd(CMD_AUTOCORR, 0);

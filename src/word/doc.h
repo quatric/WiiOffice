@@ -156,6 +156,7 @@ Pos view_to_pos(float x, float absy);
 int doc_word_count(void);
 int doc_sel_words(void);
 int ed_insert_contents(void); /* 0 when there are no headings */
+int ed_sort_paras(void);      /* the selected paragraphs A to Z, or all; 0 if a table or picture is in the way */
 void ed_move_para(int by);    /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */

@@ -1691,6 +1691,41 @@ int ed_insert_contents(void)
     return 1;
 }
 
+static int para_cmp(const void *a, const void *b)
+{
+    const Para *x = a, *y = b;
+    for (int i = 0; i < x->len && i < y->len; i++) {
+        u32 p = x->t[i], q = y->t[i];
+        if (p >= 'A' && p <= 'Z') p += 32;
+        if (q >= 'A' && q <= 'Z') q += 32;
+        if (p != q) return p < q ? -1 : 1;
+    }
+    return x->len - y->len;
+}
+
+int ed_sort_paras(void)
+{
+    int from = 0, to = D.n - 1;
+    if (ed_has_sel()) {
+        Pos a, b;
+        ed_sel_range(&a, &b);
+        from = a.p, to = b.p;
+        if (to > from && b.i == 0) to--; /* a selection that only reaches the next line's start */
+    }
+    while (to > from && !D.p[to].len)
+        to--; /* empty lines at the end stay there */
+    for (int i = from; i <= to; i++)
+        if (D.p[i].tbl || D.p[i].pic || D.p[i].pagebreak) return 0;
+    qsort(D.p + from, to - from + 1, sizeof(Para), para_cmp);
+    for (int i = from; i <= to; i++)
+        D.p[i].dirty = 1;
+    caret.p = from, caret.i = 0;
+    anchor = caret;
+    doc_modified = 1;
+    doc_layout();
+    return 1;
+}
+
 void ed_move_para(int by)
 {
     int to = caret.p + by;

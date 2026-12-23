@@ -127,6 +127,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+D", "Duplicate object"},
     {"Ctrl+M", "New slide"},
     {"Ctrl+Shift+D", "Duplicate slide"},
+    {"Ctrl+Shift+C / V", "Copy, paste formatting"},
     {"Ctrl+Shift+N", "Speaker notes"},
     {"Ctrl+Shift+H", "Hide slide"},
     {"Ctrl+Shift+A", "Appear on click"},
@@ -623,6 +624,59 @@ static void perform(int act, int arg)
         break;
     }
 }
+/* the look of one object, to give to another */
+static struct {
+    int set, type;
+    u32 fill, line, color;
+    float linew;
+    u16 size2;
+    u8 valign, flags, align, font;
+} look;
+
+static void look_copy(void)
+{
+    const Obj *o = SO();
+    if (!o) {
+        ui_toast("Select an object first.");
+        return;
+    }
+    look.set = 1;
+    look.type = o->type;
+    look.fill = o->fill;
+    look.line = o->line;
+    look.linew = o->linew;
+    look.valign = o->valign;
+    look.size2 = 0;
+    if (o->np) {
+        look.flags = o->p[0].flags, look.align = o->p[0].align, look.font = o->p[0].font;
+        look.size2 = o->p[0].size2, look.color = o->p[0].color;
+    }
+    ui_toast("Formatting copied.");
+}
+
+static void look_paste(void)
+{
+    Obj *o = SO();
+    if (!o || !look.set) {
+        ui_toast(look.set ? "Select an object first." : "Copy formatting first (Ctrl+Shift+C).");
+        return;
+    }
+    ckpt();
+    /* a picture or a plain line has no fill of its own to take or give */
+    if (o->type != OB_PIC && look.type != OB_PIC && o->type != OB_LINE && o->type != OB_ARROW && look.type != OB_LINE &&
+        look.type != OB_ARROW)
+        o->fill = look.fill;
+    o->line = look.line;
+    o->linew = look.linew;
+    o->valign = look.valign;
+    for (int i = 0; look.size2 && i < o->np; i++) {
+        o->p[i].flags = look.flags, o->p[i].align = look.align, o->p[i].font = look.font;
+        o->p[i].size2 = look.size2, o->p[i].color = look.color;
+    }
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
 static void do_cmd(int cmd, int arg);
 static void on_osk_name(const char *t);
 static void on_modal(int res)
@@ -2163,6 +2217,12 @@ static void handle_key(const input_key_event *ev)
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
         if (shift) {
             switch (c) {
+            case 'c':
+                look_copy();
+                return;
+            case 'v':
+                look_paste();
+                return;
             case 's':
                 do_cmd(CMD_SORTER, 0);
                 return;
