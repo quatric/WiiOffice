@@ -107,6 +107,59 @@ static void crit_text(Val v, char *out, int n)
     snprintf(out, n, "%s%s", v.t == V_NUM ? "=" : "", t);
 }
 
+/* the number at position k of a range, counted row by row; 0 if it holds none */
+static int num_at(Val a, int k, double *x)
+{
+    if (a.t != V_RANGE) {
+        *x = a.n;
+        return !k && a.t == V_NUM;
+    }
+    Rng g = rng_stack[(int)a.n];
+    int w = g.c2 - g.c1 + 1, r = g.r1 + k / w, c = g.c1 + k % w;
+    if (r > g.r2 || r >= MAXR || c >= MAXC) return 0;
+    Val v = cell_val_in(B.s[g.sheet], r, c);
+    *x = v.n;
+    return v.t == V_NUM;
+}
+static int size_of(Val a)
+{
+    if (a.t != V_RANGE) return 1;
+    Rng g = rng_stack[(int)a.n];
+    long n = (long)(g.r2 - g.r1 + 1) * (g.c2 - g.c1 + 1);
+    return n > 100000 ? 100000 : (int)n;
+}
+
+/* sums over the places where both lists hold a number */
+typedef struct {
+    int n;
+    double mx, my, sxx, syy, sxy;
+} Fit;
+static Fit fit_of(Val ys, Val xs)
+{
+    Fit f = {0, 0, 0, 0, 0, 0};
+    int n = size_of(ys) < size_of(xs) ? size_of(ys) : size_of(xs);
+    for (int i = 0; i < n; i++) {
+        double x, y;
+        if (!num_at(xs, i, &x) || !num_at(ys, i, &y)) continue;
+        /* running means, so large values lose no precision */
+        double dx = x - f.mx, dy = y - f.my;
+        f.n++;
+        f.mx += dx / f.n;
+        f.my += dy / f.n;
+        f.sxx += dx * (x - f.mx);
+        f.syy += dy * (y - f.my);
+        f.sxy += dx * (y - f.my);
+    }
+    return f;
+}
+
+/* the level payment of a loan, and what is still owed after some of them */
+static double payment(double r, double n, double pv, double fv)
+{
+    double g = pow(1 + r, n);
+    return r ? -(pv * g + fv) * r / (g - 1) : -(pv + fv) / n;
+}
+
 static int more_fn(const char *name, Val *a, int n, Val *out)
 {
     int e = 0;
@@ -755,6 +808,323 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         unsigned long long x = strtoull(t, &end, IS("BIN2DEC") ? 2 : 16);
         if (*end || strlen(t) > 10) RET(verr("#NUM!"));
         RET(vnum((double)x));
+    }
+    if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
+        WANT(1);
+        Nums l = nums_of(a, 0, IS("DEVSQ") || IS("SKEW") || IS("KURT") ? n : 1);
+        double k = IS("DEVSQ") || IS("SKEW") || IS("KURT") ? 0 : ARG(1);
+        Val v = verr("#NUM!");
+        qsort(l.v, l.n, sizeof *l.v, cmp_double);
+        if (IS("QUARTILE")) {
+            if (n > 1 && l.n && k >= 0 && k <= 4) {
+                double at = (int)k / 4.0 * (l.n - 1);
+                int i = (int)at;
+                v = vnum(i + 1 < l.n ? l.v[i] + (at - i) * (l.v[i + 1] - l.v[i]) : l.v[i]);
+            }
+        } else if (IS("TRIMMEAN")) {
+            if (n > 1 && l.n && k >= 0 && k < 1) {
+                int cut = (int)(l.n * k / 2);
+                double sum = 0;
+                for (int i = cut; i < l.n - cut; i++)
+                    sum += l.v[i];
+                v = vnum(sum / (l.n - 2 * cut));
+            }
+        } else if (IS("PERCENTRANK")) {
+            v = verr("#N/A");
+            for (int i = 0; n > 1 && l.n > 1 && i < l.n; i++) {
+                double at = -1;
+                if (l.v[i] == k)
+                    at = i;
+                else if (i + 1 < l.n && l.v[i] < k && k < l.v[i + 1])
+                    at = i + (k - l.v[i]) / (l.v[i + 1] - l.v[i]);
+                if (at >= 0) {
+                    v = vnum(floor(at / (l.n - 1) * 1000 + 1e-9) / 1000);
+                    break;
+                }
+            }
+        } else {
+            double mean = 0, m2 = 0, m3 = 0, m4 = 0;
+            for (int i = 0; i < l.n; i++)
+                mean += l.v[i] / l.n;
+            for (int i = 0; i < l.n; i++) {
+                double d = l.v[i] - mean;
+                m2 += d * d, m3 += d * d * d, m4 += d * d * d * d;
+            }
+            double N = l.n, sd = l.n > 1 ? sqrt(m2 / (N - 1)) : 0;
+            if (IS("DEVSQ")) {
+                if (l.n) v = vnum(m2);
+            } else if (!sd || l.n < (IS("SKEW") ? 3 : 4))
+                v = verr("#DIV/0!");
+            else if (IS("SKEW"))
+                v = vnum(N / ((N - 1) * (N - 2)) * m3 / (sd * sd * sd));
+            else
+                v = vnum(N * (N + 1) / ((N - 1) * (N - 2) * (N - 3)) * m4 / (sd * sd * sd * sd) -
+                         3 * (N - 1) * (N - 1) / ((N - 2) * (N - 3)));
+        }
+        free(l.v);
+        RET(v);
+    }
+    if (IS("CORREL") || IS("RSQ") || IS("SLOPE") || IS("INTERCEPT") || IS("COVAR") || IS("STEYX")) {
+        WANT(2);
+        Fit f = fit_of(a[0], a[1]);
+        if (IS("COVAR")) RET(f.n ? vnum(f.sxy / f.n) : verr("#DIV/0!"));
+        if (f.n < (IS("STEYX") ? 3 : 2) || !f.sxx) RET(verr("#DIV/0!"));
+        if (IS("SLOPE")) RET(vnum(f.sxy / f.sxx));
+        if (IS("INTERCEPT")) RET(vnum(f.my - f.sxy / f.sxx * f.mx));
+        if (IS("STEYX")) RET(vnum(sqrt(fmax(0, f.syy - f.sxy * f.sxy / f.sxx) / (f.n - 2))));
+        if (!f.syy) RET(verr("#DIV/0!"));
+        double c = f.sxy / sqrt(f.sxx * f.syy);
+        RET(vnum(IS("RSQ") ? c * c : c));
+    }
+    if (IS("FORECAST") || IS("FORECAST.LINEAR")) {
+        WANT(3);
+        double x = ARG(0);
+        Fit f = fit_of(a[1], a[2]);
+        if (f.n < 2 || !f.sxx) RET(verr("#DIV/0!"));
+        NUMRET(f.my + f.sxy / f.sxx * (x - f.mx));
+    }
+    if (IS("MAXA")) {
+        double best = 0;
+        int any = 0;
+        for (int i = 0; i < n; i++)
+            for (int k = 0; k < size_of(a[i]); k++) {
+                double x;
+                if (!num_at(a[i], k, &x)) continue;
+                if (!any || x > best) best = x;
+                any = 1;
+            }
+        RET(vnum(best));
+    }
+    if (IS("MULTINOMIAL")) {
+        Nums l = nums_of(a, 0, n);
+        double sum = 0, lg = 0;
+        int bad = 0;
+        for (int i = 0; i < l.n; i++) {
+            double k = floor(l.v[i]);
+            bad |= k < 0;
+            sum += k;
+            lg -= lgamma(k + 1);
+        }
+        free(l.v);
+        RET(bad ? verr("#NUM!") : vnum(floor(exp(lgamma(sum + 1) + lg) + 0.5)));
+    }
+    if (IS("SERIESSUM")) {
+        WANT(4);
+        double x = ARG(0), p = ARG(1), step = ARG(2), sum = 0;
+        Nums l = nums_of(a, 3, n);
+        for (int i = 0; i < l.n; i++)
+            sum += l.v[i] * pow(x, p + i * step);
+        free(l.v);
+        NUMRET(sum);
+    }
+    if (IS("ROWS") || IS("COLUMNS")) {
+        WANT(1);
+        if (a[0].t != V_RANGE) RET(vnum(1));
+        Rng g = rng_stack[(int)a[0].n];
+        RET(vnum(IS("ROWS") ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1));
+    }
+    if (IS("ISFORMULA") || IS("FORMULATEXT")) {
+        WANT(1);
+        const Cell *c = NULL;
+        if (a[0].t == V_RANGE) {
+            Rng g = rng_stack[(int)a[0].n];
+            if (g.r1 < MAXR && g.c1 < MAXC) c = B.s[g.sheet]->cells[g.r1][g.c1];
+        }
+        int is = c && c->isf && c->text;
+        if (IS("ISFORMULA")) RET(vbool(is));
+        if (!is) RET(verr("#N/A"));
+        snprintf(o, sizeof o, "=%.250s", c->text);
+        RET(vstr(o));
+    }
+    if (IS("TYPE")) {
+        WANT(1);
+        Val v = to_scalar(a[0]);
+        RET(vnum(v.t == V_STR ? 2 : v.t == V_BOOL ? 4 : v.t == V_ERR ? 16 : 1));
+    }
+    if (IS("ERROR.TYPE")) {
+        WANT(1);
+        static const char *const kind[7] = {"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"};
+        Val v = to_scalar(a[0]);
+        for (int i = 0; v.t == V_ERR && i < 7; i++)
+            if (!strcmp(v.s, kind[i])) RET(vnum(i + 1));
+        RET(verr("#N/A"));
+    }
+    if (IS("ADDRESS")) {
+        WANT(2);
+        int r = IARG(0), c = IARG(1), abs_ = n > 2 ? IARG(2) : 1;
+        if (e || r < 1 || r > 1048576 || c < 1 || c > 16384 || abs_ < 1 || abs_ > 4) RET(verr("#VALUE!"));
+        char col[8];
+        int len = 0;
+        for (int k = c; k; k = (k - 1) / 26)
+            col[len++] = 'A' + (k - 1) % 26;
+        int at = 0;
+        if (abs_ == 1 || abs_ == 3) o[at++] = '$';
+        while (len)
+            o[at++] = col[--len];
+        snprintf(o + at, sizeof o - at, "%s%d", abs_ <= 2 ? "$" : "", r);
+        RET(vstr(o));
+    }
+    if (IS("TEXTBEFORE") || IS("TEXTAFTER")) {
+        WANT(2);
+        arg_text(a[0], t, sizeof t);
+        arg_text(a[1], u, sizeof u);
+        int want = n > 2 ? IARG(2) : 1, len = (int)strlen(u);
+        if (!len || !want) RET(verr("#VALUE!"));
+        const char *hit = NULL;
+        if (want > 0) {
+            for (const char *p = t; (p = strstr(p, u)) != NULL; p += len)
+                if (!--want) {
+                    hit = p;
+                    break;
+                }
+        } else { /* counted from the end */
+            for (const char *p = t + strlen(t) - len; p >= t; p--)
+                if (!strncmp(p, u, len) && !++want) {
+                    hit = p;
+                    break;
+                }
+        }
+        if (!hit) RET(verr("#N/A"));
+        if (IS("TEXTAFTER")) RET(vstr(hit + len));
+        snprintf(o, sizeof o, "%.*s", (int)(hit - t), t);
+        RET(vstr(o));
+    }
+    if (IS("BASE")) {
+        WANT(2);
+        double v = floor(ARG(0));
+        int radix = IARG(1), least = n > 2 ? IARG(2) : 0;
+        if (e || v < 0 || v > 9e15 || radix < 2 || radix > 36 || least < 0 || least > 200) RET(verr("#NUM!"));
+        char rev[256];
+        int len = 0;
+        long long w = (long long)v;
+        do {
+            rev[len++] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[w % radix];
+            w /= radix;
+        } while (w);
+        while (len < least)
+            rev[len++] = '0';
+        for (int i = 0; i < len; i++)
+            o[i] = rev[len - 1 - i];
+        o[len] = 0;
+        RET(vstr(o));
+    }
+    if (IS("DECIMAL")) {
+        WANT(2);
+        arg_text(a[0], t, sizeof t);
+        int radix = IARG(1);
+        if (radix < 2 || radix > 36) RET(verr("#NUM!"));
+        double v = 0;
+        for (const char *p = t; *p; p++) {
+            int c = toupper((unsigned char)*p), d = isdigit(c) ? c - '0' : isalpha(c) ? c - 'A' + 10 : 99;
+            if (d >= radix) RET(verr("#NUM!"));
+            v = v * radix + d;
+        }
+        NUMRET(v);
+    }
+    if (IS("ARABIC")) {
+        WANT(1);
+        arg_text(a[0], t, sizeof t);
+        int total = 0, prev = 0, len = (int)strlen(t);
+        for (int i = len - 1; i >= 0; i--) {
+            static const char *const letters = "IVXLCDM";
+            static const int worth[7] = {1, 5, 10, 50, 100, 500, 1000};
+            const char *at = strchr(letters, toupper((unsigned char)t[i]));
+            if (!at || !*at) RET(verr("#VALUE!"));
+            int w = worth[at - letters];
+            total += w < prev ? -w : w;
+            prev = w;
+        }
+        RET(vnum(total));
+    }
+    if (IS("UNICHAR")) {
+        WANT(1);
+        int c = IARG(0), len = 0;
+        if (e || c < 1 || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000)) RET(verr("#VALUE!"));
+        if (c < 0x80)
+            o[len++] = c;
+        else if (c < 0x800)
+            o[len++] = 0xC0 | c >> 6, o[len++] = 0x80 | (c & 63);
+        else if (c < 0x10000)
+            o[len++] = 0xE0 | c >> 12, o[len++] = 0x80 | (c >> 6 & 63), o[len++] = 0x80 | (c & 63);
+        else
+            o[len++] = 0xF0 | c >> 18, o[len++] = 0x80 | (c >> 12 & 63), o[len++] = 0x80 | (c >> 6 & 63),
+            o[len++] = 0x80 | (c & 63);
+        o[len] = 0;
+        RET(vstr(o));
+    }
+    if (IS("UNICODE")) {
+        WANT(1);
+        arg_text(a[0], t, sizeof t);
+        const unsigned char *p = (const unsigned char *)t;
+        if (!*p) RET(verr("#VALUE!"));
+        int more = *p >= 0xF0 ? 3 : *p >= 0xE0 ? 2 : *p >= 0xC0 ? 1 : 0;
+        long c = *p & (more ? 0x3F >> more : 0xFF);
+        for (int i = 1; i <= more && (p[i] & 0xC0) == 0x80; i++)
+            c = c << 6 | (p[i] & 63);
+        RET(vnum(c));
+    }
+    if (IS("ISOWEEKNUM")) {
+        WANT(1);
+        double d = floor(ARG(0));
+        if (e || d < 1 || d > 2958465) RET(verr("#NUM!"));
+        /* the week belongs to the year its Thursday falls in; serial 2 was a Monday */
+        double thu = d - fmod(d + 5, 7) + 3;
+        int y, m, day;
+        serial_ymd(thu, &y, &m, &day);
+        NUMRET(floor((thu - ymd_serial(y, 1, 1)) / 7) + 1);
+    }
+    if (IS("DAYS360")) {
+        WANT(2);
+        int y1, m1, d1, y2, m2, d2;
+        serial_ymd(ARG(0), &y1, &m1, &d1);
+        serial_ymd(ARG(1), &y2, &m2, &d2);
+        if (d1 == 31) d1 = 30;
+        if (d2 == 31 && d1 == 30) d2 = 30;
+        NUMRET((y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1);
+    }
+    if (IS("DATEVALUE")) {
+        WANT(1);
+        arg_text(a[0], t, sizeof t);
+        int y = 0, m = 0, d = 0;
+        char tail;
+        if (sscanf(t, "%d-%d-%d%c", &y, &m, &d, &tail) != 3 && sscanf(t, "%d/%d/%d%c", &m, &d, &y, &tail) != 3)
+            RET(verr("#VALUE!"));
+        if (y < 1900 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) RET(verr("#VALUE!"));
+        RET(vnum(ymd_serial(y, m, d)));
+    }
+    if (IS("TIMEVALUE")) {
+        WANT(1);
+        arg_text(a[0], t, sizeof t);
+        int h = 0, m = 0, sec = 0;
+        if (sscanf(t, "%d:%d:%d", &h, &m, &sec) < 2 || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 59)
+            RET(verr("#VALUE!"));
+        RET(vnum((h * 3600 + m * 60 + sec) / 86400.0));
+    }
+    if (IS("EFFECT") || IS("NOMINAL")) {
+        WANT(2);
+        double rate = ARG(0), per = floor(ARG(1));
+        if (rate <= 0 || per < 1) RET(verr("#NUM!"));
+        NUMRET(IS("EFFECT") ? pow(1 + rate / per, per) - 1 : (pow(1 + rate, 1 / per) - 1) * per);
+    }
+    if (IS("IPMT") || IS("PPMT")) {
+        WANT(4);
+        double r = ARG(0), per = floor(ARG(1)), np = ARG(2), pv = ARG(3), fv = n > 4 ? ARG(4) : 0;
+        if (np <= 0 || per < 1 || per > np) RET(verr("#NUM!"));
+        double pay = payment(r, np, pv, fv), g = pow(1 + r, per - 1);
+        double owed = r ? pv * g + pay * (g - 1) / r : pv + pay * (per - 1);
+        NUMRET(IS("IPMT") ? -owed * r : pay + owed * r);
+    }
+    if (IS("DDB")) {
+        WANT(4);
+        double cost = ARG(0), salvage = ARG(1), life = ARG(2), per = floor(ARG(3)), factor = n > 4 ? ARG(4) : 2;
+        if (cost < 0 || salvage < 0 || life <= 0 || per < 1 || per > life || per > 10000 || factor <= 0)
+            RET(verr("#NUM!"));
+        double book = cost, take = 0;
+        for (int i = 1; i <= (int)per; i++) {
+            take = fmin(book * factor / life, fmax(0, book - salvage));
+            book -= take;
+        }
+        NUMRET(take);
     }
 #undef IS
 #undef ARG

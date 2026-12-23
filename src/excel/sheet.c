@@ -1177,7 +1177,7 @@ static Val call_fn(const char *name, Val *a, int n)
     } while (0)
     for (int i = 0; i < n; i++)
         if (a[i].t == V_ERR && strcasecmp(name, "IFERROR") && strcasecmp(name, "ISERROR") && strcasecmp(name, "IFNA") &&
-            strcasecmp(name, "ISNA"))
+            strcasecmp(name, "ISNA") && strcasecmp(name, "ERROR.TYPE") && strcasecmp(name, "TYPE"))
             return a[i];
     if (!strcasecmp(name, "SUM") || !strcasecmp(name, "AVERAGE") || !strcasecmp(name, "MIN") ||
         !strcasecmp(name, "MAX") || !strcasecmp(name, "COUNT") || !strcasecmp(name, "COUNTA") ||
