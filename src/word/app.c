@@ -19,6 +19,7 @@
 #include "gfx.h"
 #include "doc.h"
 #include "docx.h"
+#include "pdf.h"
 #include "icons.h"
 #include "help.h"
 #include "symbols.h"
@@ -113,6 +114,7 @@ enum {
     CMD_SETBG,
     CMD_SAVE,
     CMD_SAVEAS,
+    CMD_PDF,
     CMD_NEW,
     CMD_OPEN,
     CMD_UPDATE,
@@ -1227,6 +1229,19 @@ static void do_cmd(int cmd, int arg)
         else
             osk_open(2, "File name", "Document1.docx", OSK_FLAG_REQUIRE_TEXT);
         break;
+    case CMD_PDF: { /* beside the document, under its name */
+        static char out[320];
+        snprintf(out, sizeof out, "%s", path[0] ? path : DOC_DIR "/Document.docx");
+        char *dot = strrchr(out, '.');
+        if (dot && !strchr(dot, '/')) *dot = 0;
+        strncat(out, ".pdf", sizeof out - strlen(out) - 1);
+        mkdir(DOC_DIR, 0777);
+        static char msg[96];
+        const char *name = strrchr(out, '/');
+        snprintf(msg, sizeof msg, "%s %.60s", pdf_save(out) ? "Saved" : "Could not save", name ? name + 1 : out);
+        set_toast(msg);
+        break;
+    }
     case CMD_SAVEAS:
         osk_open(2, "File name", path[0] ? base_of(path) : "Document1.docx", OSK_FLAG_REQUIRE_TEXT);
         break;
@@ -2349,9 +2364,9 @@ static void backstage_draw(void)
     static const struct {
         const char *l;
         int cmd;
-    } items[] = {{"Info", CMD_ABOUT},     {"New", CMD_NEW},       {"Open", CMD_OPEN}, {"Save", CMD_SAVE},
-                 {"Save As", CMD_SAVEAS}, {"Update", CMD_UPDATE}, {"Exit", CMD_EXIT}};
-    for (int i = 0; i < 7; i++) {
+    } items[] = {{"Info", CMD_ABOUT},     {"New", CMD_NEW},        {"Open", CMD_OPEN},     {"Save", CMD_SAVE},
+                 {"Save As", CMD_SAVEAS}, {"Export PDF", CMD_PDF}, {"Update", CMD_UPDATE}, {"Exit", CMD_EXIT}};
+    for (int i = 0; i < 8; i++) {
         float y = 50 + i * 32;
         int hv = hover(0, y, 150, 30);
         int sel = (i == 0 && bs_page == 0) || (i == 2 && bs_page == 1) || (i == 1 && bs_page == 2);
@@ -2364,7 +2379,7 @@ static void backstage_draw(void)
             if (c == CMD_NEW)
                 bs_page = 2;
             else {
-                if (c == CMD_SAVE || c == CMD_SAVEAS) backstage = 0;
+                if (c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_PDF) backstage = 0;
                 do_cmd(c, 0);
             }
         }

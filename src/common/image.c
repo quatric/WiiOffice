@@ -93,8 +93,7 @@ static u8 *decode_jpeg(const u8 *data, long n, int *w, int *h)
     return out;
 }
 
-/* which way up a camera says its photograph goes: the Exif orientation, 1 (as stored) to 8 */
-static int turn_of(const u8 *d, long n)
+int image_turn(const u8 *d, long n)
 {
     if (n < 20 || d[0] != 0xFF || d[1] != 0xD8) return 1;
     for (long at = 2; at + 10 < n && d[at] == 0xFF && d[at + 1] != 0xDA;) {
@@ -150,7 +149,7 @@ static Pic *pic_of(const u8 *data, long n)
     int W = 0, H = 0;
     u8 *px = data[0] == 0x89 ? decode_png(data, n, &W, &H) : data[0] == 0xFF ? decode_jpeg(data, n, &W, &H) : NULL;
     if (!px) return old; /* kept with no texture, so it is not tried again every frame */
-    int turn = turn_of(data, n);
+    int turn = image_turn(data, n);
     int dw = turn >= 5 ? H : W, dh = turn >= 5 ? W : H; /* the size it is shown at */
     old->w = dw;
     old->h = dh;
