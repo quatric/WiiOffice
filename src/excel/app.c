@@ -48,6 +48,8 @@ enum {
     CMD_ITALIC,
     CMD_UL,
     CMD_STRIKE,
+    CMD_CLEARMENU,
+    CMD_CLEARWHAT,
     CMD_CHARTVALUES,
     CMD_BORDERSET,
     CMD_TEXTSIZE,
@@ -1926,6 +1928,26 @@ static void do_clear(void)
     book_touch();
 }
 
+/* 0 what the cells say, 1 how they look, 2 both */
+static void clear_what(int what)
+{
+    if (what == 0) {
+        do_clear();
+        return;
+    }
+    ckpt();
+    Sheet *sh = SH();
+    int r2 = rmax();
+    if (r2 > sh->maxr) r2 = sh->maxr;
+    for (int r = rmin(); r <= r2; r++)
+        for (int c = cmin(); c <= cmax(); c++) {
+            if (!sheet_cell(sh, r, c, 0)) continue;
+            if (what == 2) sheet_clear_cell(sh, r, c);
+            if (sheet_cell(sh, r, c, 0)) sheet_set_style(sh, r, c, 0);
+        }
+    book_touch();
+}
+
 static void set_zoom(float z)
 {
     zoom = z < 0.5f ? 0.5f : z > 2.5f ? 2.5f : z;
@@ -2085,6 +2107,15 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_CLEAR:
         do_clear();
+        break;
+    case CMD_CLEARMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Contents", CMD_CLEARWHAT, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Formats", CMD_CLEARWHAT, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Everything", CMD_CLEARWHAT, 2, 0xFFFFFFFF, 0);
+        break;
+    case CMD_CLEARWHAT:
+        clear_what(arg);
         break;
     case CMD_FILLDOWN:
         do_fill(1);
@@ -2596,7 +2627,11 @@ static void ribbon_draw(void)
             py_ = y + 52;
             do_cmd(CMD_SORTMENU, 0);
         }
-        if (ui_btn(x + 58, y, 40, 24, "Clear", 0, 10, 0, 1)) do_cmd(CMD_CLEAR, 0);
+        if (ui_btn(x + 58, y, 40, 24, "Clear", 0, 10, 0, 1)) {
+            px_ = x + 58;
+            py_ = y + 24;
+            do_cmd(CMD_CLEARMENU, 0);
+        }
         x += 100;
         ui_group_label(x0, x - x0, "Editing");
     } else if (cur_tab == TAB_INSERT) {

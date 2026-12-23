@@ -643,6 +643,38 @@ static void poly_outline(const float *xy, int n, float w, u32 c, int closed)
     }
 }
 
+/* a shape's outline and fill, mirrored within its box when it is flipped */
+static int mirror;
+static float mirror_x, mirror_y; /* twice the box's centre */
+
+static void mirrored(const float *in, int n, float *out)
+{
+    int reverse = mirror == 1 || mirror == 2; /* keep the winding as it was */
+    for (int i = 0; i < n; i++) {
+        int at = reverse ? n - 1 - i : i;
+        out[at * 2] = mirror & 1 ? mirror_x - in[i * 2] : in[i * 2];
+        out[at * 2 + 1] = mirror & 2 ? mirror_y - in[i * 2 + 1] : in[i * 2 + 1];
+    }
+}
+static void spoly(const float *xy, int n, u32 c)
+{
+    float m[128];
+    if (n > 64) return;
+    mirrored(xy, n, m);
+    gfx_poly(m, n, c);
+}
+static void soutline(const float *xy, int n, float w, u32 c, int closed)
+{
+    float m[128];
+    if (n > 64) return;
+    mirrored(xy, n, m);
+    poly_outline(m, n, w, c, closed);
+}
+static void srect(float x, float y, float w, float h, u32 c)
+{
+    gfx_rect(mirror & 1 ? mirror_x - x - w : x, mirror & 2 ? mirror_y - y - h : y, w, h, c);
+}
+
 void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, int cp, int ci)
 {
     float x = ox + o->x * k, y = oy + o->y * k, w = o->w * k, h = o->h * k;
@@ -655,11 +687,13 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         cast.shadow = 0, cast.np = 0, cast.line = COLOR_NONE, cast.fill = 0x101010;
         obj_render(&cast, ox + 9 * k, oy + 9 * k, k, flags, 0, 0, 0);
     }
+    mirror = o->type == OB_LINE || o->type == OB_ARROW || o->type == OB_PIC || o->type == OB_TABLE ? 0 : o->flip;
+    mirror_x = 2 * x + w, mirror_y = 2 * y + h;
     switch (o->type) {
     case OB_RECT:
     case OB_TEXT:
-        if (hasfill) gfx_rect(x, y, w, h, fc);
-        if (hasline) poly_outline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, lw, lc, 1);
+        if (hasfill) srect(x, y, w, h, fc);
+        if (hasline) soutline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, lw, lc, 1);
         break;
     case OB_RRECT: {
         float r = fminf(w, h) * 0.16f, pts[64];
@@ -673,21 +707,21 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                 pts[n++] = cy + sinf(a) * r;
             }
         }
-        if (hasfill) gfx_poly(pts, n / 2, fc);
-        if (hasline) poly_outline(pts, n / 2, lw, lc, 1);
+        if (hasfill) spoly(pts, n / 2, fc);
+        if (hasline) soutline(pts, n / 2, lw, lc, 1);
         break;
     }
     case OB_TABLE: {
         float cw = w / (o->cols ? o->cols : 1), rh = h / (o->rows ? o->rows : 1);
         u32 head = rgba(theme_color(COLOR_ACCENT, 1));
-        gfx_rect(x, y, w, h, RGB(255, 255, 255));
-        gfx_rect(x, y, w, rh, head);
+        srect(x, y, w, h, RGB(255, 255, 255));
+        srect(x, y, w, rh, head);
         for (int r = 2; r < o->rows; r += 2)
-            gfx_rect(x, y + r * rh, w, rh, RGB(235, 238, 245));
+            srect(x, y + r * rh, w, rh, RGB(235, 238, 245));
         for (int r = 0; r <= o->rows; r++)
-            gfx_rect(x, y + r * rh, w, 2, RGB(140, 140, 140));
+            srect(x, y + r * rh, w, 2, RGB(140, 140, 140));
         for (int c = 0; c <= o->cols; c++)
-            gfx_rect(x + c * cw, y, 2, h, RGB(140, 140, 140));
+            srect(x + c * cw, y, 2, h, RGB(140, 140, 140));
         for (int i = 0; i < o->np && i < o->rows * o->cols; i++) {
             const SPara *p = &o->p[i];
             int px = (int)(p->size2 / 2.0f * k + 0.5f), r = i / o->cols, c = i % o->cols;
@@ -712,14 +746,14 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             pts[i * 2] = x + w / 2 + cosf(a) * w / 2;
             pts[i * 2 + 1] = y + h / 2 + sinf(a) * h / 2;
         }
-        if (hasfill) gfx_poly(pts, 40, fc);
-        if (hasline) poly_outline(pts, 40, lw, lc, 1);
+        if (hasfill) spoly(pts, 40, fc);
+        if (hasline) soutline(pts, 40, lw, lc, 1);
         break;
     }
     case OB_TRI: {
         float pts[6] = {x + w / 2, y, x + w, y + h, x, y + h};
-        if (hasfill) gfx_poly(pts, 3, fc);
-        if (hasline) poly_outline(pts, 3, lw, lc, 1);
+        if (hasfill) spoly(pts, 3, fc);
+        if (hasline) soutline(pts, 3, lw, lc, 1);
         break;
     }
     case OB_DIAMOND:
@@ -733,8 +767,8 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             pts[i * 2] = x + w / 2 + cosf(a) * w / 2;
             pts[i * 2 + 1] = y + h / 2 + sinf(a) * h / 2;
         }
-        if (hasfill) gfx_poly(pts, n, fc);
-        if (hasline) poly_outline(pts, n, lw, lc, 1);
+        if (hasfill) spoly(pts, n, fc);
+        if (hasline) soutline(pts, n, lw, lc, 1);
         break;
     }
     case OB_BLOCKARROW: {
@@ -742,37 +776,37 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         float pts[14] = {x,         y + h / 4, x + w - d, y + h / 4, x + w - d,     y, x + w,
                          y + h / 2, x + w - d, y + h,     x + w - d, y + h * 3 / 4, x, y + h * 3 / 4};
         if (hasfill) {
-            gfx_rect(x, y + h / 4, w - d, h / 2, fc);
-            gfx_poly((float[]){x + w - d, y, x + w, y + h / 2, x + w - d, y + h}, 3, fc);
+            srect(x, y + h / 4, w - d, h / 2, fc);
+            spoly((float[]){x + w - d, y, x + w, y + h / 2, x + w - d, y + h}, 3, fc);
         }
-        if (hasline) poly_outline(pts, 7, lw, lc, 1);
+        if (hasline) soutline(pts, 7, lw, lc, 1);
         break;
     }
     case OB_CHEVRON: {
         float d = fminf(w, h) * 0.5f;
         float pts[12] = {x, y, x + w - d, y, x + w, y + h / 2, x + w - d, y + h, x, y + h, x + d, y + h / 2};
         if (hasfill) { /* concave, so as its two halves */
-            gfx_poly((float[]){x, y, x + w - d, y, x + w, y + h / 2, x + d, y + h / 2}, 4, fc);
-            gfx_poly((float[]){x + d, y + h / 2, x + w, y + h / 2, x + w - d, y + h, x, y + h}, 4, fc);
+            spoly((float[]){x, y, x + w - d, y, x + w, y + h / 2, x + d, y + h / 2}, 4, fc);
+            spoly((float[]){x + d, y + h / 2, x + w, y + h / 2, x + w - d, y + h, x, y + h}, 4, fc);
         }
-        if (hasline) poly_outline(pts, 6, lw, lc, 1);
+        if (hasline) soutline(pts, 6, lw, lc, 1);
         break;
     }
     case OB_PARA: {
         float d = fminf(w, h) * 0.25f;
         float pts[8] = {x + d, y, x + w, y, x + w - d, y + h, x, y + h};
-        if (hasfill) gfx_poly(pts, 4, fc);
-        if (hasline) poly_outline(pts, 4, lw, lc, 1);
+        if (hasfill) spoly(pts, 4, fc);
+        if (hasline) soutline(pts, 4, lw, lc, 1);
         break;
     }
     case OB_CALLOUT: { /* a box with its tail hanging below, where other programs put it */
         float x1 = x + w / 6, x2 = x + w * 5 / 12, tx = x + w * 0.29f, ty = y + h * 1.125f;
         float pts[14] = {x, y, x + w, y, x + w, y + h, x2, y + h, tx, ty, x1, y + h, x, y + h};
         if (hasfill) {
-            gfx_rect(x, y, w, h, fc);
-            gfx_poly((float[]){x1, y + h, x2, y + h, tx, ty}, 3, fc);
+            srect(x, y, w, h, fc);
+            spoly((float[]){x1, y + h, x2, y + h, tx, ty}, 3, fc);
         }
-        if (hasline) poly_outline(pts, 7, lw, lc, 1);
+        if (hasline) soutline(pts, 7, lw, lc, 1);
         break;
     }
     case OB_STAR: { /* concave: filled as its five points and the pentagon between them */
@@ -786,19 +820,19 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             for (int i = 0; i < 5; i++) {
                 int t = i * 2, l = (t + 9) % 10, r = (t + 1) % 10;
                 float tri[6] = {pts[l * 2], pts[l * 2 + 1], pts[t * 2], pts[t * 2 + 1], pts[r * 2], pts[r * 2 + 1]};
-                gfx_poly(tri, 3, fc);
+                spoly(tri, 3, fc);
                 in[i * 2] = pts[r * 2];
                 in[i * 2 + 1] = pts[r * 2 + 1];
             }
-            gfx_poly(in, 5, fc);
+            spoly(in, 5, fc);
         }
-        if (hasline) poly_outline(pts, 10, lw, lc, 1);
+        if (hasline) soutline(pts, 10, lw, lc, 1);
         break;
     }
     case OB_LINE:
     case OB_ARROW: {
         float pts[4] = {x, y, x + w, y + h};
-        poly_outline(pts, 2, lw, hasline ? lc : rgba(theme_color(COLOR_ACCENT, 0)), 0);
+        soutline(pts, 2, lw, hasline ? lc : rgba(theme_color(COLOR_ACCENT, 0)), 0);
         if (o->type == OB_ARROW) {
             float dx = w, dy = h, len = sqrtf(dx * dx + dy * dy);
             if (len < 1) break;
@@ -811,20 +845,21 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                            y + h - dy * s + dx * s * 0.5f,
                            x + w - dx * s + dy * s * 0.5f,
                            y + h - dy * s - dx * s * 0.5f};
-            gfx_poly(hd, 3, hasline ? lc : rgba(theme_color(COLOR_ACCENT, 0)));
+            spoly(hd, 3, hasline ? lc : rgba(theme_color(COLOR_ACCENT, 0)));
         }
         return;
     }
     case OB_PIC:
         if (image_draw(o->img, o->imgn, x, y, w, h)) return;
-        gfx_rect(x, y, w, h, RGB(217, 217, 217));
-        poly_outline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, 1, RGB(150, 150, 150), 1);
+        srect(x, y, w, h, RGB(217, 217, 217));
+        soutline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, 1, RGB(150, 150, 150), 1);
         if (!(flags & R_THUMB)) {
             const char *t = o->label[0] ? o->label : "Picture";
             gfx_text(0, 11, t, x + (w - gfx_text_w(0, 11, t)) / 2, y + h / 2 + 4, RGB(100, 100, 100));
         }
         return;
     }
+    mirror = 0;
     if (!o->np) return;
     TLayout L;
     obj_layout(o, &L);

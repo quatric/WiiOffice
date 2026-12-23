@@ -480,6 +480,8 @@ static void sl_end(void *ud, const char *el0)
             slide_del_obj(p->sl, p->cur);
         } else {
             if (o->type == OB_LINE && p->arrow) o->type = OB_ARROW;
+            if (o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC)
+                o->flip = (p->flipH ? 1 : 0) | (p->flipV ? 2 : 0);
             if (o->type == OB_LINE || o->type == OB_ARROW) {
                 if (o->w > NOXF / 2 && o->h > NOXF / 2) {
                     if (p->flipH) {
@@ -1004,7 +1006,7 @@ static const char *font_name(int f)
 static void put_xfrm(Buf *b, const Obj *o)
 {
     float x = o->x, y = o->y, w = o->w, h = o->h;
-    int fh = 0, fv = 0;
+    int fh = o->flip & 1, fv = (o->flip & 2) >> 1;
     if (w < 0) {
         x += w;
         w = -w;

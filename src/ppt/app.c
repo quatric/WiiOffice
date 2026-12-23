@@ -55,6 +55,7 @@ enum {
     CMD_LINE,
     CMD_LINEW,
     CMD_SHADOW,
+    CMD_FLIP,
     CMD_FRONT,
     CMD_BACK,
     CMD_NEWMENU,
@@ -1253,6 +1254,18 @@ static void do_cmd(int cmd, int arg)
             deck_modified = 1;
         }
         break;
+    case CMD_FLIP:
+        if (o && o->type != OB_PIC && o->type != OB_TABLE) {
+            ckpt();
+            if (o->type == OB_LINE || o->type == OB_ARROW) { /* a line runs the other way */
+                if (arg == 1)
+                    o->x += o->w, o->w = -o->w;
+                else
+                    o->y += o->h, o->h = -o->h;
+            } else
+                o->flip ^= arg;
+        }
+        break;
     case CMD_SHADOW:
         if (o && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_TABLE) {
             ckpt();
@@ -1697,7 +1710,9 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 28, 66, 24, "Send Back", 0, 10, 0, so != NULL)) do_cmd(CMD_BACK, 0);
         if (ui_btn(x + 68, y, 46, 24, "Dup", 0, 10, 0, so != NULL)) do_cmd(CMD_DUPOBJ, 0);
         if (ui_btn(x + 68, y + 28, 46, 24, "Del", 0, 10, 0, so != NULL)) do_cmd(CMD_DELOBJ, 0);
-        if (ui_btn(x + 116, y, 50, 52, "Align v", 0, 10, 0, so != NULL)) {
+        if (ui_btn(x + 116, y + 19, 50, 18, "Flip H", 0, 10, so && so->flip & 1, so != NULL)) do_cmd(CMD_FLIP, 1);
+        if (ui_btn(x + 116, y + 38, 50, 18, "Flip V", 0, 10, so && so->flip & 2, so != NULL)) do_cmd(CMD_FLIP, 2);
+        if (ui_btn(x + 116, y, 50, 18, "Align v", 0, 10, 0, so != NULL)) {
             px_ = x + 80;
             py_ = y + 52;
             do_cmd(CMD_ALIGNMENU, 0);
