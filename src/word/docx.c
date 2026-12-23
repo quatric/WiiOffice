@@ -649,9 +649,15 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->pbbefore = 1;
         else if (!strcmp(el, "w:pBdr"))
             s->pbdr = 1;
-        else if (s->pbdr && !strcmp(el, "w:bottom"))
-            s->hr = !attr(a, "w:val") || (strcmp(attr(a, "w:val"), "nil") && strcmp(attr(a, "w:val"), "none"));
-        else if (!strcmp(el, "w:rPr"))
+        else if (s->pbdr && (!strcmp(el, "w:top") || !strcmp(el, "w:bottom"))) {
+            const char *v = attr(a, "w:val");
+            if (!v || (strcmp(v, "nil") && strcmp(v, "none"))) { /* a line above as well makes it a box */
+                if (el[2] == 't')
+                    s->hr = 2;
+                else if (s->hr != 2)
+                    s->hr = 1;
+            }
+        } else if (!strcmp(el, "w:rPr"))
             s->in_rpr = 1;
         return;
     }
@@ -1148,7 +1154,13 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"%d\"/><w:numId w:val=\"%d\"/></w:numPr>", p->indent, p->list);
         buf_s(b, t);
     }
-    if (p->hr) buf_s(b, "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/></w:pBdr>");
+    if (p->hr == 2)
+        buf_s(b, "<w:pBdr><w:top w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/>"
+                 "<w:left w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"auto\"/>"
+                 "<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/>"
+                 "<w:right w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"auto\"/></w:pBdr>");
+    else if (p->hr)
+        buf_s(b, "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"auto\"/></w:pBdr>");
     if (p->shade) {
         snprintf(t, sizeof t, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"%06X\"/>", p->shade & 0xFFFFFF);
         buf_s(b, t);

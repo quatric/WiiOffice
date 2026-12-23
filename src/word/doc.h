@@ -49,7 +49,7 @@ typedef struct {
     float pw, ph;
     u8 spread; /* line spacing in tenths; 0 is single */
     u8 indent; /* steps of half an inch */
-    u8 hr;     /* a line across the page under it */
+    u8 hr;     /* 1 a line across the page under it, 2 a box round it */
     u8 first;  /* its first line starts half an inch in */
     u32 shade; /* 0xRRGGBB behind it, with the top byte set; 0 is none */
     u8 note;   /* 1 + its comment in doc_notes, or 0 */
@@ -212,6 +212,7 @@ int ed_sort_paras(void);      /* the selected paragraphs A to Z, or all; 0 if a 
 int ed_first_line(int on);    /* 0 when the caret is not at the start of a paragraph that can take it */
 void ed_shade(u32 rgb);       /* the selected paragraphs' background; 0 removes it */
 void ed_toggle_line(void);    /* a line under the caret's paragraph */
+void ed_toggle_box(void);     /* a box round the selected paragraphs, or off again */
 void ed_move_para(int by);    /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */

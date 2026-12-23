@@ -785,8 +785,8 @@ static int raw_split(Pos at)
     a->dirty = b->dirty = 1;
     b->pagebreak = 0;
     /* cut in two, the line stays under the lower half; Enter at the end leaves it where it is */
-    b->hr = rest ? a->hr : 0;
-    if (rest) a->hr = 0;
+    b->hr = rest || a->hr == 2 ? a->hr : 0; /* both halves of a boxed paragraph stay boxed */
+    if (rest && a->hr != 2) a->hr = 0;
     b->shade = a->shade;
     /* split at its very start, the comment goes with the text */
     b->note = !a->len && rest ? a->note : 0;
@@ -1456,6 +1456,22 @@ void ed_shade(u32 rgb)
     for (int i = from; i <= to && i < D.n; i++)
         if (!D.p[i].tbl) D.p[i].shade = rgb ? rgb | 0x1000000 : 0;
     doc_modified = 1;
+}
+
+void ed_toggle_box(void)
+{
+    Pos a, b;
+    if (ed_has_sel())
+        ed_sel_range(&a, &b);
+    else
+        a = b = caret;
+    int on = D.p[a.p].hr != 2;
+    for (int i = a.p; i <= b.p && i < D.n; i++) {
+        if (D.p[i].tbl) continue;
+        D.p[i].hr = on ? 2 : 0;
+        touch(i);
+        doc_modified = 1;
+    }
 }
 
 void ed_toggle_line(void)

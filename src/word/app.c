@@ -101,6 +101,7 @@ enum {
     CMD_SELALL,
     CMD_SORT,
     CMD_HLINE,
+    CMD_PBOX,
     CMD_SHADEMENU,
     CMD_SHADE,
     CMD_MARKS,
@@ -1050,11 +1051,16 @@ static void do_cmd(int cmd, int arg)
         popup_close();
         for (int i = 0; i < 6; i++)
             popup_add(names[i], CMD_SHADE, i ? (int)rgb[i] : 0, rgb[i], 0);
+        popup_add(D.p[caret.p].hr == 2 ? "Box border: on" : "Box border", CMD_PBOX, 0, 0xFFFFFFFF, 0);
         break;
     }
     case CMD_SHADE:
         ck(0);
         ed_shade((u32)arg);
+        break;
+    case CMD_PBOX:
+        ck(0);
+        ed_toggle_box();
         break;
     case CMD_HLINE:
         ck(0);
@@ -2107,7 +2113,21 @@ static void doc_draw(void)
                          sy(p->ln[li].absy + p->ln[li].h * 0.75f), RGB(128, 128, 128));
             }
         }
-        if (p->hr) {
+        if (p->hr == 2) { /* neighbouring boxed paragraphs share one box */
+            const Ln *top = &p->ln[0], *end = &p->ln[p->nln - 1];
+            float x = pl + (PG.ml + top->cx0 - 4) * zoom, w = (col_width() + 8) * zoom;
+            float y0 = sy(top->absy) - 2, y1 = sy(end->absy + end->h) + 2;
+            u32 ink = RGB(90, 90, 90);
+            int above = pi > 0 && D.p[pi - 1].hr == 2 && D.p[pi - 1].nln &&
+                        top->absy - D.p[pi - 1].ln[D.p[pi - 1].nln - 1].absy < PG.h / 2;
+            int below =
+                pi + 1 < D.n && D.p[pi + 1].hr == 2 && D.p[pi + 1].nln && D.p[pi + 1].ln[0].absy - end->absy < PG.h / 2;
+            if (above) y0 = sy(D.p[pi - 1].ln[D.p[pi - 1].nln - 1].absy + D.p[pi - 1].ln[D.p[pi - 1].nln - 1].h);
+            gfx_rect(x, y0, 1.5f, y1 - y0, ink);
+            gfx_rect(x + w, y0, 1.5f, y1 - y0, ink);
+            if (!above) gfx_rect(x, y0, w, 1.5f, ink);
+            if (!below) gfx_rect(x, y1, w + 1.5f, 1.5f, ink);
+        } else if (p->hr) {
             const Ln *last = &p->ln[p->nln - 1];
             gfx_rect(pl + (PG.ml + last->cx0) * zoom, sy(last->absy + last->h) + 2, col_width() * zoom, 2,
                      RGB(90, 90, 90));
