@@ -298,6 +298,20 @@ static struct {
 static int nextra;
 static int extra_sig[5]; /* sheet and selection they were picked with: moving elsewhere drops them */
 
+/* said, not stopped: the file keeps its protection for Excel, but nothing here enforces it */
+static void warn_locked(int r1, int c1, int r2, int c2)
+{
+    if (!SH()->protect[0]) return;
+    for (int r = r1; r <= r2 && r < MAXR; r++)
+        for (int c = c1; c <= c2 && c < MAXC; c++) {
+            const Cell *x = sheet_cell(SH(), r, c, 0);
+            if (x && (style_get(x->style).flags & S_OPEN)) continue;
+            ui_toast(r1 == r2 && c1 == c2 ? "This cell is locked on a protected sheet."
+                                          : "Some of these cells are locked on a protected sheet.");
+            return;
+        }
+}
+
 /* range 0 is the selection, the rest the extra ones */
 static void range_at(int i, int *r1, int *r2, int *c1, int *c2)
 {
@@ -2370,10 +2384,7 @@ static void start_edit(int enter_mode, const char *initial)
     edit_enter = enter_mode;
     snprintf(ebuf, sizeof ebuf, "%s", initial);
     ecur = strlen(ebuf);
-    if (SH()->protect[0]) { /* said, not stopped: the file keeps its protection for Excel */
-        const Cell *x = sheet_cell(SH(), ar, ac, 0);
-        if (!x || !(style_get(x->style).flags & S_OPEN)) ui_toast("This cell is locked on a protected sheet.");
-    }
+    warn_locked(ar, ac, ar, ac);
 }
 /* today's date, put in the cell to stay as it is */
 static void stamp_today(void)
@@ -2893,6 +2904,7 @@ static int skip_blanks; /* set while pasting so that empty copied cells leave th
 static void do_paste(void)
 {
     if (!clip.valid) return;
+    warn_locked(ar, ac, ar + clip.nr - 1, ac + clip.nc - 1);
     if (paste_as_move()) return;
     Sheet *sh = SH();
     int dr = ar - clip.r0, dc = ac - clip.c0;
@@ -3320,6 +3332,7 @@ static void delete_rc(int is_row)
 
 static void do_clear(void)
 {
+    warn_locked(rmin(), cmin(), rmax(), cmax());
     ckpt();
     Sheet *sh = SH();
     for (int i = 0; i <= nextra; i++) {
