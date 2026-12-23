@@ -134,6 +134,8 @@ enum {
     CMD_PAINTER,
     CMD_PASTEMENU,
     CMD_PASTEOP,
+    CMD_PASTELINK,
+    CMD_PASTEWIDTHS,
     CMD_PASTEFMT,
     CMD_SHEETSTEP,
     CMD_SELCOL,
@@ -3069,6 +3071,46 @@ static const char *func_names[] = {"SUM",         "AVERAGE",   "COUNT",   "MAX",
 
 
 static char csv_names[12][64]; /* the .csv files offered for importing */
+/* what follows the copied cells: formulas that read them, or only the widths of their columns */
+static void paste_from(int widths)
+{
+    const Sheet *from = NULL; /* if the sheet they were copied from is still there */
+    for (int i = 0; i < B.n; i++)
+        if (B.s[i] == clip.from) from = B.s[i];
+    if (!clip.valid || !from) {
+        ui_toast("Copy some cells first.");
+        return;
+    }
+    Sheet *sh = SH();
+    ckpt();
+    if (widths) {
+        for (int j = 0; j < clip.nc && ac + j < MAXC && clip.c0 + j < MAXC; j++)
+            sh->colw[ac + j] = from->colw[clip.c0 + j];
+        book_touch();
+        return;
+    }
+    char sheet[80] = "";
+    if (from != sh) { /* quoted, with any quote in the name doubled */
+        int n = 0;
+        sheet[n++] = '\'';
+        for (const char *s = from->name; *s && n < (int)sizeof sheet - 5; s++) {
+            if (*s == '\'') sheet[n++] = '\'';
+            sheet[n++] = *s;
+        }
+        snprintf(sheet + n, sizeof sheet - n, "'!");
+    }
+    for (int i = 0; i < clip.nr && ar + i < MAXR; i++)
+        for (int j = 0; j < clip.nc && ac + j < MAXC; j++) {
+            char ref[16], f[120];
+            ref_str(clip.r0 + i, clip.c0 + j, ref);
+            snprintf(f, sizeof f, "=%s%s", sheet, ref);
+            sheet_set_input(sh, ar + i, ac + j, f);
+        }
+    sr = ar + clip.nr - 1 < MAXR ? ar + clip.nr - 1 : MAXR - 1;
+    sc = ac + clip.nc - 1 < MAXC ? ac + clip.nc - 1 : MAXC - 1;
+    book_touch();
+}
+
 /* add, subtract, multiply or divide the copied numbers into the selected cells; a smaller copy repeats over a larger
    selection. A formula keeps being one, with the number worked onto it; text is left alone */
 static void paste_op(int op)
@@ -3447,8 +3489,14 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Transposed", CMD_TRANSPOSE, 0, 0xFFFFFFFF, 0);
         for (int i = 0; i < 4; i++)
             ui_popup_add(ops[i], CMD_PASTEOP, i, 0xFFFFFFFF, 0);
+        ui_popup_add("Link", CMD_PASTELINK, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Column widths", CMD_PASTEWIDTHS, 0, 0xFFFFFFFF, 0);
         break;
     }
+    case CMD_PASTELINK:
+    case CMD_PASTEWIDTHS:
+        paste_from(cmd == CMD_PASTEWIDTHS);
+        break;
     case CMD_PASTEOP:
         paste_op(arg);
         break;
