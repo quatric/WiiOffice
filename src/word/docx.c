@@ -319,7 +319,11 @@ typedef struct {
     long zipn;
     const char *rels; /* word/_rels/document.xml.rels */
     long ext_cx, ext_cy;
+    /* equations, which are laid out here as one line of ordinary characters */
+    int math_at[8], math_depth;
 } RS;
+
+static void math_part(RS *s, const char *el, int opening);
 
 static const char *attr(const char **a, const char *name)
 {
@@ -554,6 +558,10 @@ static void part_text(const char *xml, char *out, int cap)
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (!strncmp(el, "m:", 2)) {
+        if (s->in_body) math_part(s, el, 1);
+        return;
+    }
     if (!strcmp(el, "w:shd") && s->in_ppr && !s->in_rpr) {
         const char *f = attr(a, "w:fill");
         if (f && strlen(f) == 6 && strcmp(f, "auto")) s->shade = (u32)strtoul(f, NULL, 16) | 0x1000000;
@@ -870,9 +878,53 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
 }
 
+/* what goes in front of and behind the parts of an equation so that it still reads right on one line */
+static void math_part(RS *s, const char *el, int opening)
+{
+    if (!strcmp(el, "m:t")) {
+        if (opening) {
+            s->in_t = 1;
+        } else {
+            s->in_t = 0;
+            curfmt = s->base;
+            ed_insert_utf8(s->text.b ? (char *)s->text.b : "");
+        }
+        s->text.n = 0;
+        if (s->text.b) s->text.b[0] = 0;
+        return;
+    }
+    curfmt = s->base;
+    if (!strcmp(el, "m:d")) {
+        ed_insert_utf8(opening ? "(" : ")");
+    } else if (!strcmp(el, "m:rad")) {
+        ed_insert_utf8(opening ? "\xe2\x88\x9a" : "");
+    } else if (!strcmp(el, "m:num") || !strcmp(el, "m:den") || !strcmp(el, "m:sup") || !strcmp(el, "m:sub") ||
+               !strcmp(el, "m:e")) {
+        if (opening) {
+            if (!strcmp(el, "m:den")) ed_insert_utf8("/");
+            if (!strcmp(el, "m:sup")) ed_insert_utf8("^");
+            if (!strcmp(el, "m:sub")) ed_insert_utf8("_");
+            if (s->math_depth < 8) s->math_at[s->math_depth] = caret.i;
+            s->math_depth++;
+        } else if (s->math_depth) {
+            if (--s->math_depth >= 8 || !strcmp(el, "m:e")) return;
+            int from = s->math_at[s->math_depth], to = caret.i;
+            if (to - from < 2) return; /* one character needs no brackets */
+            ed_insert_utf8(")");
+            caret.i = anchor.i = from;
+            ed_insert_utf8("(");
+            caret.i = anchor.i = to + 2;
+        }
+    }
+}
+
 static void XMLCALL on_end(void *ud, const char *el)
 {
     RS *s = ud;
+    if (!strncmp(el, "m:", 2)) {
+        if (s->in_body) math_part(s, el, 0);
+        return;
+    }
     if (!strcmp(el, "w:body")) {
         s->in_body = 0;
         return;
@@ -941,6 +993,17 @@ static void XMLCALL on_chars(void *ud, const char *t, int n)
  * second copy goes, and the box's paragraphs follow the paragraph that held it. */
 static void lift_textboxes(char *x)
 {
+    /* a tracked move is in the file twice; where it was taken from goes */
+    for (char *a = x; (a = strstr(a, "<w:moveFrom"));) {
+        char *gt = strchr(a, '>');
+        char *b = gt ? strstr(a, "</w:moveFrom>") : NULL;
+        if ((a[11] != ' ' && a[11] != '>') || !gt || gt[-1] == '/' || !b) {
+            a += 11; /* a range mark, or the mark on a paragraph's own end */
+            continue;
+        }
+        b += 13;
+        memmove(a, b, strlen(b) + 1);
+    }
     for (char *a; (a = strstr(x, "<mc:Fallback>"));) {
         char *b = strstr(a, "</mc:Fallback>");
         if (!b) break;
