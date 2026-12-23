@@ -1872,6 +1872,7 @@ static void duplicate_sheet(void)
     to->nmerge = from->nmerge;
     memcpy(to->parea, from->parea, sizeof to->parea);
     to->nparea = from->nparea;
+    to->trow = from->trow, to->ntrows = from->ntrows;
     to->nnotes = from->nnotes;
     memcpy(to->lists, from->lists, sizeof to->lists);
     to->nlists = from->nlists;
@@ -3858,9 +3859,18 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("Set to selection", CMD_AREA, 1, 0xFFFFFFFF, 0);
         if (SH()->nparea) ui_popup_add("Clear print area", CMD_AREA, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Repeat these rows", CMD_AREA, 2, 0xFFFFFFFF, 0);
+        if (SH()->ntrows) ui_popup_add("Stop repeating rows", CMD_AREA, 3, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
         ckpt();
+        if (arg >= 2) { /* the rows at the head of every page */
+            SH()->trow = rmin();
+            SH()->ntrows = arg == 2 ? rmax() - rmin() + 1 : 0;
+            book_touch();
+            ui_toast(arg == 2 ? "These rows will head every PDF page" : "No rows are repeated now");
+            break;
+        }
         SH()->nparea = arg;
         if (arg) SH()->parea[0] = (Merge){rmin(), cmin(), rmax(), cmax()};
         book_touch();
