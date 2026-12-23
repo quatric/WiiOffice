@@ -594,7 +594,8 @@ struct DeckSnap {
     Slide **s;
     int n;
     float w, h;
-    int theme;
+    int theme, numbers, date, loop;
+    char footer[sizeof DK.footer];
 };
 
 static Slide *slide_clone(const Slide *src)
@@ -651,6 +652,10 @@ DeckSnap *deck_snap(void)
     d->w = DK.w;
     d->h = DK.h;
     d->theme = DK.theme;
+    d->numbers = DK.numbers;
+    d->date = DK.date;
+    d->loop = DK.loop;
+    memcpy(d->footer, DK.footer, sizeof d->footer);
     d->s = calloc(DK.n ? DK.n : 1, sizeof(Slide *));
     if (!d->s) {
         free(d);
@@ -678,6 +683,10 @@ void deck_snap_restore(DeckSnap *d)
     DK.w = d->w;
     DK.h = d->h;
     DK.theme = d->theme;
+    DK.numbers = d->numbers;
+    DK.date = d->date;
+    DK.loop = d->loop;
+    memcpy(DK.footer, d->footer, sizeof DK.footer);
     DK.s = calloc(d->n ? d->n : 1, sizeof(Slide *));
     if (!DK.s) {
         DK.cap = 0;

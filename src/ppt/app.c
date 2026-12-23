@@ -973,6 +973,8 @@ static void look_paste(void)
 
 static void on_osk_footer(const char *s)
 {
+    if (!strcmp(DK.footer, s)) return;
+    ckpt();
     snprintf(DK.footer, sizeof DK.footer, "%s", s);
     deck_modified = 1;
     want_thumb = 1;
@@ -2794,6 +2796,7 @@ static void do_cmd(int cmd, int arg)
         add_shape(arg);
         break;
     case CMD_LOOP:
+        ckpt();
         DK.loop = !DK.loop;
         deck_modified = 1;
         break;
@@ -2829,6 +2832,7 @@ static void do_cmd(int cmd, int arg)
         DK.date = !DK.date;
         break;
     case CMD_NUMBERS:
+        ckpt();
         DK.numbers = !DK.numbers;
         deck_modified = 1;
         break;
