@@ -152,6 +152,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+A", "Appear on click"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
+    {"Shift+F3", "Change case"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
     {"Ctrl+] / [", "Bring front, send back"},
@@ -937,6 +938,50 @@ static SPara *epara(void)
     Obj *o = &CS()->o[edit_obj];
     return &o->p[ep];
 }
+/* the letter at c as a small (0) or capital (1) one, ASCII and Latin-1; returns its length in bytes */
+static int set_case(char *c, int capital)
+{
+    u8 a = (u8)c[0], b = (u8)c[1];
+    if (a == 0xC3 && b >= 0x80 && b <= 0xBE) {
+        if (capital && b >= 0xA0 && b != 0xB7) c[1] = b - 0x20;
+        if (!capital && b <= 0x9E && b != 0x97) c[1] = b + 0x20;
+        return 2;
+    }
+    if (capital && a >= 'a' && a <= 'z') c[0] = a - 32;
+    if (!capital && a >= 'A' && a <= 'Z') c[0] = a + 32;
+    return 1;
+}
+
+/* Shift+F3: lower -> UPPER -> Title -> lower, on the line being edited or the whole selected box */
+static void change_case(void)
+{
+    Obj *o = edit_obj >= 0 ? &CS()->o[edit_obj] : SO();
+    if (!o || !o->np) return;
+    int from = edit_obj >= 0 ? ep : 0, to = edit_obj >= 0 ? ep + 1 : o->np;
+    int small = 0, big = 0;
+    for (int k = from; k < to; k++)
+        for (const char *c = o->p[k].s; *c; c++) {
+            char t[3] = {c[0], c[1], 0};
+            set_case(t, 1);
+            small += t[0] != c[0] || (c[1] && t[1] != c[1] && (u8)c[0] == 0xC3);
+            t[0] = c[0], t[1] = c[1];
+            set_case(t, 0);
+            big += t[0] != c[0] || (c[1] && t[1] != c[1] && (u8)c[0] == 0xC3);
+        }
+    if (!small && !big) return;
+    int mode = !big ? 1 : !small ? 2 : 0; /* all small -> capitals, all capitals -> Title, mixed -> small */
+    ckpt();
+    for (int k = from; k < to; k++) {
+        char *s = o->p[k].s;
+        for (int i = 0; s[i];) {
+            int first = i == 0 || s[i - 1] == ' ' || s[i - 1] == '\t' || s[i - 1] == '\n';
+            i += set_case(s + i, mode == 1 || (mode == 2 && first));
+        }
+    }
+    deck_modified = 1;
+    want_thumb = 1;
+}
+
 static void ins_str(const char *t)
 {
     SPara *p = epara();
@@ -2642,6 +2687,10 @@ static void handle_key(const input_key_event *ev)
             cell_set(t, tcell, buf);
             return;
         }
+    }
+    if (ev->code == 0x3C && (ev->mods & INPUT_MOD_SHIFT)) {
+        change_case();
+        return;
     }
     int by_word = ev->code == 0x2A || ev->code == 0x4C || ev->code == 0x50 || ev->code == 0x4F;
     if (edit_obj >= 0 && (!(ev->mods & INPUT_MOD_CTRL) || by_word)) {
