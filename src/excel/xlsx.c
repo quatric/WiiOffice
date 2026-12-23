@@ -2754,7 +2754,7 @@ static int csv_read(const u8 *d, long n, Sheet *sh, int r0, int c0)
             q = 1;
         else if (ch == sep)
             end_field = 1;
-        else if (ch == '\n' || ch == -1)
+        else if (ch == '\n' || ch == -1 || (ch == '\r' && !(i + 1 < n && d[i + 1] == '\n')))
             end_row = 1;
         else if (ch != '\r')
             buf_put(&f, &d[i], 1);

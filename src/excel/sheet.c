@@ -295,8 +295,47 @@ static int parse_number(const char *s, double *out, int *pct)
     return 1;
 }
 
+/* an amount as people write one: $5, -$2.50, 1,234.50 or ($3,000); the format to show it in, or 0 */
+static int parse_amount(const char *s, double *out)
+{
+    char digits[64];
+    int n = 0, neg = 0, open = 0, money = 0, group = -1, commas = 0, dot = 0, cents = 0;
+    while (*s == ' ')
+        s++;
+    if (*s == '(') open = 1, neg = 1, s++;
+    if (*s == '-' && !neg) neg = 1, s++;
+    if (*s == '$') money = 1, s++;
+    if (*s == '-' && !neg) neg = 1, s++;
+    for (; n < (int)sizeof digits - 1; s++) {
+        if (isdigit((unsigned char)*s)) {
+            digits[n++] = *s;
+            if (dot) cents++;
+            if (group >= 0) group++;
+        } else if (*s == ',' && !dot && n) { /* every group after the first is three long */
+            if (group >= 0 ? group != 3 : n > 3) return 0;
+            group = 0, commas = 1;
+        } else if (*s == '.' && !dot) {
+            if (group >= 0 && group != 3) return 0;
+            digits[n++] = '.', dot = 1, group = -1;
+        } else
+            break;
+    }
+    if (group >= 0 && group != 3) return 0;
+    if (open) {
+        if (*s != ')') return 0;
+        s++;
+    }
+    while (*s == ' ')
+        s++;
+    digits[n] = 0;
+    if (*s || !n || (n == 1 && dot) || !(money || commas)) return 0;
+    *out = neg ? -atof(digits) : atof(digits);
+    return money ? NF_CURRENCY : cents ? NF_THOUSANDS2 : NF_THOUSANDS;
+}
+
 void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
 {
+    int nf;
     if (!txt || !*txt) {
         Cell *x = sheet_cell(sh, r, c, 0);
         if (x) sheet_clear_cell(sh, r, c);
@@ -344,6 +383,14 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
         if (pct && !style_get(x->style).numfmt) {
             CStyle s = style_get(x->style);
             s.numfmt = NF_PERCENT0;
+            x->style = style_intern(s);
+        }
+    } else if ((nf = parse_amount(txt, &v))) {
+        x->type = V_NUM;
+        x->num = v;
+        if (!style_get(x->style).numfmt) {
+            CStyle s = style_get(x->style);
+            s.numfmt = nf;
             x->style = style_intern(s);
         }
     } else {
