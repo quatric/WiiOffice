@@ -649,6 +649,7 @@ static const HelpRow help_rows[] = {
     {"Drag the fill handle", "Copy or continue a series"},
     {"Double-click it", "Fill down beside the data"},
     {"Drag the border", "Move the cells; Ctrl copies"},
+    {"Double-click a border", "Fit a column or row"},
     {"Shift+arrows", "Select"},
     {"Home / Ctrl+Home", "Column A, cell A1"},
     {"Delete", "Clear cells"},
@@ -744,6 +745,35 @@ static void autofit_cols(int from, int to)
     }
     book_touch();
 }
+/* a row just tall enough for its largest text, wrapped cells taking as many lines as they need */
+static void autofit_row(int r)
+{
+    Sheet *sh = SH();
+    char t[600];
+    float tall = DEF_ROWH;
+    ckpt();
+    for (int c = 0; c <= sh->maxc; c++) {
+        if (!sh->cells[r][c]) continue;
+        cell_display(sh, r, c, t, sizeof t);
+        if (!t[0]) continue;
+        CStyle st = style_get(sh->cells[r][c]->style);
+        int px = st.size ? (14 * st.size + 5) / 11 : 14, lines = 1;
+        if (st.flags & S_WRAP) {
+            char line[128];
+            const char *p = t;
+            lines = 0;
+            while (*p) {
+                wrap_line(FACE(0, st.flags & S_B ? 1 : 0, 0), px, &p, sh->colw[c] - 6, line, sizeof line);
+                lines++;
+            }
+        }
+        float h = lines * (px + 2) + 4;
+        if (h > tall) tall = h;
+    }
+    sh->rowh[r] = tall > 400 ? 400 : tall;
+    book_touch();
+}
+
 static void autofit(void)
 {
     autofit_cols(cmin(), cmax());
@@ -4389,6 +4419,15 @@ static void grid_pointer(void)
                 if (y > gy0 + gh) break;
             }
             if (resize >= 0) {
+                static unsigned edge_frame;
+                static int edge_row = -1;
+                if (edge_row == resize && ui.frame - edge_frame < 25) { /* a second click fits it */
+                    edge_row = -1;
+                    autofit_row(resize);
+                    return;
+                }
+                edge_row = resize;
+                edge_frame = ui.frame;
                 drag = D_ROWH;
                 drag_idx = resize;
                 ckpt();
