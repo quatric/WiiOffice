@@ -156,7 +156,7 @@ typedef struct {
     const Rels *rels;
     const char *part;
     int nopics, skip, kind, cur;
-    int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end;
+    int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end, in_lnSpc;
     int flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
         p_has_text;
     int cx_set;
@@ -369,6 +369,13 @@ static void sl_start(void *ud, const char *el0, const char **a)
         const char *v = attr(a, "algn");
         if (s && v) s->align = !strcmp(v, "ctr") ? AL_C : !strcmp(v, "r") ? AL_R : AL_L;
         p->in_pPr = 1;
+    } else if (!strcmp(el, "lnSpc") && p->in_pPr) {
+        p->in_lnSpc = 1;
+    } else if (!strcmp(el, "spcPct") && p->in_lnSpc) {
+        SPara *s = cur_para(p);
+        const char *v = attr(a, "val");
+        int t = v ? (atoi(v) + 5000) / 10000 : 10;
+        if (s) s->spread = t > 10 && t <= 40 ? t : 0;
     } else if (!strcmp(el, "buNone") && p->in_pPr) {
         SPara *s = cur_para(p);
         if (s) s->bullet = 0;
@@ -393,6 +400,8 @@ static void sl_start(void *ud, const char *el0, const char **a)
             if (v) s->flags = (s->flags & ~F_I) | (v[0] == '1' ? F_I : 0);
             v = attr(a, "u");
             if (v) s->flags = (s->flags & ~F_U) | (strcmp(v, "none") ? F_U : 0);
+            v = attr(a, "strike");
+            if (v) s->flags = (s->flags & ~F_S) | (strcmp(v, "noStrike") ? F_S : 0);
         }
     } else if (!strcmp(el, "latin") && (p->in_rPr || p->in_end)) {
         SPara *s = cur_para(p);
@@ -452,6 +461,8 @@ static void sl_end(void *ud, const char *el0)
         p->in_ln = 0;
     else if (!strcmp(el, "txBody"))
         p->in_tx = 0;
+    else if (!strcmp(el, "lnSpc"))
+        p->in_lnSpc = 0;
     else if (!strcmp(el, "pPr"))
         p->in_pPr = 0;
     else if (!strcmp(el, "rPr"))
@@ -1021,18 +1032,22 @@ static void put_text(Buf *b, const Obj *o)
     for (int i = 0; i < o->np; i++) {
         const SPara *p = &o->p[i];
         buf_f(b, "<a:p><a:pPr algn=\"%s\"", p->align == AL_C ? "ctr" : p->align == AL_R ? "r" : "l");
+        char gap[72] = "";
+        if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
         if (p->bullet)
-            buf_s(
+            buf_f(
                 b,
-                " marL=\"342900\" indent=\"-342900\"><a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>");
+                " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",
+                gap);
         else
-            buf_s(b, " marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>");
+            buf_f(b, " marL=\"0\" indent=\"0\">%s<a:buNone/></a:pPr>", gap);
         const char *s = p->s;
         int len = strlen(s);
         char attrs[160];
         snprintf(attrs, sizeof attrs, "lang=\"en-US\" sz=\"%d\"%s%s%s dirty=\"0\"", p->size2 * 50,
                  p->flags & F_B ? " b=\"1\"" : "", p->flags & F_I ? " i=\"1\"" : "",
                  p->flags & F_U ? " u=\"sng\"" : "");
+        if (p->flags & F_S) strncat(attrs, " strike=\"sngStrike\"", sizeof attrs - 1 - strlen(attrs));
         if (!len) {
             buf_f(b, "<a:endParaRPr %s>", attrs);
             put_fill(b, p->color);

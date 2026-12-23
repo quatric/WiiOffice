@@ -481,7 +481,7 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
         float ind = p->bullet ? BULLET_IND * scale : 0, wmax = avail - ind;
         if (wmax < 10) wmax = 10;
         float asc = gfx_ascent_em(face) * pt, desc = gfx_descent_em(face) * pt;
-        float lh = (asc + desc) * 1.08f;
+        float lh = (asc + desc) * 1.08f * (p->spread ? p->spread / 10.f : 1);
         int len = p->s ? (int)strlen(p->s) : 0, start = 0;
         if (pi > 0) y += pt * 0.18f; /* space before */
         do {
@@ -854,6 +854,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             if (ch != ' ')
                 gfx_glyph(face, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
             if (p->flags & F_U) gfx_rect(pen, base + 1.5f, adv, 1, col);
+            if (p->flags & F_S) gfx_rect(pen, base - px * 0.28f, adv, 1, col);
             pen += adv;
         }
     }

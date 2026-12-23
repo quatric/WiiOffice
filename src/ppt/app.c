@@ -39,6 +39,9 @@ enum {
     CMD_BOLD,
     CMD_ITALIC,
     CMD_UL,
+    CMD_STRIKE,
+    CMD_SPACING,
+    CMD_VALIGN,
     CMD_SIZE,
     CMD_FONTMENU,
     CMD_FONT,
@@ -137,6 +140,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+H", "Hide slide"},
     {"Ctrl+Shift+A", "Appear on click"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
+    {"Ctrl+Shift+X", "Strikethrough"},
     {"Ctrl+Shift+> <", "Bigger, smaller text"},
     {"Ctrl+L / E / R", "Align text"},
     {"Ctrl+] / [", "Bring front, send back"},
@@ -1031,6 +1035,10 @@ static void f_align(SPara *p, int a)
 
 static const int sizes[] = {8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96};
 #define NSIZES ((int)(sizeof sizes / sizeof *sizes))
+static void f_spread(SPara *p, int a)
+{
+    p->spread = a;
+}
 static void toggle_flag(int f)
 {
     SPara *p = cur_para();
@@ -1172,6 +1180,22 @@ static void do_cmd(int cmd, int arg)
     case CMD_UL:
         toggle_flag(F_U);
         break;
+    case CMD_STRIKE:
+        toggle_flag(F_S);
+        break;
+    case CMD_SPACING: {
+        const SPara *cp = cur_para();
+        if (cp) apply_paras(f_spread, !cp->spread ? 12 : cp->spread < 15 ? 15 : cp->spread < 20 ? 20 : 0);
+        break;
+    }
+    case CMD_VALIGN: {
+        Obj *t = SO();
+        if (t && text_capable(t)) {
+            ckpt();
+            t->valign = (t->valign + 1) % 3;
+        }
+        break;
+    }
     case CMD_SIZE:
         bump_size(arg);
         break;
@@ -1592,12 +1616,14 @@ static void ribbon_draw(void)
         float y2 = y + 28;
         char sz[16];
         snprintf(sz, sizeof sz, "%d pt", cp ? cp->size2 / 2 : 0);
-        if (ui_btn(x, y2, 78, 24, cp ? font_names[cp->font] : "Font", 0, 10, 0, cp != NULL)) {
+        if (ui_btn(x + 100, y2, 24, 24, "ab", 0, 12, fl & F_S, cp != NULL)) do_cmd(CMD_STRIKE, 0);
+        gfx_line(x + 105, y2 + 12, x + 119, y2 + 12, C_TEXT);
+        if (ui_btn(x, y2, 54, 24, cp ? font_names[cp->font] : "Font", 0, 10, 0, cp != NULL)) {
             px_ = x;
             py_ = y2 + 24;
             do_cmd(CMD_FONTMENU, 0);
         }
-        if (ui_btn(x + 80, y2, 44, 24, cp ? sz : "-", 0, 10, 0, 0)) {
+        if (ui_btn(x + 56, y2, 42, 24, cp ? sz : "-", 0, 10, 0, 0)) {
         }
         if (ui_btn(x + 126, y, 40, 52, NULL, 0, 11, 0, cp != NULL)) {
             px_ = x + 126;
@@ -1628,7 +1654,20 @@ static void ribbon_draw(void)
             }
         }
         if (ui_btn(x, y + 28, 106, 24, "Edit Text (1)", 0, 10, 0, so && text_capable(so))) do_cmd(CMD_EDITTEXT, 0);
-        x += 108;
+        {
+            char sp[8];
+            snprintf(sp, sizeof sp, "%.1f", cp && cp->spread ? cp->spread / 10.f : 1.f);
+            int tc = so && text_capable(so);
+            if (ui_btn(x + 108, y, 46, 24,
+                       !tc                    ? "Top"
+                       : so->valign == VA_MID ? "Mid"
+                       : so->valign == VA_BOT ? "Low"
+                                              : "Top",
+                       0, 10, 0, tc))
+                do_cmd(CMD_VALIGN, 0);
+            if (ui_btn(x + 108, y + 28, 46, 24, sp, 0, 10, cp && cp->spread, cp != NULL)) do_cmd(CMD_SPACING, 0);
+        }
+        x += 156;
         ui_group_label(x0, x - x0, "Paragraph");
         ui_vsep(x, y, 62);
         x += 4;
@@ -2321,7 +2360,7 @@ static void handle_key(const input_key_event *ev)
         }
         switch (c) {
         case 'x':
-            do_cmd(CMD_CUTOBJ, 0);
+            do_cmd(shift ? CMD_STRIKE : CMD_CUTOBJ, 0);
             return;
         case 'f':
             do_cmd(CMD_FINDTEXT, 0);
