@@ -2463,6 +2463,99 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         NUMRET(r);
     }
+    if (!strncasecmp(name, "IM", 2) || IS("COMPLEX")) { /* complex numbers, written as text like 3+4i */
+        static const char *const kind[] = {"COMPLEX", "IMREAL",    "IMAGINARY", "IMABS",     "IMARGUMENT",
+                                           "IMCONJUGATE", "IMSQRT", "IMEXP",     "IMLN",      "IMSIN",
+                                           "IMCOS",   "IMSUM",     "IMPRODUCT", "IMSUB",     "IMDIV",
+                                           "IMPOWER", "IMLOG10",   "IMLOG2"};
+        int k = 0;
+        while (k < 18 && !IS(kind[k]))
+            k++;
+        if (k == 18) return 0;
+        char unit = 'i';
+        if (IS("COMPLEX")) {
+            WANT(2);
+            double re = ARG(0), im = ARG(1);
+            if (n > 2) {
+                Val s = to_scalar(a[2]);
+                if (s.t != V_STR || (strcmp(s.s, "i") && strcmp(s.s, "j"))) RET(verr("#VALUE!"));
+                unit = s.s[0];
+            }
+            complex_str(o, sizeof o, re, im, unit);
+            RET(vstr(o));
+        }
+        WANT(IS("IMSUB") || IS("IMDIV") || IS("IMPOWER") ? 2 : 1);
+        double re = 0, im = 0;
+        int first = 1;
+        int many = IS("IMSUM") || IS("IMPRODUCT"), used = many ? n : IS("IMSUB") || IS("IMDIV") ? 2 : 1;
+        for (int i = 0; i < used; i++)
+            for (int m = 0; m < (many ? size_of(a[i]) : 1); m++) {
+                Val v = a[i];
+                if (many && v.t == V_RANGE) {
+                    Rng g = rng_stack[(int)v.n];
+                    int w = g.c2 - g.c1 + 1, r = g.r1 + m / w, c = g.c1 + m % w;
+                    if (r > g.r2 || r >= MAXR || c >= MAXC) continue;
+                    v = cell_val_in(B.s[g.sheet], r, c);
+                    if (v.t == V_EMPTY) continue;
+                } else
+                    v = to_scalar(v);
+                if (v.t == V_ERR) RET(v);
+                double x = 0, y = 0;
+                if (v.t == V_NUM)
+                    x = v.n;
+                else if (v.t == V_STR && !complex_read(v.s, &x, &y, &unit))
+                    RET(verr("#NUM!"));
+                else if (v.t != V_STR && v.t != V_EMPTY)
+                    RET(verr("#VALUE!"));
+                if (first)
+                    re = x, im = y, first = 0;
+                else if (IS("IMSUM"))
+                    re += x, im += y;
+                else if (IS("IMSUB"))
+                    re -= x, im -= y;
+                else if (IS("IMPRODUCT")) {
+                    double t = re * x - im * y;
+                    im = re * y + im * x, re = t;
+                } else { /* IMDIV */
+                    double d = x * x + y * y;
+                    if (!d) RET(verr("#NUM!"));
+                    double t = (re * x + im * y) / d;
+                    im = (im * x - re * y) / d, re = t;
+                }
+            }
+        double size = hypot(re, im), angle = atan2(im, re);
+        if (IS("IMREAL")) NUMRET(re);
+        if (IS("IMAGINARY")) NUMRET(im);
+        if (IS("IMABS")) NUMRET(size);
+        if (IS("IMARGUMENT")) {
+            if (!size) RET(verr("#DIV/0!"));
+            NUMRET(angle);
+        }
+        double x = re, y = im;
+        if (IS("IMCONJUGATE"))
+            im = -y;
+        else if (IS("IMSQRT"))
+            re = sqrt(size) * cos(angle / 2), im = sqrt(size) * sin(angle / 2);
+        else if (IS("IMEXP"))
+            re = exp(x) * cos(y), im = exp(x) * sin(y);
+        else if (IS("IMSIN"))
+            re = sin(x) * cosh(y), im = cos(x) * sinh(y);
+        else if (IS("IMCOS"))
+            re = cos(x) * cosh(y), im = -sin(x) * sinh(y);
+        else if (IS("IMLN") || IS("IMLOG10") || IS("IMLOG2")) {
+            if (!size) RET(verr("#NUM!"));
+            double base = IS("IMLN") ? 1 : IS("IMLOG10") ? log(10) : log(2);
+            re = log(size) / base, im = angle / base;
+        } else if (IS("IMPOWER")) {
+            double to = ARG(1);
+            if (!size && to <= 0) RET(verr("#NUM!"));
+            double s = size ? pow(size, to) : 0;
+            re = s * cos(angle * to), im = s * sin(angle * to);
+        }
+        if (!isfinite(re) || !isfinite(im)) RET(verr("#NUM!"));
+        complex_str(o, sizeof o, re, im, unit);
+        RET(vstr(o));
+    }
 #undef IS
 #undef ARG
 #undef RET

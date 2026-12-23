@@ -1291,6 +1291,57 @@ static Val fn_text(Val v, const char *f)
     return vstr(o);
 }
 
+/* "3+4i" and its like, for the complex-number functions */
+static int complex_read(const char *s, double *re, double *im, char *unit)
+{
+    char *end;
+    size_t len = strlen(s);
+    *re = *im = 0;
+    if (!len) return 1;
+    if (strspn(s, "0123456789.+-eEij") != len) return 0; /* no spaces, hex or "inf" */
+    int has = s[len - 1] == 'i' || s[len - 1] == 'j';
+    if (!has) {
+        *re = strtod(s, &end);
+        return *end == 0;
+    }
+    *unit = s[len - 1];
+    size_t at = len - 1; /* where the imaginary part's sign is, if there is a real part too */
+    while (at > 0 && !((s[at - 1] == '+' || s[at - 1] == '-') && (at < 2 || (s[at - 2] != 'e' && s[at - 2] != 'E'))))
+        at--;
+    size_t split = at > 0 ? at - 1 : 0;
+    if (split) {
+        *re = strtod(s, &end);
+        if (end != s + split) return 0;
+    }
+    const char *p = s + split;
+    int rest = (int)(len - 1 - split);
+    if (!rest || (rest == 1 && (*p == '+' || *p == '-'))) {
+        *im = rest && *p == '-' ? -1 : 1;
+        return 1;
+    }
+    *im = strtod(p, &end);
+    return end == s + len - 1;
+}
+
+static void complex_str(char *o, int cap, double re, double im, char unit)
+{
+    double big = fabs(re) > fabs(im) ? fabs(re) : fabs(im); /* drop what rounding left behind */
+    if (fabs(re) < big * 1e-14) re = 0;
+    if (fabs(im) < big * 1e-14) im = 0;
+    char a[32], b[32] = "";
+    snprintf(a, sizeof a, "%.15g", re);
+    if (im != 1 && im != -1)
+        snprintf(b, sizeof b, "%.15g", im);
+    else if (im < 0)
+        strcpy(b, "-");
+    if (!im)
+        snprintf(o, cap, "%s", a);
+    else if (!re)
+        snprintf(o, cap, "%s%c", b, unit);
+    else
+        snprintf(o, cap, "%s%s%s%c", a, im > 0 ? "+" : "", b, unit);
+}
+
 #include "fns.inc"
 
 /* the names newer workbooks use for functions known here under their older ones */
