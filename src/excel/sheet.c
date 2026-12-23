@@ -1068,9 +1068,28 @@ static __attribute__((noinline)) Val parse_lambda_call(Parser *p, const char *fn
                                          : L_MAKE;
     Val given[4];
     int ngiven = 0;
-    for (;;) { /* what comes before the LAMBDA */
+    /* a bare SUM or MAX in the LAMBDA's place stands for one that just calls it; its text is made here */
+    static const char *const bare[] = {"SUM",     "AVERAGE", "COUNT", "COUNTA",  "MAX",     "MIN",
+                                       "PRODUCT", "MEDIAN",  "STDEV", "STDEV.S", "STDEV.P", "VAR"};
+    char made[64];
+    const char *after = NULL; /* where the formula carries on when one was */
+    for (;;) {                /* what comes before the LAMBDA */
         skip_ws(p);
         if (!strncasecmp(p->p, "LAMBDA(", 7)) break;
+        for (int i = 0; kind != L_MAP && kind != L_MAKE && !after && i < (int)(sizeof bare / sizeof *bare); i++) {
+            size_t len = strlen(bare[i]);
+            if (strncasecmp(p->p, bare[i], len)) continue;
+            const char *end = p->p + len;
+            while (*end == ' ')
+                end++;
+            if (*end != ')') continue;
+            snprintf(made, sizeof made,
+                     kind == L_BYROW || kind == L_BYCOL ? "LAMBDA(zzv,%s(zzv)))" : "LAMBDA(zza,zzv,%s(zza,zzv)))",
+                     bare[i]);
+            after = end + 1;
+            p->p = made;
+        }
+        if (after) break;
         if (ngiven >= 4) goto bad;
         given[ngiven++] = parse_cmp(p);
         if (p->err || !sep(p)) goto bad;
@@ -1160,6 +1179,7 @@ static __attribute__((noinline)) Val parse_lambda_call(Parser *p, const char *fn
         goto bad;
     }
     p->p++;
+    if (after) p->p = after;
     Val res;
     if (kind == L_REDUCE)
         res = sum;
@@ -1179,6 +1199,7 @@ bad_names:
     nlet = kept;
     let_floor = floor;
 bad:
+    if (after) p->p = after; /* not left pointing into the text made above */
     p->err = 1;
     return verr("#VALUE!");
 }
