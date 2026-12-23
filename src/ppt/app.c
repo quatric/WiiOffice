@@ -148,6 +148,8 @@ enum {
     CMD_RESHAPE,
     CMD_DIAGRAMMENU,
     CMD_DIAGRAM,
+    CMD_LINKMENU,
+    CMD_LINK,
     CMD_SHAPEMENU
 };
 
@@ -1988,6 +1990,41 @@ static void add_diagram(int kind)
     want_thumb = 1;
 }
 
+/* a click in the show on an object that goes somewhere; 1 when it did */
+static int follow_link(float mx, float my)
+{
+    if (show_over) return 0;
+    const Slide *s = DK.s[show_idx];
+    float k = fminf(gfx_w() / DK.w, gfx_h() / DK.h);
+    float x = (mx - (gfx_w() - DK.w * k) / 2) / k, y = (my - (gfx_h() - DK.h * k) / 2) / k;
+    for (int i = s->n - 1; i >= 0; i--) { /* the one on top */
+        const Obj *o = &s->o[i];
+        float x1 = fminf(o->x, o->x + o->w), y1 = fminf(o->y, o->y + o->h);
+        if (!o->link || x < x1 || x > x1 + fabsf(o->w) || y < y1 || y > y1 + fabsf(o->h)) continue;
+        int to = show_idx;
+        if (o->link == 5) {
+            showing = 0;
+            return 1;
+        }
+        if (o->link == 1)
+            show_next();
+        else {
+            if (o->link == 2)
+                for (to = show_idx - 1; to >= 0 && DK.s[to]->hidden; to--)
+                    ;
+            else if (o->link == 3)
+                for (to = 0; to < DK.n - 1 && DK.s[to]->hidden; to++)
+                    ;
+            else
+                for (to = DK.n - 1; to > 0 && DK.s[to]->hidden; to--)
+                    ;
+            if (to >= 0) show_idx = step_slide = to, show_step = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void start_show(int from_start)
 {
     showing = 1;
@@ -2736,6 +2773,7 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add("Clear formatting", CMD_CLEARFMT, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Cut object", CMD_CUTOBJ, 0, 0xFFFFFFFF, 0);
             ui_popup_add("Copy object", CMD_COPY, 0, 0xFFFFFFFF, 0);
+            if (SO()->type != OB_TABLE) ui_popup_add("On click in the show...", CMD_LINKMENU, 0, 0xFFFFFFFF, 0);
         }
         if (nclip) ui_popup_add("Paste", CMD_PASTE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Find...", CMD_FINDTEXT, 0, 0xFFFFFFFF, 0);
@@ -2743,6 +2781,22 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(autocorrect ? "AutoCorrect: on" : "AutoCorrect: off", CMD_AUTOFIX, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Replace...", CMD_REPLMENU, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Slide sorter", CMD_SORTER, 0, 0xFFFFFFFF, 0);
+        break;
+    case CMD_LINKMENU: {
+        static const char *const to[6] = {"Nothing special", "Next slide", "Previous slide",
+                                          "First slide",     "Last slide", "End the show"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 6; i++)
+            ui_popup_add(to[i], CMD_LINK, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_LINK:
+        if (o) {
+            ckpt();
+            SO()->link = arg;
+            deck_modified = 1;
+            ui_toast(arg ? "A click on it in the slide show goes there." : "Clicks on it just move on.");
+        }
         break;
     case CMD_CUTOBJ:
         if (o) {
@@ -4648,7 +4702,12 @@ static void show_input(void)
         } else
             pen_on = 0;
     }
-    if (pen_on) ui.down &= ~WPAD_BUTTON_A; /* A draws */
+    if (pen_on)
+        ui.down &= ~WPAD_BUTTON_A; /* A draws */
+    else if ((ui.click || (ui.down & WPAD_BUTTON_A)) && ui.cursor_on && follow_link(ui.mx, ui.my)) {
+        ui.down &= ~WPAD_BUTTON_A;
+        if (ui.click) ui_consume();
+    }
     if (ui.down & (WPAD_BUTTON_A | WPAD_BUTTON_RIGHT | WPAD_BUTTON_DOWN | WPAD_BUTTON_PLUS)) {
         show_next();
     }

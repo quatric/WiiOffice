@@ -61,6 +61,7 @@ typedef struct {
     long imgn;
     char imgext[8];
     char label[32];
+    u8 link; /* what a click on it does in the show: 0 nothing, 1 next, 2 back, 3 first, 4 last slide, 5 ends it */
 } Obj;
 
 typedef struct {

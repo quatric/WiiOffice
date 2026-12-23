@@ -217,6 +217,8 @@ static int font_map(const char *f)
     return 0;
 }
 
+static const char *const JUMPS[5] = {"nextslide", "previousslide", "firstslide", "lastslide", "endshow"};
+
 static void sl_start(void *ud, const char *el0, const char **a)
 {
     P *p = ud;
@@ -262,6 +264,11 @@ static void sl_start(void *ud, const char *el0, const char **a)
             if (y) *to_y = emu_pt(y);
         }
         return;
+    }
+    if (!strcmp(el, "hlinkClick") && !p->skip && p->sl && p->cur >= 0 && p->cur < p->sl->n) {
+        const char *act = attr(a, "action"), *jump = act ? strstr(act, "hlinkshowjump?jump=") : NULL;
+        for (int i = 0; jump && i < 5; i++)
+            if (!strcmp(jump + 19, JUMPS[i])) p->sl->o[p->cur].link = i + 1;
     }
     if (!strcmp(el, "cNvPr") && !p->skip && p->sl && p->cur >= 0 && p->cur < p->sl->n && !p->sl->o[p->cur].xid) {
         const char *id = attr(a, "id");
@@ -1259,6 +1266,10 @@ static void group_open(Buf *b, const Slide *s, int first)
 
 static void put_obj(Buf *b, const Obj *o, int id, int rid)
 {
+    char tail[128] = "/>"; /* how the object's name tag ends, with its click action inside if it has one */
+    if (o->link && o->link <= 5)
+        snprintf(tail, sizeof tail, "><a:hlinkClick r:id=\"\" action=\"ppaction://hlinkshowjump?jump=%s\"/></p:cNvPr>",
+                 JUMPS[o->link - 1]);
     if (o->type == OB_TABLE) {
         put_table(b, o, id);
         return;
@@ -1271,8 +1282,8 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         if (!o->img) return;
         buf_f(
             b,
-            "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>",
-            id, id);
+            "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"%s<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>",
+            id, id, tail);
         buf_f(b, "<p:blipFill><a:blip r:embed=\"rId%d\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
               rid);
         put_xfrm(b, o);
@@ -1282,8 +1293,8 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     if (o->type == OB_LINE || o->type == OB_ARROW) {
         buf_f(
             b,
-            "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"%d\" name=\"Line %d\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>",
-            id, id);
+            "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"%d\" name=\"Line %d\"%s<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>",
+            id, id, tail);
         put_xfrm(b, o);
         buf_f(b, "<a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom><a:ln w=\"%ld\">",
               (long)(o->linew * EMU));
@@ -1293,7 +1304,7 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         buf_s(b, "</a:ln></p:spPr></p:cxnSp>");
         return;
     }
-    buf_f(b, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape %d\"/>", id, id);
+    buf_f(b, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape %d\"%s", id, id, tail);
     if (o->ph) {
         const char *t = o->ph == PH_TITLE      ? "type=\"title\""
                         : o->ph == PH_SUBTITLE ? "type=\"subTitle\" idx=\"1\""
