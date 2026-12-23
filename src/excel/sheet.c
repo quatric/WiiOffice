@@ -1396,6 +1396,71 @@ static Val fn_spread(const char *name, Val *a, int n)
     return out;
 }
 
+/* LINEST and LOGEST (one x for each y: the line's slope and height, or the curve's base and factor) and MODE.MULT */
+static Val fn_stats_list(const char *name, Val *a, int n)
+{
+    int rows, cols;
+    if (n < 1) return verr("#N/A");
+    shape_of(a[0], &rows, &cols);
+    int count = rows * cols;
+    if (count > MAXR) return verr("#VALUE!");
+    if (!strcasecmp(name, "MODE.MULT")) {
+        static double seen[MAXR], modes[MAXR];
+        static int times[MAXR];
+        int kinds = 0, most = 1, found = 0;
+        for (int k = 0; k < count; k++) {
+            Val v = a[0];
+            if (v.t == V_RANGE) {
+                Rng g = rng_stack[(int)v.n];
+                v = at_of(&g, k / cols, k % cols);
+            }
+            if (v.t != V_NUM) continue;
+            int at = 0;
+            while (at < kinds && seen[at] != v.n)
+                at++;
+            if (at == kinds) seen[kinds] = v.n, times[kinds++] = 0;
+            if (++times[at] > most) most = times[at];
+        }
+        for (int k = 0; most > 1 && k < kinds; k++)
+            if (times[k] == most) modes[found++] = seen[k];
+        if (!found) return verr("#N/A");
+        if (!list_fits(found, 1)) return verr("#VALUE!");
+        for (int k = 0; k < found; k++)
+            list_put(k, 0, modes[k], NULL);
+        return list_done(found, 1);
+    }
+    int curve = !strcasecmp(name, "LOGEST"), xr = 0, xc = 0;
+    if (n > 1 && a[1].t != V_EMPTY) {
+        shape_of(a[1], &xr, &xc);
+        if (xr * xc != count) return verr("#VALUE!"); /* one x variable only */
+    }
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (int k = 0; k < count; k++) {
+        Val y = a[0], x = vnum(k + 1);
+        if (y.t == V_RANGE) {
+            Rng g = rng_stack[(int)y.n];
+            y = at_of(&g, k / cols, k % cols);
+        }
+        if (xr) {
+            x = a[1];
+            if (x.t == V_RANGE) {
+                Rng g = rng_stack[(int)x.n];
+                x = at_of(&g, k / xc, k % xc);
+            }
+        }
+        if (y.t != V_NUM || x.t != V_NUM || (curve && y.n <= 0)) return verr(curve ? "#NUM!" : "#VALUE!");
+        double v = curve ? log(y.n) : y.n;
+        sx += x.n, sy += v, sxx += x.n * x.n, sxy += x.n * v;
+    }
+    double spread = count * sxx - sx * sx;
+    if (count < 2 || !spread) return verr("#DIV/0!");
+    double slope = (count * sxy - sx * sy) / spread, height = (sy - slope * sx) / count;
+    if (!list_fits(1, 2)) return verr("#VALUE!");
+    list_put(0, 0, curve ? exp(slope) : slope, NULL);
+    list_put(0, 1, curve ? exp(height) : height, NULL);
+    return list_done(1, 2);
+}
+
 /* TRANSPOSE, MMULT, MINVERSE, MUNIT and SEQUENCE: functions whose answer is a list for another to read */
 static Val fn_matrix(const char *name, Val *a, int n)
 {
@@ -2212,6 +2277,8 @@ static Val call_fn(const char *name, Val *a, int n)
     if (!strcasecmp(name, "TOCOL") || !strcasecmp(name, "TOROW") || !strcasecmp(name, "TEXTSPLIT") ||
         !strcasecmp(name, "SORTBY") || !strcasecmp(name, "FREQUENCY"))
         return fn_spread(name, a, n);
+    if (!strcasecmp(name, "LINEST") || !strcasecmp(name, "LOGEST") || !strcasecmp(name, "MODE.MULT"))
+        return fn_stats_list(name, a, n);
     if (!strcasecmp(name, "SUMPRODUCT")) { /* any number of ranges or lists of one shape; words count as 0 */
         NEED(1);
         int rows = 1, cols = 1;

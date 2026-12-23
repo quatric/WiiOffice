@@ -1533,7 +1533,8 @@ static void write_formula(Buf *b, const char *f)
                                         "TOCOL",
                                         "TOROW",
                                         "TEXTSPLIT",
-                                        "SORTBY"};
+                                        "SORTBY",
+                                        "MODE.MULT"};
     char quote = 0;
     const char *done = f;
     for (const char *p = f; *p; p++) {
