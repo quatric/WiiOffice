@@ -1288,9 +1288,12 @@ static void do_cmd(int cmd, int arg)
             } else if (arg == 1) {
                 w = 595;
                 h = 842;
-            } else {
+            } else if (arg == 2) {
                 w = 612;
                 h = 1008;
+            } else {
+                w = 420;
+                h = 595;
             }
             if (land)
                 ed_set_page(h, w);
@@ -1681,9 +1684,11 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 6;
         x0 = x;
-        static const char *sn2[3] = {"Letter", "A4", "Legal"};
-        int ps = fabsf(fminf(PG.w, PG.h) - 612) < 2 ? (fmaxf(PG.w, PG.h) > 900 ? 2 : 0) : 1;
-        for (int i = 0; i < 3; i++)
+        static const char *sn2[4] = {"Letter", "A4", "Legal", "A5"};
+        int ps = fabsf(fminf(PG.w, PG.h) - 420) < 2   ? 3
+                 : fabsf(fminf(PG.w, PG.h) - 612) < 2 ? (fmaxf(PG.w, PG.h) > 900 ? 2 : 0)
+                                                      : 1;
+        for (int i = 0; i < 4; i++)
             if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, sn2[i], 0, 11, ps == i, 1)) do_cmd(CMD_PAGESIZE, i);
         x += 144;
         group_label(x0, x - x0, "Page Size");
