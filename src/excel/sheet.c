@@ -2255,6 +2255,7 @@ static Val fn_text(Val v, const char *f)
     }
     int nf = NF_GENERAL;
     if (date_mask(f)) {
+        if (!(v.n >= 0 && v.n < 2958466)) return verr("#VALUE!"); /* no calendar goes there */
         date_text(v.n, f, o, sizeof o);
         return vstr(o);
     }
