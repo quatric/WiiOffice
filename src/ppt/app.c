@@ -1920,12 +1920,12 @@ static void add_diagram(int kind)
     edit_obj = -1;
     Slide *s = CS();
     float x = DK.w * 0.08f, y = DK.h * 0.3f, w = DK.w * 0.84f, h = DK.h * 0.55f;
-    static char own[6][48];
-    const char *label[6];
-    int n = 0;
+    static char own[9][48];
+    const char *label[9];
+    int n = 0, most = kind == 3 ? 4 : 8;
     if (sel >= 0 && sel < s->n && s->o[sel].type == OB_TEXT) {
         char *t = obj_get_text(&s->o[sel]);
-        for (char *at = t; at && *at && n < (kind == 3 ? 4 : 5);) {
+        for (char *at = t; at && *at && n <= most;) {
             char *end = strchr(at, '\n');
             int len = end ? (int)(end - at) : (int)strlen(at);
             if (len > 47) len = 47;
@@ -1935,6 +1935,10 @@ static void add_diagram(int kind)
             at = end ? end + 1 : NULL;
         }
         free(t);
+    }
+    if (n > most) { /* leaving lines out would lose them */
+        ui_toast(kind == 3 ? "A matrix takes four lines." : "A diagram takes eight lines.");
+        return;
     }
     if (n >= 2)
         slide_del_obj(s, sel);
