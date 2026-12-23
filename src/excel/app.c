@@ -21,6 +21,7 @@
 #include <strings.h>
 #include "image.h"
 #include "sheet.h"
+#include "spell.h"
 #include "xlsx.h"
 #include "pdf.h"
 #include "utf8step.h"
@@ -80,6 +81,9 @@ enum {
     CMD_SAVE,
     CMD_PDF,
     CMD_CALC,
+    CMD_SPELL,
+    CMD_SPELLPICK,
+    CMD_SPELLSKIP,
     CMD_SAVEAS,
     CMD_NEW,
     CMD_OPEN,
@@ -800,6 +804,7 @@ static const HelpRow help_rows[] = {
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
     {"Shift+F3", "Insert a function"},
+    {"F7", "Spelling"},
     {"F9", "Recalculate"},
     {"Ctrl+Backspace", "Show the active cell"},
     {"Ctrl+F3", "Named ranges"},
@@ -1042,6 +1047,63 @@ static void find_next(void)
             }
     }
     ui_toast("No matches found.");
+}
+
+/* the word being offered a correction: the cell it is in, where, and what could go there */
+static struct {
+    int r, c, start, end;
+    char word[SPELL_LEN], with[6][SPELL_LEN];
+} spelling;
+
+/* on to the next word of the sheet's text the list doesn't have, from byte `from` of a cell and round to it again */
+static void spell_from(int r, int c, int from)
+{
+    Sheet *sh = SH();
+    sheet_extent(sh);
+    int rows = sh->maxr + 1, cols = sh->maxc + 1;
+    if (rows < 1 || cols < 1) {
+        ui_toast("No spelling mistakes found.");
+        return;
+    }
+    if (r >= rows || c >= cols) r = c = from = 0;
+    for (int k = 0, at = r * cols + c; k <= rows * cols; k++, at = (at + 1) % (rows * cols)) {
+        const Cell *x = sheet_cell(sh, at / cols, at % cols, 0);
+        if (!x || x->isf || x->type != V_STR || !x->text ||
+            !spell_next(x->text, k ? 0 : from, &spelling.start, &spelling.end, spelling.word))
+            continue;
+        spelling.r = ar = sr = at / cols;
+        spelling.c = ac = sc = at % cols;
+        want_visible = 1;
+        static char msg[96];
+        int n = spell_suggest(spelling.word, spelling.with, 6);
+        snprintf(msg, sizeof msg, "Not in the word list: %s%s", spelling.word, n ? "" : " (no suggestions)");
+        ui_toast(msg);
+        ui_popup_open(gfx_w() - 220, 130);
+        for (int q = 0; q < n; q++)
+            ui_popup_add(spelling.with[q], CMD_SPELLPICK, q, 0xFFFFFFFF, 0);
+        ui_popup_add("Ignore All", CMD_SPELLSKIP, 0, 0xFFFFFFFF, 0);
+        return;
+    }
+    ui_toast("No spelling mistakes found.");
+}
+
+static void spell_pick(int which)
+{
+    Cell *x = sheet_cell(SH(), spelling.r, spelling.c, 0);
+    if (!x || x->isf || !x->text) return;
+    int len = (int)strlen(x->text), add = (int)strlen(spelling.with[which]);
+    if (spelling.end > len) return;
+    char *d = malloc(len + add + 1);
+    if (!d) return;
+    ckpt();
+    x = sheet_cell(SH(), spelling.r, spelling.c, 0);
+    memcpy(d, x->text, spelling.start);
+    memcpy(d + spelling.start, spelling.with[which], add);
+    strcpy(d + spelling.start + add, x->text + spelling.end);
+    free(x->text);
+    x->text = d;
+    book_touch();
+    spell_from(spelling.r, spelling.c, spelling.start + add);
 }
 
 static void on_osk_find(const char *s)
@@ -3909,6 +3971,19 @@ static void do_cmd(int cmd, int arg)
         ui_osk("File name (.xlsx or .csv)", path[0] ? ui_base(path) : "Book1.xlsx", OSK_FLAG_REQUIRE_TEXT, 80,
                on_osk_name);
         break;
+    case CMD_SPELL:
+        if (!spell_load())
+            ui_toast("words.txt is missing from the app's folder.");
+        else
+            spell_from(ar, ac, 0);
+        break;
+    case CMD_SPELLPICK:
+        if (arg >= 0 && arg < 6) spell_pick(arg);
+        break;
+    case CMD_SPELLSKIP:
+        spell_ignore(spelling.word);
+        spell_from(spelling.r, spelling.c, spelling.end);
+        break;
     case CMD_CALC: /* works everything out again, for RAND, TODAY and NOW */
         sheet_gen++;
         ui_toast("Recalculated.");
@@ -5298,6 +5373,12 @@ static void ribbon_draw(void)
         }
         x += 104;
         ui_group_label(x0, x - x0, "Window");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 60, 52, "Spelling", 0, 11, 0, 1)) do_cmd(CMD_SPELL, 0);
+        x += 64;
+        ui_group_label(x0, x - x0, "Proofing");
     }
 }
 
@@ -7385,6 +7466,9 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x3E:
         do_cmd(CMD_GOTO, 0);
+        return;
+    case 0x40: /* F7, as in Office */
+        do_cmd(CMD_SPELL, 0);
         return;
     case 0x42: /* F9: work everything out again, for RAND, TODAY and NOW */
         do_cmd(CMD_CALC, 0);
