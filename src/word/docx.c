@@ -718,9 +718,23 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->in_t = 1;
             s->text.n = 0;
             if (s->text.b) s->text.b[0] = 0;
-        } else if (!strcmp(el, "w:tab")) {
+        } else if (!strcmp(el, "w:tab") || !strcmp(el, "w:ptab")) {
             curfmt = s->rf;
             ed_insert_cp('\t');
+        } else if (!strcmp(el, "w:noBreakHyphen")) {
+            curfmt = s->rf;
+            ed_insert_cp('-');
+        } else if (!strcmp(el, "w:cr")) {
+            curfmt = s->rf;
+            ed_insert_cp('\n');
+        } else if (!strcmp(el, "w:sym")) { /* a character named by number, from a symbol font */
+            const char *code = attr(a, "w:char");
+            unsigned long c = code ? strtoul(code, NULL, 16) : 0;
+            curfmt = s->rf;
+            if (c >= 0xF000 && c <= 0xF0FF) /* private to that font: a bullet stands for it */
+                ed_insert_cp(0x2022);
+            else if (c >= 32 && c < 0x10000)
+                ed_insert_cp((u32)c);
         } else if (!strcmp(el, "w:br")) {
             const char *t = attr(a, "w:type");
             curfmt = s->rf;
