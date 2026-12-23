@@ -369,6 +369,29 @@ static void st_end(void *ud, const char *el)
     }
 }
 
+/* day and month alone, as in "m/d" or "d-m": no digit places, outside quotes and brackets */
+static int is_short_date(const char *c)
+{
+    int quote = 0, bracket = 0, day = 0;
+    for (; *c; c++) {
+        if (*c == '"')
+            quote = !quote;
+        else if (quote)
+            continue;
+        else if (*c == '\\' && c[1])
+            c++;
+        else if (*c == '[')
+            bracket = 1;
+        else if (*c == ']')
+            bracket = 0;
+        else if (!bracket) {
+            if (*c == '0' || *c == '#' || *c == '?' || *c == '@') return 0;
+            day |= *c == 'd' || *c == 'D';
+        }
+    }
+    return day;
+}
+
 static int map_numfmt(Styles *s, int id)
 {
     switch (id) {
@@ -430,6 +453,7 @@ static int map_numfmt(Styles *s, int id)
             if (strstr(c, "#,##0")) return NF_THOUSANDS;
             if (strstr(c, "0.00")) return NF_2DEC;
             if (!strcmp(c, "0")) return NF_INT;
+            if (is_short_date(c)) return NF_DATE;
         }
     return NF_GENERAL;
 }
