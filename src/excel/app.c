@@ -2327,7 +2327,7 @@ static void grow_text(int dir)
 static void st_align(CStyle *s, int a)
 {
     s->align = a;
-    if (a == AL_CENTER) s->indent = 0;
+    if (a == AL_CENTER || a == AL_ACROSS) s->indent = 0;
 }
 static void st_indent(CStyle *s, int by)
 {
@@ -3700,6 +3700,9 @@ static void do_cmd(int cmd, int arg)
             ui_popup_add(struck ? "Strikethrough: on" : "Strikethrough: off", CMD_STRIKE, 0, 0xFFFFFFFF, 0);
             int twice = style_get(q ? q->style : 0).flags & S_DBLU;
             ui_popup_add(twice ? "Double underline: on" : "Double underline: off", CMD_DBLUNDER, 0, 0xFFFFFFFF, 0);
+            int over = style_get(q ? q->style : 0).align == AL_ACROSS;
+            ui_popup_add(over ? "Center across: on" : "Center across selection", CMD_ALIGN, over ? 0 : AL_ACROSS,
+                         0xFFFFFFFF, 0);
         }
         ui_popup_add("Table, blue", CMD_ASTABLE, 0, 0x2F5496, 0);
         ui_popup_add("Table, green", CMD_ASTABLE, 1, 0x217346, 0);
@@ -4926,7 +4929,16 @@ static void draw_grid(void)
                         cx = x + w - 3 - tw - in;
                     else if (al == AL_CENTER)
                         cx = x + (w - tw) / 2;
-                    else if (!(st.flags & (S_WRAP | S_SHRINK))) {
+                    else if (al == AL_ACROSS) { /* over this cell and the empty ones set the same way after it */
+                        for (int cc = c + 1; cc <= lastc; cc++) {
+                            const Cell *next = sh->cells[r][cc];
+                            if (!next || next->isf || next->type != V_EMPTY ||
+                                style_get(next->style).align != AL_ACROSS)
+                                break;
+                            clipw += cw(cc);
+                        }
+                        cx = x + (clipw - tw) / 2;
+                    } else if (!(st.flags & (S_WRAP | S_SHRINK))) {
                         int cc = c + 1;
                         while (tw + in > clipw - 6 && cc <= lastc && !sh->cells[r][cc]) {
                             clipw += cw(cc);
@@ -4980,9 +4992,9 @@ static void draw_grid(void)
         const int spx = cell_px(&st, fpx);
         int face = FACE(0, st.flags & S_B, st.flags & S_I);
         float tw = gfx_text_w(face, spx, t);
-        float tx = st.align == AL_CENTER  ? mx0 + (mw - tw) / 2
-                   : st.align == AL_RIGHT ? mx0 + mw - 3 - tw - st.indent * 9.0f
-                                          : mx0 + 3 + st.indent * 9.0f;
+        float tx = st.align == AL_CENTER || st.align == AL_ACROSS ? mx0 + (mw - tw) / 2
+                   : st.align == AL_RIGHT                         ? mx0 + mw - 3 - tw - st.indent * 9.0f
+                                                                  : mx0 + 3 + st.indent * 9.0f;
         gfx_clip(fmaxf(mx0, gx0), my0, fminf(mw, gx0 + gw - mx0), mh);
         gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f,
                  st.color ? (st.color << 8) | 255 : RGB(0, 0, 0));

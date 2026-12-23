@@ -338,10 +338,11 @@ static void st_start(void *ud, const char *el, const char **a)
         XXf *x = &s->xf[s->nxf];
         const char *h = attr(a, "horizontal"), *w = attr(a, "wrapText");
         if (h)
-            x->align = !strcmp(h, "left")     ? AL_LEFT
-                       : !strcmp(h, "center") ? AL_CENTER
-                       : !strcmp(h, "right")  ? AL_RIGHT
-                                              : 0;
+            x->align = !strcmp(h, "left")               ? AL_LEFT
+                       : !strcmp(h, "center")           ? AL_CENTER
+                       : !strcmp(h, "centerContinuous") ? AL_ACROSS
+                       : !strcmp(h, "right")            ? AL_RIGHT
+                                                        : 0;
         if (w && (!strcmp(w, "1") || !strcmp(w, "true"))) x->wrap = 1;
         const char *vt = attr(a, "vertical");
         const char *sf = attr(a, "shrinkToFit");
@@ -1513,7 +1514,7 @@ int xlsx_save(const char *path)
     buf_f(&stx, "<cellXfs count=\"%d\">", nst);
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);
-        static const char *al[4] = {"", "left", "center", "right"};
+        static const char *al[5] = {"", "left", "center", "right", "centerContinuous"};
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
@@ -1521,7 +1522,7 @@ int xlsx_save(const char *path)
         if (s.align || s.valign || s.indent || (s.flags & (S_WRAP | S_SHRINK))) {
             buf_s(&stx, "<alignment");
             if (s.align || s.indent) /* an indent has to say which side it is from */
-                buf_f(&stx, " horizontal=\"%s\"", al[s.align ? s.align & 3 : AL_LEFT]);
+                buf_f(&stx, " horizontal=\"%s\"", al[s.align ? s.align : AL_LEFT]);
             if (s.indent) buf_f(&stx, " indent=\"%d\"", s.indent);
             if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
             if (s.flags & S_SHRINK) buf_s(&stx, " shrinkToFit=\"1\"");

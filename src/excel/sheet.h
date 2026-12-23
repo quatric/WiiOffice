@@ -8,7 +8,13 @@
 #define DEF_COLW  64.f
 #define DEF_ROWH  20.f
 
-enum { AL_GENERAL, AL_LEFT, AL_CENTER, AL_RIGHT };
+enum {
+    AL_GENERAL,
+    AL_LEFT,
+    AL_CENTER,
+    AL_RIGHT,
+    AL_ACROSS
+}; /* across: centred over the empty cells to its right too */
 enum {
     NF_GENERAL,
     NF_2DEC,
