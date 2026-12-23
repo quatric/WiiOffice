@@ -70,6 +70,7 @@ enum {
     CMD_SHAPE,
     CMD_THEME,
     CMD_SLIDESIZE,
+    CMD_LOOP,
     CMD_BGMENU,
     CMD_BG,
     CMD_NUMBERS,
@@ -626,6 +627,9 @@ static void show_next(void)
     int i = show_idx + 1;
     while (i < DK.n && DK.s[i]->hidden)
         i++;
+    if (i >= DK.n && DK.loop)
+        for (i = 0; i < DK.n && DK.s[i]->hidden; i++)
+            ;
     if (i >= DK.n) {
         show_over = 1;
         return;
@@ -1827,6 +1831,10 @@ static void do_cmd(int cmd, int arg)
     case CMD_SHAPE:
         add_shape(arg);
         break;
+    case CMD_LOOP:
+        DK.loop = !DK.loop;
+        deck_modified = 1;
+        break;
     case CMD_SLIDESIZE: { /* 960 wide is 16:9, 720 is 4:3; boxes keep their place across the slide, text its size */
         float wide = arg ? 720 : 960;
         if (fabsf(DK.w - wide) < 1 && fabsf(DK.h - 540) < 1) break;
@@ -2420,6 +2428,8 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 90, 52, "From Beginning", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 1);
         if (ui_btn(x + 92, y, 90, 52, "From Current", 0, 11, 0, 1)) do_cmd(CMD_SHOW, 0);
         x += 186;
+        if (ui_btn(x, y, 56, 52, "Loop", 0, 11, DK.loop, 1)) do_cmd(CMD_LOOP, 0);
+        x += 60;
         ui_group_label(x0, x - x0, "Start Slide Show");
         ui_vsep(x, y, 62);
         x += 6;

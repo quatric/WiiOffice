@@ -881,7 +881,15 @@ int pptx_load(const char *path)
     }
 
     deck_reset(); /* leaves one starter slide at index 0, removed once real slides are loaded */
-    {             /* a theme of ours is recognised by its name */
+    {
+        long pn;
+        u8 *props = zip_extract(z, zn, "ppt/presProps.xml", &pn);
+        const char *sp = props ? strstr((char *)props, "showPr ") : NULL;
+        const char *lp = sp ? strstr(sp, "loop=\"") : NULL;
+        DK.loop = lp && lp < strchr(sp, '>') && (lp[6] == '1' || lp[6] == 't');
+        free(props);
+    }
+    { /* a theme of ours is recognised by its name */
         long tn = 0;
         u8 *th = zip_extract(z, zn, "ppt/theme/theme1.xml", &tn);
         const char *at = th ? strstr((const char *)th, "<a:theme ") : NULL;
@@ -1390,6 +1398,9 @@ int pptx_save(const char *path)
             &b,
             "<Override PartName=\"/ppt/notesMasters/notesMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml\"/>"
             "<Override PartName=\"/ppt/theme/theme2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>");
+    if (DK.loop)
+        buf_s(&b, "<Override PartName=\"/ppt/presProps.xml\" "
+                  "ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presProps+xml\"/>");
     buf_s(&b, "</Types>");
     FLUSH("[Content_Types].xml");
     buf_s(
@@ -1422,8 +1433,18 @@ int pptx_save(const char *path)
             &b,
             "<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"notesMasters/notesMaster1.xml\"/>",
             DK.n + 3);
+    if (DK.loop)
+        buf_f(&b,
+              "<Relationship Id=\"rId%d\" "
+              "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/presProps\" "
+              "Target=\"presProps.xml\"/>",
+              DK.n + 4);
     buf_s(&b, "</Relationships>");
     FLUSH("ppt/_rels/presentation.xml.rels");
+    if (DK.loop) {
+        buf_f(&b, XMLHDR "<p:presentationPr %s><p:showPr loop=\"1\"><p:present/></p:showPr></p:presentationPr>", NS);
+        FLUSH("ppt/presProps.xml");
+    }
     if (nnotes) {
         put_theme(&b);
         FLUSH("ppt/theme/theme2.xml");

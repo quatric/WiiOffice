@@ -80,6 +80,7 @@ typedef struct {
     int theme;
     int numbers; /* slide numbers in the corner */
     int date;    /* today's date along the foot */
+    int loop;    /* the show starts again after the last slide, until Esc */
     char footer[80];
 } Deck;
 extern Deck DK;
