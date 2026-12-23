@@ -625,6 +625,8 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *grid = attr(a, "gridLines");
         x->sh->grid_print = grid && (grid[0] == '1' || grid[0] == 't');
     } else if (!strcmp(l, "pageSetup")) {
+        const char *notes = attr(a, "cellComments");
+        x->sh->note_print = notes && !strcmp(notes, "atEnd");
         const char *way = attr(a, "orientation");
         x->sh->turned = !way ? 0 : !strcmp(way, "portrait") ? 1 : !strcmp(way, "landscape") ? 2 : 0;
     } else if (!strcmp(l, "pageSetUpPr")) {
@@ -2126,8 +2128,9 @@ int xlsx_save(const char *path)
         if (sh->grid_print) buf_s(&sx, "<printOptions gridLines=\"1\"/>");
         buf_s(&sx,
               "<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>");
-        if (sh->turned || sh->fit) {
+        if (sh->turned || sh->fit || sh->note_print) {
             buf_s(&sx, "<pageSetup");
+            if (sh->note_print) buf_s(&sx, " cellComments=\"atEnd\"");
             if (sh->turned) buf_f(&sx, " orientation=\"%s\"", sh->turned == 1 ? "portrait" : "landscape");
             if (sh->fit) buf_s(&sx, " fitToWidth=\"1\" fitToHeight=\"0\"");
             buf_s(&sx, "/>");

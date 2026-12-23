@@ -1978,6 +1978,7 @@ static void duplicate_sheet(void)
     to->trow = from->trow, to->ntrows = from->ntrows;
     to->tcol = from->tcol, to->ntcols = from->ntcols;
     to->turned = from->turned, to->fit = from->fit, to->grid_print = from->grid_print;
+    to->note_print = from->note_print;
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
     to->nlinks = from->nlinks;
@@ -3976,9 +3977,16 @@ static void do_cmd(int cmd, int arg)
                      CMD_AREA, 4, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->fit ? "All columns on a page: on" : "All columns on a page", CMD_AREA, 5, 0xFFFFFFFF, 0);
         ui_popup_add(SH()->grid_print ? "Print gridlines: on" : "Print gridlines", CMD_AREA, 8, 0xFFFFFFFF, 0);
+        ui_popup_add(SH()->note_print ? "Print comments: on" : "Print comments", CMD_AREA, 9, 0xFFFFFFFF, 0);
         break;
     case CMD_AREA:
         ckpt();
+        if (arg == 9) {
+            SH()->note_print = !SH()->note_print;
+            book_touch();
+            ui_toast(SH()->note_print ? "PDF pages will end with the comments" : "Comments will not be printed");
+            break;
+        }
         if (arg == 8) {
             SH()->grid_print = !SH()->grid_print;
             book_touch();

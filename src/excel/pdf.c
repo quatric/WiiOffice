@@ -20,6 +20,7 @@ typedef struct {
     int ncols, nrows;            /* pages across and down */
     int col0[ACROSS], row0[512]; /* where each starts */
     int lastc, lastr;
+    float paper_w, paper_h;
     float scale;                                           /* below 1 when shrunk to take every column */
     float tw;                                              /* the width the repeated columns take */
     float th;                                              /* how tall the repeated rows are, 0 for none */
@@ -248,9 +249,62 @@ static void row_out(PdfOut *o, const Job *j, int r, int r0, int r1, int from, in
         if (col_pt(sh, c)) put_cell(o, sh, r, c, x, y, r0, r1, from, upto);
 }
 
+/* The comments, listed by cell on pages after the cells. Draws those on page `want` when there is
+ * somewhere to draw them, and gives how many pages the list takes. */
+static int note_pages(const Job *j, PdfOut *o, int want)
+{
+    const Sheet *sh = j->sh;
+    const float pt = 10, step = 14, wide = j->paper_w - 2 * EDGE, deep = j->paper_h - EDGE;
+    float y = EDGE;
+    int page = 0, before = -1;
+    for (int n = 0; sh->note_print && n < sh->nnotes; n++) {
+        const Note *q = NULL; /* the next one, reading along the rows */
+        for (int i = 0; i < sh->nnotes; i++) {
+            const Note *m = &sh->notes[i];
+            int at = m->r * MAXC + m->c;
+            if (at > before && (!q || at < q->r * MAXC + q->c)) q = m;
+        }
+        if (!q) break;
+        before = q->r * MAXC + q->c;
+        char col[8], text[sizeof q->text + 24];
+        col_name(q->c, col);
+        snprintf(text, sizeof text, "%s%d: %s", col, q->r + 1, q->text);
+        for (const char *s = text; *s;) {
+            int len = 0, space = 0;
+            float used = 0;
+            while (s[len] && s[len] != '\n' && len < 240) {
+                int one = 1;
+                while ((s[len + one] & 0xC0) == 0x80)
+                    one++;
+                used += text_wide(s + len, one, FACE(0, 0, 0), pt);
+                if (used > wide && len) {
+                    if (space) len = space; /* leave the word for the next line */
+                    break;
+                }
+                len += one;
+                if (s[len - 1] == ' ') space = len;
+            }
+            char line[256];
+            memcpy(line, s, len);
+            line[len] = 0;
+            s += len;
+            if (*s == '\n') s++;
+            if (y + step > deep) page++, y = EDGE;
+            y += step;
+            if (o && page == want) pdfw_label(o, line, pt, EDGE, y, 0, 0, 0);
+        }
+        y += step / 2;
+    }
+    return before < 0 ? 0 : page + 1;
+}
+
 static void draw_page(PdfOut *o, int k, void *ud)
 {
     const Job *j = ud;
+    if (k >= j->nused) {
+        note_pages(j, o, k - j->nused);
+        return;
+    }
     Sheet *sh = j->sh;
     int across = j->used[k] / j->nrows, down = j->used[k] % j->nrows;
     int c1 = across + 1 < j->ncols ? j->col0[across + 1] - 1 : j->lastc;
@@ -362,7 +416,8 @@ int sheet_pdf_save(Sheet *sh, const char *path, void (*chart)(PdfOut *, Chart *,
     if (!j.nused) j.used[j.nused++] = 0; /* an empty sheet still makes a page */
     for (int k = 0; k < sh->nrule; k++)
         rule_look(sh, &sh->rules[k], &seen_by[k]);
-    int ok = pdfw_save(path, j.nused, paper_w, paper_h, draw_page, &j, pics, npics);
+    j.paper_w = paper_w, j.paper_h = paper_h;
+    int ok = pdfw_save(path, j.nused + note_pages(&j, NULL, 0), paper_w, paper_h, draw_page, &j, pics, npics);
     for (int k = 0; k < sh->nrule; k++)
         rule_done(&seen_by[k]);
     return ok;
