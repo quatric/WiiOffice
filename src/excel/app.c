@@ -3373,6 +3373,13 @@ static void do_cmd(int cmd, int arg)
         if (n > 0) {
             ckpt();
             sheet_subtotal(SH(), r1, c1, r2, c2, 1);
+            for (int r = r1; r <= SH()->maxr; r++) { /* the bold labels should show in full */
+                char t[128];
+                if (!SH()->cells[r][c1] || cw(c1) <= 0) continue;
+                cell_display(SH(), r, c1, t, sizeof t);
+                float w = gfx_text_w(FACE(0, 1, 0), 14, t) + 10;
+                if (w > SH()->colw[c1]) SH()->colw[c1] = w > 400 ? 400 : w;
+            }
             book_touch();
             snprintf(msg, sizeof msg, "Added subtotals for %d group%s.", n, n == 1 ? "" : "s");
         } else
