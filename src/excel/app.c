@@ -5862,6 +5862,11 @@ static void status_draw(void)
     char t[160];
     gfx_text(0, 11, editing ? (edit_enter ? "Enter" : "Edit") : "Ready", 8, y + 14, C_WHITE);
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
+    const Link *to = link_at(ar, ac);
+    if (to && r1 == r2 && c1 == c2 && !nextra) { /* where the current cell's link goes */
+        snprintf(t, sizeof t, "%.56s", to->url);
+        gfx_text(0, 11, t, 60, y + 14, C_WHITE);
+    }
     if (r1 != r2 || c1 != c2 || nextra) {
         double sum = 0, lo = 0, hi = 0;
         int n = 0, filled = 0; /* numbers, and cells with anything in them */
