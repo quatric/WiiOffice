@@ -313,7 +313,7 @@ static const struct {
     int theme;
     const char *title, *sub;
     const char *slides[3][2];
-} templates[4] = {
+} templates[6] = {
     {"Blank presentation", 0, NULL, NULL, {{NULL, NULL}}},
     {"Project pitch",
      2,
@@ -336,6 +336,20 @@ static const struct {
      {{"Question 1", "A.  First answer\nB.  Second answer\nC.  Third answer"},
       {"Question 2", "A.  First answer\nB.  Second answer\nC.  Third answer"},
       {"Answers", "1.  \n2.  "}}},
+    {"Project update",
+     8,
+     "Project Update",
+     "Where things stand this week",
+     {{"Done", "What was finished\nWhat was learned"},
+      {"In Progress", "What is being worked on\nWhen it is due"},
+      {"Risks and Asks", "What could slip\nWhat help is needed"}}},
+    {"Lesson plan",
+     7,
+     "Lesson Title",
+     "Subject and class",
+     {{"Objectives", "What everyone should know by the end\nWhy it matters"},
+      {"Activity", "What to do\nWho works together\nHow long it takes"},
+      {"Review", "Three questions to check\nWhat to do before next time"}}},
 };
 
 static void build_template(int t)
@@ -2784,8 +2798,8 @@ static void backstage_draw(void)
     if (bs_page == 2) {
         gfx_text(0, 24, "New", 175, 50, C_ORANGE);
         float cw = (W - 175 - 3 * 14) / 3;
-        for (int i = 0; i < 4; i++) {
-            float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 140, ph = cw * 9 / 16;
+        for (int i = 0; i < 6; i++) {
+            float x = 175 + (i % 3) * (cw + 14), y = 70 + (i / 3) * 152, ph = cw * 9 / 16;
             int hv = ui_hover(x, y, cw, ph + 22);
             const Theme *th = &THEMES[templates[i].theme];
             gfx_rect(x, y, cw, ph, (th->bg << 8) | 255);
@@ -2810,7 +2824,7 @@ static void backstage_draw(void)
         gfx_text(0, 13, t, 175, 108, RGB(110, 110, 110));
         gfx_text(0, 13, APP_NAME " " APP_VERSION, 175, 150, C_TEXT);
         gfx_text(0, 12, "Presentations for the Wii. Opens and saves .pptx.", 175, 172, RGB(110, 110, 110));
-        gfx_text(0, 12, "Pictures are kept; tables, charts and animations are not supported.", 175, 190,
+        gfx_text(0, 12, "Keeps pictures and tables. Charts and most animation effects are not supported.", 175, 190,
                  RGB(110, 110, 110));
         gfx_text(0, 12, "Made with libwiiinput, libwiiosk and libwiiupdate.", 175, 208, RGB(110, 110, 110));
     } else if (bs_page == 1) {
