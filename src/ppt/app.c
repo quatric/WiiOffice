@@ -69,6 +69,7 @@ enum {
     CMD_SLIDEDOWN,
     CMD_SHAPE,
     CMD_THEME,
+    CMD_SLIDESIZE,
     CMD_BGMENU,
     CMD_BG,
     CMD_NUMBERS,
@@ -1826,6 +1827,22 @@ static void do_cmd(int cmd, int arg)
     case CMD_SHAPE:
         add_shape(arg);
         break;
+    case CMD_SLIDESIZE: { /* 960 wide is 16:9, 720 is 4:3; boxes keep their place across the slide, text its size */
+        float wide = arg ? 720 : 960;
+        if (fabsf(DK.w - wide) < 1 && fabsf(DK.h - 540) < 1) break;
+        ckpt();
+        float kx = wide / DK.w, ky = 540 / DK.h;
+        for (int i = 0; i < DK.n; i++)
+            for (int j = 0; j < DK.s[i]->n; j++) {
+                Obj *ob = &DK.s[i]->o[j];
+                ob->x *= kx, ob->w *= kx;
+                ob->y *= ky, ob->h *= ky;
+            }
+        DK.w = wide, DK.h = 540;
+        deck_modified = 1;
+        want_thumb = 1;
+        break;
+    }
     case CMD_THEME:
         ckpt();
         DK.theme = arg;
@@ -2162,7 +2179,7 @@ static void ribbon_draw(void)
         if (ui_btn(x + 52, y, 24, 24, "U", 0, 14, fl & F_U, cp != NULL)) do_cmd(CMD_UL, 0);
         gfx_line(x + 58, y + 20, x + 69, y + 20, C_TEXT);
         if (ui_btn(x + 78, y, 22, 24, "A-", 0, 11, 0, cp != NULL)) do_cmd(CMD_SIZE, -1);
-        if (ui_btn(x + 102, y, 22, 24, "A+", 0, 11, 0, cp != NULL)) do_cmd(CMD_SIZE, 1);
+        if (ui_btn(x + 102, y, 22, 24, "A+", 0, 11, 0, cp != NULL)) do_cmd(CMD_SLIDESIZE, 1);
         float y2 = y + 28;
         char sz[16];
         snprintf(sz, sizeof sz, "%d pt", cp ? cp->size2 / 2 : 0);
@@ -2372,12 +2389,17 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 96, 52, "Background v", 0, 11, 0, 1)) {
+        if (ui_btn(x, y, 96, 25, "Background v", 0, 11, 0, 1)) {
             px_ = x;
             py_ = y + 52;
             do_cmd(CMD_BGMENU, 0);
         }
         x += 100;
+        {
+            int narrow = DK.w / DK.h < 1.5f;
+            if (ui_btn(x - 100, y + 27, 96, 25, narrow ? "Size: 4:3" : "Size: 16:9", 0, 11, 0, 1))
+                do_cmd(CMD_SLIDESIZE, !narrow);
+        }
         if (ui_btn(x, y, 66, 18, "Numbers", 0, 10, DK.numbers, 1)) do_cmd(CMD_NUMBERS, 0);
         if (ui_btn(x, y + 19, 66, 18, "Footer", 0, 10, DK.footer[0] != 0, 1)) do_cmd(CMD_FOOTER, 0);
         if (ui_btn(x, y + 38, 66, 18, "Date", 0, 10, DK.date, 1)) do_cmd(CMD_DATE, 0);
@@ -3175,7 +3197,7 @@ static void handle_key(const input_key_event *ev)
                 return;
             case '>':
             case '.':
-                do_cmd(CMD_SIZE, 1);
+                do_cmd(CMD_SLIDESIZE, 1);
                 return;
             case '<':
             case ',':
