@@ -839,8 +839,9 @@ static int parse_range_ref(const char *s, int *sheet, int *r1, int *c1, int *r2,
 
 typedef struct {
     int fc, fr, tc, tr;
+    int fco, fro, tco, tro; /* how far into those cells, in EMU */
     char rid[16];
-    int in_from, in_to, in_col, in_row;
+    int in_from, in_to, in_col, in_row, pic;
     Buf t;
 } DX;
 typedef struct {
@@ -869,11 +870,14 @@ static void dr_start(void *ud, const char *el, const char **a)
         x->in = 1;
     else if (!strcmp(l, "to"))
         x->in = 2;
-    else if (!strcmp(l, "col"))
+    else if (!strcmp(l, "col") || !strcmp(l, "colOff") || !strcmp(l, "rowOff"))
         x->d[x->cur].in_col = 1;
     else if (!strcmp(l, "row"))
         x->d[x->cur].in_row = 1;
-    else if (!strcmp(l, "chart")) {
+    else if (!strcmp(l, "blip")) { /* a picture */
+        const char *v = attr(a, "r:embed");
+        if (v) snprintf(x->d[x->cur].rid, 16, "%s", v), x->d[x->cur].pic = 1;
+    } else if (!strcmp(l, "chart")) {
         const char *v = attr(a, "r:id");
         if (v) snprintf(x->d[x->cur].rid, 16, "%s", v);
     }
@@ -884,7 +888,15 @@ static void dr_end(void *ud, const char *el)
     const char *l = local(el);
     if (x->n == 0 || x->cur < 0) return;
     DX *d = &x->d[x->cur];
-    if (!strcmp(l, "col") || !strcmp(l, "row")) {
+    if (!strcmp(l, "colOff") || !strcmp(l, "rowOff")) {
+        int v = d->t.b && d->t.n ? atoi((char *)d->t.b) : 0;
+        if (l[0] == 'c')
+            *(x->in == 1 ? &d->fco : &d->tco) = v;
+        else
+            *(x->in == 1 ? &d->fro : &d->tro) = v;
+        d->in_col = 0;
+        d->t.n = 0;
+    } else if (!strcmp(l, "col") || !strcmp(l, "row")) {
         int v = d->t.b && d->t.n ? atoi((char *)d->t.b) : 0; /* an empty element must not reuse the last text */
         if (!strcmp(l, "col")) {
             if (x->in == 1)
@@ -967,13 +979,37 @@ static void load_charts(const u8 *z, long zn, Sheet *sh, int sheet_idx, const ch
         parse_xml(rx, n, rel_start, noop_end, NULL, &dr);
         free(rx);
     }
-    for (int i = 0; i < dw->n && sh->nchart < 6; i++) {
+    for (int i = 0; i < dw->n && sh->nchart < MAXCHARTS; i++) {
         const char *ct = rel_find(&dr, dw->d[i].rid);
         if (!ct) continue;
         char cpath[160];
         resolve("xl/drawings/", ct, cpath, sizeof cpath);
         u8 *cx = zip_extract(z, zn, cpath, &n);
         if (!cx) continue;
+        if (dw->d[i].pic) {
+            /* only the two kinds that can be drawn */
+            int png = n > 8 && cx[0] == 0x89 && cx[1] == 'P', jpg = n > 8 && cx[0] == 0xFF && cx[1] == 0xD8;
+            if (!png && !jpg) {
+                free(cx);
+                continue;
+            }
+            int at = book_pic_add(cx, n);
+            if (at < 0) continue;
+            Chart *ch = &sh->charts[sh->nchart++];
+            memset(ch, 0, sizeof *ch);
+            ch->type = CHART_PICTURE;
+            ch->sheet = -1;
+            ch->r1 = at;
+            float left = col_x(sh, dw->d[i].fc) + dw->d[i].fco / 9525.0f,
+                  top = row_y(sh, dw->d[i].fr) + dw->d[i].fro / 9525.0f;
+            ch->x = (int)(left + 0.5f);
+            ch->y = (int)(top + 0.5f);
+            ch->w = (int)(col_x(sh, dw->d[i].tc) + dw->d[i].tco / 9525.0f - left + 0.5f);
+            ch->h = (int)(row_y(sh, dw->d[i].tr) + dw->d[i].tro / 9525.0f - top + 0.5f);
+            if (ch->w < 8) ch->w = 160;
+            if (ch->h < 8) ch->h = 120;
+            continue;
+        }
         CX c;
         memset(&c, 0, sizeof c);
         parse_xml(cx, n, cx_start, cx_end, cx_chars, &c);
@@ -1398,7 +1434,7 @@ int xlsx_save(const char *path)
     Buf ct = {0}, wbx = {0}, wbr = {0}, stx = {0};
     char nm[96];
     int nchartfiles = 0, ndrawings = 0;
-    int chart_of_sheet[MAXSHEETS][6];
+    int chart_of_sheet[MAXSHEETS][MAXCHARTS], npicfiles = 0;
     int drawing_of_sheet[MAXSHEETS];
     memset(drawing_of_sheet, 0, sizeof drawing_of_sheet);
 
@@ -1487,7 +1523,7 @@ int xlsx_save(const char *path)
 
     buf_s(
         &ct,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
     buf_s(
         &wbx,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
@@ -1689,8 +1725,6 @@ int xlsx_save(const char *path)
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
             for (int k = 0; k < sh->nchart; k++) {
                 Chart *ch = &sh->charts[k];
-                nchartfiles++;
-                chart_of_sheet[si][k] = nchartfiles;
                 int fc, fo, fr, fro, tc, to, tr, tro;
                 anchor_cell(sh, ch->x, 1, &fc, &fo);
                 anchor_cell(sh, ch->y, 0, &fr, &fro);
@@ -1700,6 +1734,29 @@ int xlsx_save(const char *path)
                     &dx,
                     "<xdr:twoCellAnchor><xdr:from><xdr:col>%d</xdr:col><xdr:colOff>%d</xdr:colOff><xdr:row>%d</xdr:row><xdr:rowOff>%d</xdr:rowOff></xdr:from><xdr:to><xdr:col>%d</xdr:col><xdr:colOff>%d</xdr:colOff><xdr:row>%d</xdr:row><xdr:rowOff>%d</xdr:rowOff></xdr:to>",
                     fc, fo, fr, fro, tc, to, tr, tro);
+                if (ch->type == CHART_PICTURE) {
+                    long pn = 0;
+                    const u8 *data = book_pic(ch->r1, &pn);
+                    const char *ext = data && data[0] == 0x89 ? "png" : "jpeg";
+                    npicfiles++;
+                    buf_f(
+                        &dx,
+                        "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"%d\" name=\"Picture %d\"/><xdr:cNvPicPr/></xdr:nvPicPr>"
+                        "<xdr:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
+                        "r:embed=\"rId%d\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom "
+                        "prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>",
+                        k + 2, k + 1, k + 1);
+                    buf_f(&drel,
+                          "<Relationship Id=\"rId%d\" "
+                          "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
+                          "Target=\"../media/image%d.%s\"/>",
+                          k + 1, npicfiles, ext);
+                    snprintf(nm, sizeof nm, "xl/media/image%d.%s", npicfiles, ext);
+                    ok = ok && data && zipw_add(&zw, nm, data, pn);
+                    continue;
+                }
+                nchartfiles++;
+                chart_of_sheet[si][k] = nchartfiles;
                 buf_f(
                     &dx,
                     "<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"%d\" name=\"Chart %d\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId%d\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>",

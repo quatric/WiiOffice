@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <gccore.h>
 #include <wiiuse/wpad.h>
 #include <fat.h>
@@ -18,6 +19,7 @@
 #include "symbols.h"
 #include "recent.h"
 #include <strings.h>
+#include "image.h"
 #include "sheet.h"
 #include "xlsx.h"
 #include "utf8step.h"
@@ -93,6 +95,8 @@ enum {
     CMD_FILLDOWN,
     CMD_FILLRIGHT,
     CMD_CHART,
+    CMD_PICMENU,
+    CMD_PICTURE,
     CMD_FUNC,
     CMD_FUNCMENU,
     CMD_ZOOM,
@@ -2518,10 +2522,75 @@ static void do_autosum(void)
         }
 }
 
+/* a picture from the documents folder, put at the active cell and no larger than a third of the screen or so */
+static char pic_names[12][64];
+static void insert_picture(int which)
+{
+    Sheet *sh = SH();
+    char path[300];
+    if (which < 0 || which >= 12) return;
+    if (sh->nchart >= MAXCHARTS) {
+        ui_toast("This sheet has all the charts and pictures it can hold.");
+        return;
+    }
+    snprintf(path, sizeof path, DOC_DIR "/%s", pic_names[which]);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    u8 *data = n > 8 && n < 6 * 1024 * 1024 ? malloc(n) : NULL;
+    int ok = data && fread(data, 1, n, f) == (size_t)n, w = 0, h = 0;
+    fclose(f);
+    if (!ok || !image_size(data, n, &w, &h) || w < 1 || h < 1) {
+        free(data);
+        ui_toast("Could not read that picture.");
+        return;
+    }
+    int at = book_pic_add(data, n);
+    if (at < 0) {
+        ui_toast("This workbook has all the pictures it can hold.");
+        return;
+    }
+    float k = fminf(1, fminf(320.0f / w, 240.0f / h));
+    ckpt();
+    Chart *ch = &sh->charts[sh->nchart++];
+    memset(ch, 0, sizeof *ch);
+    ch->type = CHART_PICTURE;
+    ch->sheet = -1;
+    ch->r1 = at;
+    ch->x = (int)abs_x(ac);
+    ch->y = (int)abs_y(ar);
+    ch->w = (int)fmaxf(w * k, 8);
+    ch->h = (int)fmaxf(h * k, 8);
+    sel_chart = sh->nchart - 1;
+    book_touch();
+}
+
+static void picture_menu(void)
+{
+    DIR *d = opendir(DOC_DIR);
+    int n = 0;
+    struct dirent *e;
+    while (d && n < 12 && (e = readdir(d))) {
+        const char *dot = strrchr(e->d_name, '.');
+        if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg")))
+            snprintf(pic_names[n++], 64, "%s", e->d_name);
+    }
+    if (d) closedir(d);
+    if (!n) {
+        ui_toast("Put .png or .jpg pictures in the /WiiExcel folder.");
+        return;
+    }
+    ui_popup_open(px_, py_);
+    for (int i = 0; i < n; i++)
+        ui_popup_add(pic_names[i], CMD_PICTURE, i, 0xFFFFFFFF, 0);
+}
+
 static void do_chart(int type)
 {
     Sheet *sh = SH();
-    if (sh->nchart >= 6) {
+    if (sh->nchart >= MAXCHARTS) {
         ui_toast("Too many charts on this sheet.");
         return;
     }
@@ -2795,6 +2864,12 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_CHART:
         do_chart(arg);
+        break;
+    case CMD_PICMENU:
+        picture_menu();
+        break;
+    case CMD_PICTURE:
+        insert_picture(arg);
         break;
     case CMD_FUNC: {
         char t[40];
@@ -3417,7 +3492,13 @@ static void ribbon_draw(void)
             }
             gfx_text(0, 11, cn[i], ui_cx(0, 11, cn[i], bx, 54), y + 50, C_TEXT);
         }
-        x += 270;
+        x += 218;
+        if (ui_btn(x, y, 50, 56, "Picture", 0, 11, 0, 1)) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_PICMENU, 0);
+        }
+        x += 52;
         ui_group_label(x0, x - x0, "Charts");
         ui_vsep(x, y, 62);
         x += 4;
@@ -3590,6 +3671,16 @@ static void chart_label(double v, float cx, float above)
 
 static void draw_chart(Chart *ch, float x, float y, float w, float h, int selected)
 {
+    if (ch->type == CHART_PICTURE) {
+        long n = 0;
+        const u8 *data = book_pic(ch->r1, &n);
+        if (!data || !image_draw(data, n, x, y, w, h)) gfx_rect(x, y, w, h, RGB(217, 217, 217));
+        if (selected) {
+            gfx_frame(x, y, w, h, C_GREEN);
+            gfx_rect(x + w - 6, y + h - 6, 6, 6, C_GREEN);
+        }
+        return;
+    }
     if (ch->sheet < 0 || ch->sheet >= B.n || !B.s[ch->sheet]) return;
     Sheet *sh = B.s[ch->sheet];
     gfx_rect(x, y, w, h, C_WHITE);
@@ -4523,7 +4614,7 @@ static void grid_pointer(void)
                 last_chart_frame = ui.frame;
                 if (editing) end_edit(1, 0, 0);
                 sel_chart = hitc;
-                if (twice) { /* a second click renames it */
+                if (twice && sh->charts[hitc].type != CHART_PICTURE) { /* a second click renames it */
                     drag = D_NONE;
                     ui_osk("Chart title (empty for automatic)", sh->charts[hitc].title, 0, 63, on_osk_chart_title);
                     return;
@@ -4732,10 +4823,21 @@ static void grid_pointer(void)
                 Chart *ch = &sh->charts[drag_idx];
                 float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
                       cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom;
-                ch->w = (int)((mx - cx) / zoom);
-                ch->h = (int)((my - cy) / zoom);
-                if (ch->w < 100) ch->w = 100;
-                if (ch->h < 70) ch->h = 70;
+                if (ch->type == CHART_PICTURE) { /* keeps its shape */
+                    int pw = 0, ph = 0, w = (int)((mx - cx) / zoom);
+                    long n = 0;
+                    const u8 *data = book_pic(ch->r1, &n);
+                    if (w < 24) w = 24;
+                    if (data && image_size(data, n, &pw, &ph) && pw > 0) {
+                        ch->w = w;
+                        ch->h = (int)fmaxf((float)w * ph / pw, 8);
+                    }
+                } else {
+                    ch->w = (int)((mx - cx) / zoom);
+                    ch->h = (int)((my - cy) / zoom);
+                    if (ch->w < 100) ch->w = 100;
+                    if (ch->h < 70) ch->h = 70;
+                }
                 book_modified = 1;
                 break;
             }

@@ -52,6 +52,11 @@ typedef struct {
     u8 busy;
 } Cell;
 
+/* A picture on a sheet is kept as one of its objects, beside the charts: type CHART_PICTURE, r1 its place in the
+   workbook's picture store, sheet -1 so that nothing treats it as data */
+#define CHART_PICTURE 100
+#define MAXCHARTS     8
+#define MAXPICTURES   16
 typedef struct {
     int type, sheet, r1, c1, r2, c2;
     int values;     /* each bar, point or slice is labelled with its number */
@@ -89,7 +94,7 @@ typedef struct {
     char name[32];
     Cell *cells[MAXR][MAXC];
     float colw[MAXC], rowh[MAXR];
-    Chart charts[6];
+    Chart charts[MAXCHARTS];
     int nchart;
     Rule rules[MAXRULES];
     int nrule;
@@ -156,6 +161,8 @@ void ref_str(int r, int c, char *out);
 char *shift_formula(const char *src, int dr, int dc);             /* malloc'd; NULL when out of memory */
 void adjust_for_insert(int sheet, int is_row, int at, int delta); /* delta +1 insert, -1 delete */
 void sheet_insert(Sheet *sh, int is_row, int at);
+int book_pic_add(u8 *data, long n); /* takes the memory; the picture's number, or -1 when the store is full */
+const u8 *book_pic(int i, long *n); /* NULL when there is no such picture */
 void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r, int to_c); /* references follow */
 void sheet_delete(Sheet *sh, int is_row, int at);
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);

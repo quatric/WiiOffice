@@ -141,8 +141,36 @@ static void sheet_free(Sheet *s)
     free(s);
 }
 
+/* pictures stay until the workbook is closed, so that undo can bring a deleted one back */
+static struct {
+    u8 *data;
+    long n;
+} pic_store[MAXPICTURES];
+static int npic_store;
+
+int book_pic_add(u8 *data, long n)
+{
+    if (npic_store >= MAXPICTURES) {
+        free(data);
+        return -1;
+    }
+    pic_store[npic_store].data = data;
+    pic_store[npic_store].n = n;
+    return npic_store++;
+}
+
+const u8 *book_pic(int i, long *n)
+{
+    if (i < 0 || i >= npic_store) return NULL;
+    *n = pic_store[i].n;
+    return pic_store[i].data;
+}
+
 void book_reset(void)
 {
+    for (int i = 0; i < npic_store; i++)
+        free(pic_store[i].data);
+    npic_store = 0;
     for (int i = 0; i < B.n; i++)
         sheet_free(B.s[i]);
     memset(&B, 0, sizeof B);
@@ -2323,7 +2351,7 @@ typedef struct {
 typedef struct {
     char name[32];
     float colw[MAXC], rowh[MAXR];
-    Chart charts[6];
+    Chart charts[MAXCHARTS];
     int nchart;
     Rule rules[MAXRULES];
     int nrule;
