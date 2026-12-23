@@ -37,6 +37,62 @@ static float row_pt(const Sheet *sh, int r)
     return sh->rowh[r] * SCALE;
 }
 
+static float text_wide(const char *s, int n, int face, float pt)
+{
+    float wide = 0;
+    for (const u8 *p = (const u8 *)s; n > 0 && *p; p++, n--)
+        if ((*p & 0xC0) != 0x80) wide += gfx_adv_em(face, *p < 128 ? *p : 'x') * pt;
+    return wide;
+}
+
+/* the text in lines no wider than the cell, spread to both sides when it is justified */
+static void wrapped_out(PdfOut *o, const char *t, float pt, float x, float y, float wide, int how, int face, int metric,
+                        int spread, u32 rgb)
+{
+    for (float base = y + pt; *t; base += pt * 1.15f) {
+        int n = 0, space = 0;
+        float used = 0;
+        while (t[n] && t[n] != '\n' && n < 120) {
+            int len = 1;
+            while ((t[n + len] & 0xC0) == 0x80)
+                len++;
+            float one = text_wide(t + n, len, metric, pt);
+            if (used + one > wide && n) {
+                if (space) n = space; /* leave the word for the next line */
+                break;
+            }
+            used += one;
+            n += len;
+            if (t[n - 1] == ' ') space = n;
+        }
+        char line[128];
+        memcpy(line, t, n);
+        line[n] = 0;
+        t += n;
+        int last = !*t || *t == '\n';
+        if (*t == '\n') t++;
+        while (n && line[n - 1] == ' ')
+            line[--n] = 0;
+        int gaps = 0;
+        for (int i = 0; i < n; i++)
+            gaps += line[i] == ' ';
+        float extra = spread && !last && gaps ? (wide - text_wide(line, n, metric, pt)) / gaps : 0;
+        if (extra > 0) {
+            float at = x + 2, gap = gfx_adv_em(metric, ' ') * pt + extra;
+            for (char *word = line, *end; word; word = end) {
+                if ((end = strchr(word, ' '))) *end++ = 0;
+                pdfw_label(o, word, pt, at, base, 0, face, rgb);
+                at += text_wide(word, 127, metric, pt) + gap;
+            }
+        } else
+            pdfw_label(o, line, pt,
+                       how == 1   ? x + 2 + wide / 2
+                       : how == 2 ? x + 2 + wide
+                                  : x + 2,
+                       base, how, face, rgb);
+    }
+}
+
 static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float w, float h)
 {
     Cell *cell = sheet_cell(sh, r, c, 0);
@@ -64,6 +120,14 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
     const char *url = NULL;
     for (int i = 0; i < sh->nlinks && !url; i++)
         if (sh->links[i].r == r && sh->links[i].c == c) url = sh->links[i].url;
+    if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM) {
+        PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h, w, h);
+        wrapped_out(o, t, pt, x, y, w - 4, how, face, FACE(0, st.flags & S_B, st.flags & S_I), st.align == AL_BOTH,
+                    url ? 0x0563C1 : st.color & 0xFFFFFF);
+        if (url) pdfw_link(o, x, y, w, h, url);
+        PDFW_PUT(o, "Q\n");
+        return;
+    }
     PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h,
              how == 0 && wide > w - 4 && v.t != V_NUM ? wide + 4 : w, h); /* long words run on to the right */
     pdfw_label(o, t, pt, at, base, how, face, url ? 0x0563C1 : st.color & 0xFFFFFF);

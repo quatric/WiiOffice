@@ -331,6 +331,27 @@ static int wrap_line(int face, int px, const char **from, float wide, char *line
     return n;
 }
 
+/* a wrapped line with its words pushed apart until it reaches both sides */
+static void text_spread(int face, int px, char *line, float x, float y, float wide, u32 col)
+{
+    int n = (int)strlen(line), gaps = 0;
+    while (n && line[n - 1] == ' ')
+        line[--n] = 0;
+    for (int i = 0; i < n; i++)
+        gaps += line[i] == ' ';
+    float extra = gaps ? (wide - gfx_text_w(face, px, line)) / gaps : 0;
+    if (extra <= 0) {
+        gfx_text(face, px, line, x, y, col);
+        return;
+    }
+    float space = gfx_adv_em(face, ' ') * px + extra;
+    for (char *word = line, *end; word; word = end) {
+        if ((end = strchr(word, ' '))) *end++ = 0;
+        gfx_text(face, px, word, x, y, col);
+        x += gfx_text_w(face, px, word) + space;
+    }
+}
+
 static float cw(int c)
 {
     return SH()->colw[c] * zoom;
@@ -5583,14 +5604,17 @@ static void draw_grid(void)
                         base = y + spx * 0.85f + 1;
                     else if (st.valign == 0 && st.size)
                         base = y + h - spx * 0.25f - 1;
-                    if (st.flags & S_WRAP) {
+                    if ((st.flags & S_WRAP) || (st.align == AL_BOTH && !num)) {
                         const char *p = t;
                         float ly = y + spx;
                         while (*p && ly < y + h + spx) {
                             char line[128];
                             int n = wrap_line(face, spx, &p, w - 6, line, sizeof line);
                             line[n] = 0;
-                            gfx_text(face, spx, line, x + 3, ly, col);
+                            if (st.align == AL_BOTH && *p && p[-1] != '\n') /* not the last of a paragraph */
+                                text_spread(face, spx, line, x + 3, ly, w - 6, col);
+                            else
+                                gfx_text(face, spx, line, x + 3, ly, col);
                             ly += spx + 2;
                         }
                     } else

@@ -14,7 +14,7 @@ enum {
     AL_CENTER,
     AL_RIGHT,
     AL_ACROSS,
-    AL_BOTH, /* spread to both sides in a file; shown wrapped from the left */
+    AL_BOTH, /* spread to both sides in a file; shown wrapped, each full line reaching both sides */
 }; /* across: centred over the empty cells to its right too */
 enum {
     NF_GENERAL,
