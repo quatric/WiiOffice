@@ -146,6 +146,8 @@ enum {
     CMD_GROUP,
     CMD_UNGROUP,
     CMD_RESHAPE,
+    CMD_DIAGRAMMENU,
+    CMD_DIAGRAM,
     CMD_SHAPEMENU
 };
 
@@ -1893,6 +1895,66 @@ static void add_shape(int idx)
     if (t == OB_TEXT && INPUT_KeyboardConnected()) start_edit(sel);
 }
 
+/* one box of a diagram, with its words; it starts out marked so the whole diagram moves together */
+static void diagram_box(int type, float x, float y, float w, float h, const char *text)
+{
+    Obj *o = slide_add(CS(), type, x, y, w, h);
+    if (!o) return;
+    o->marked = 1;
+    if (!text) return;
+    SPara *p = obj_add_para(o, text);
+    if (p) p->color = 0xFFFFFF, p->align = AL_C;
+}
+
+/* Insert > Diagram: 0 process, 1 hierarchy, 2 list, 3 matrix, 4 pyramid, out of ordinary shapes. Sizes are
+   fractions of the slide, so both slide shapes work. */
+static void add_diagram(int kind)
+{
+    ckpt();
+    edit_obj = -1;
+    Slide *s = CS();
+    for (int i = 0; i < s->n; i++)
+        s->o[i].marked = 0;
+    int first = s->n;
+    float x = DK.w * 0.08f, y = DK.h * 0.3f, w = DK.w * 0.84f, h = DK.h * 0.55f;
+    static const char *const step[3] = {"Step 1", "Step 2", "Step 3"}, *const item[4] = {"One", "Two", "Three", "Four"};
+    if (kind == 0) { /* three steps, an arrow between each */
+        float bw = w * 0.26f, gap = (w - 3 * bw) / 2;
+        for (int i = 0; i < 3; i++) {
+            diagram_box(OB_RRECT, x + i * (bw + gap), y + h * 0.3f, bw, h * 0.4f, step[i]);
+            if (i < 2)
+                diagram_box(OB_BLOCKARROW, x + i * (bw + gap) + bw + gap * 0.15f, y + h * 0.42f, gap * 0.7f, h * 0.16f,
+                            NULL);
+        }
+    } else if (kind == 1) { /* one over three */
+        float bw = w * 0.28f, gap = (w - 3 * bw) / 2, bh = h * 0.28f, mid = y + h * 0.5f;
+        diagram_box(OB_RRECT, x + (w - bw) / 2, y, bw, bh, "Lead");
+        diagram_box(OB_LINE, x + w / 2, y + bh, 0, mid - y - bh, NULL);
+        diagram_box(OB_LINE, x + bw / 2, mid, w - bw, 0, NULL);
+        for (int i = 0; i < 3; i++) {
+            float bx = x + i * (bw + gap);
+            diagram_box(OB_LINE, bx + bw / 2, mid, 0, y + h - bh - mid, NULL);
+            diagram_box(OB_RRECT, bx, y + h - bh, bw, bh, item[i]);
+        }
+    } else if (kind == 2) { /* bars, one under the other */
+        for (int i = 0; i < 3; i++)
+            diagram_box(OB_RECT, x, y + i * h * 0.35f, w, h * 0.28f, item[i]);
+    } else if (kind == 3) { /* two by two */
+        float bw = w * 0.38f, bh = h * 0.47f;
+        for (int i = 0; i < 4; i++)
+            diagram_box(OB_RECT, DK.w / 2 - bw - w * 0.01f + (i % 2) * (bw + w * 0.02f), y + (i / 2) * h * 0.53f, bw,
+                        bh, item[i]);
+    } else { /* layers, widest at the foot */
+        static const char *const layer[3] = {"Top", "Middle", "Base"};
+        for (int i = 0; i < 3; i++) {
+            float bw = w * (0.3f + 0.25f * i);
+            diagram_box(OB_RECT, (DK.w - bw) / 2, y + i * h * 0.34f, bw, h * 0.31f, layer[i]);
+        }
+    }
+    if (s->n > first) sel = first;
+    want_thumb = 1;
+}
+
 static void start_show(int from_start)
 {
     showing = 1;
@@ -2380,6 +2442,16 @@ static void do_cmd(int cmd, int arg)
         want_thumb = 1;
         break;
     }
+    case CMD_DIAGRAMMENU: {
+        static const char *const kind[5] = {"Process", "Hierarchy", "List", "Matrix", "Pyramid"};
+        ui_popup_open(px_, py_);
+        for (int i = 0; i < 5; i++)
+            ui_popup_add(kind[i], CMD_DIAGRAM, i, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_DIAGRAM:
+        add_diagram(arg);
+        break;
     case CMD_SHAPE:
         add_shape(arg);
         break;
@@ -2996,7 +3068,7 @@ static void ribbon_draw(void)
             do_cmd(CMD_SHAPEMENU, 0);
         }
         x += 48;
-        if (ui_btn(x + 52, y, 50, 52, "Table", 0, 11, 0, 1)) {
+        if (ui_btn(x + 52, y, 50, 24, "Table", 0, 11, 0, 1)) {
             px_ = x + 52;
             py_ = y + 52;
             do_cmd(CMD_TABLEMENU, 0);
@@ -3005,6 +3077,11 @@ static void ribbon_draw(void)
             px_ = x;
             py_ = y + 52;
             do_cmd(CMD_PICMENU, 0);
+        }
+        if (ui_btn(x + 52, y + 28, 50, 24, "Diagram v", 0, 9, 0, 1)) {
+            px_ = x + 52;
+            py_ = y + 52;
+            do_cmd(CMD_DIAGRAMMENU, 0);
         }
         x += 104;
         ui_group_label(x0, x - x0, "Shapes");
