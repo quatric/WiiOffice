@@ -563,6 +563,11 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.type = RULE_DUP;
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "aboveAverage")) {
+            const char *above = attr(a, "aboveAverage");
+            x->pend.type = above && (above[0] == '0' || above[0] == 'f') ? RULE_BELOW : RULE_ABOVE;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+            x->rule = -1;
         } else if (x->rule >= 0 && t && !strcmp(t, "cellIs")) {
             const char *op = attr(a, "operator");
             if (op && (!strcmp(op, "greaterThan") || !strcmp(op, "lessThan")))
@@ -1661,6 +1666,11 @@ int xlsx_save(const char *path)
             if (q->type == RULE_DUP) {
                 buf_f(&sx, "<cfRule type=\"duplicateValues\" dxfId=\"0\" priority=\"%d\"/></conditionalFormatting>",
                       i + 1);
+                continue;
+            }
+            if (q->type == RULE_ABOVE || q->type == RULE_BELOW) {
+                buf_f(&sx, "<cfRule type=\"aboveAverage\" dxfId=\"%d\" priority=\"%d\"%s/></conditionalFormatting>",
+                      q->type == RULE_ABOVE, i + 1, q->type == RULE_BELOW ? " aboveAverage=\"0\"" : "");
                 continue;
             }
             if (q->type == RULE_GT || q->type == RULE_LT) {

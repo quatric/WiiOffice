@@ -141,6 +141,7 @@ enum {
     CMD_SELCOL,
     CMD_SELROW,
     CMD_RULE,
+    CMD_RULEMENU,
     CMD_MERGE,
     CMD_HIDE,
     CMD_HIDEMENU,
@@ -3563,6 +3564,12 @@ static void do_cmd(int cmd, int arg)
         } else
             ui_toast("Pick a cell near the top left; what is above and left of it stays.");
         break;
+    case CMD_RULEMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Repeated values", CMD_RULE, RULE_DUP, 0xFFFFFFFF, 0);
+        ui_popup_add("Above average", CMD_RULE, RULE_ABOVE, 0xFFFFFFFF, 0);
+        ui_popup_add("Below average", CMD_RULE, RULE_BELOW, 0xFFFFFFFF, 0);
+        break;
     case CMD_RULE: {
         Sheet *sh = SH();
         if (arg == RULE_GT || arg == RULE_LT) {
@@ -4198,7 +4205,11 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 38, 80, 18, "Clear Colours", 0, 10, 0, 1)) do_cmd(CMD_RULE, -1);
         if (ui_btn(x + 82, y, 62, 18, "Over...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_GT);
         if (ui_btn(x + 82, y + 19, 62, 18, "Under...", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_LT);
-        if (ui_btn(x + 82, y + 38, 62, 18, "Repeats", 0, 10, 0, 1)) do_cmd(CMD_RULE, RULE_DUP);
+        if (ui_btn(x + 82, y + 38, 62, 18, "More v", 0, 10, 0, 1)) {
+            px_ = x + 82;
+            py_ = y + 56;
+            do_cmd(CMD_RULEMENU, 0);
+        }
         x += 148;
         ui_group_label(x0, x - x0, "Conditional");
         ui_vsep(x, y, 62);
@@ -4788,13 +4799,15 @@ static void draw_grid(void)
             }
             continue;
         }
-        double lo = 1e300, hi = -1e300;
+        double lo = 1e300, hi = -1e300, sum = 0;
+        int count = 0;
         for (int r = q->r1; r <= q->r2; r++)
             for (int c = q->c1; c <= q->c2; c++) {
                 Val v = cell_value(sh, r, c);
                 if (v.t != V_NUM) continue;
                 if (v.n < lo) lo = v.n;
                 if (v.n > hi) hi = v.n;
+                sum += v.n, count++;
             }
         if (hi < lo) continue;
         y = gy0;
@@ -4807,6 +4820,11 @@ static void draw_grid(void)
                     if (q->type == RULE_GT || q->type == RULE_LT) {
                         if (q->type == RULE_GT ? v.n > q->val : v.n < q->val)
                             gfx_rect(x, y, cw(c), rh(r), q->type == RULE_GT ? RGB(198, 239, 206) : RGB(255, 199, 206));
+                    } else if (q->type == RULE_ABOVE || q->type == RULE_BELOW) {
+                        double mean = sum / count;
+                        if (q->type == RULE_ABOVE ? v.n > mean : v.n < mean)
+                            gfx_rect(x, y, cw(c), rh(r),
+                                     q->type == RULE_ABOVE ? RGB(198, 239, 206) : RGB(255, 199, 206));
                     } else if (q->type == RULE_BAR) {
                         float from = lo > 0 ? 0 : lo;
                         float w = hi > from ? (float)((v.n - from) / (hi - from)) : 0;
