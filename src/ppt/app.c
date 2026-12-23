@@ -155,6 +155,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
     {"Ctrl+drag", "Drag away a copy"},
+    {"Shift while dragging", "Keep straight, keep shape"},
     {"Shift+arrows, drag", "Select text in a box"},
     {"Double-click in a box", "Select a word"},
     {"Alt+Shift+D / T", "Type the date, the time"},
@@ -2729,6 +2730,12 @@ static void canvas_draw_and_point(void)
             float was_x = o->x, was_y = o->y;
             o->x = floorf(d_ox + px - d_mx + 0.5f);
             o->y = floorf(d_oy + py - d_my + 0.5f);
+            if (ui.shift) { /* straight across or straight down, whichever it has gone further */
+                if (fabsf(px - d_mx) >= fabsf(py - d_my))
+                    o->y = d_oy;
+                else
+                    o->x = d_ox;
+            }
             if (snap_grid) {
                 o->x = floorf(o->x / 20 + 0.5f) * 20;
                 o->y = floorf(o->y / 20 + 0.5f) * 20;
@@ -2750,6 +2757,14 @@ static void canvas_draw_and_point(void)
                     o->y = floorf(py + 0.5f);
                     o->w = ex - o->x;
                     o->h = ey - o->y;
+                }
+                if (ui.shift) { /* to the nearest eighth of a turn, keeping the other end still */
+                    float len = sqrtf(o->w * o->w + o->h * o->h);
+                    float turn = floorf(atan2f(o->h, o->w) / 0.785398163f + 0.5f) * 0.785398163f;
+                    float ex = o->x + o->w, ey = o->y + o->h;
+                    o->w = floorf(len * cosf(turn) + 0.5f);
+                    o->h = floorf(len * sinf(turn) + 0.5f);
+                    if (drag_h != 1) o->x = ex - o->w, o->y = ey - o->h;
                 }
             } else {
                 float x = d_ox, y = d_oy, w = d_ow, h = d_oh;
@@ -2779,6 +2794,17 @@ static void canvas_draw_and_point(void)
                     x = fminf(nx, x2 - 12);
                     y2 = fmaxf(ny, y + 12);
                     break;
+                }
+                if (ui.shift && w > 0 && h > 0) { /* same shape, growing from the opposite corner */
+                    float k = fmaxf((x2 - x) / w, (y2 - y) / h), nw = floorf(w * k + 0.5f), nh = floorf(h * k + 0.5f);
+                    if (drag_h == 0 || drag_h == 3)
+                        x = x2 - nw;
+                    else
+                        x2 = x + nw;
+                    if (drag_h == 0 || drag_h == 1)
+                        y = y2 - nh;
+                    else
+                        y2 = y + nh;
                 }
                 o->x = x;
                 o->y = y;
