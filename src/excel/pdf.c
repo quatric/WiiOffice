@@ -45,9 +45,17 @@ static float text_wide(const char *s, int n, int face, float pt)
     return wide;
 }
 
+/* the lines under and through a run of text that starts at x and is long points wide */
+static void decorate(PdfOut *o, float x, float base, float length, float pt, int flags, u32 rgb)
+{
+    if (flags & (S_U | S_DBLU)) pdfw_box(o, x, base + 1.5f, length, 0.6f, rgb);
+    if (flags & S_DBLU) pdfw_box(o, x, base + 3.5f, length, 0.6f, rgb);
+    if (flags & S_STRIKE) pdfw_box(o, x, base - pt * 0.3f, length, 0.6f, rgb);
+}
+
 /* the text in lines no wider than the cell, spread to both sides when it is justified */
 static void wrapped_out(PdfOut *o, const char *t, float pt, float x, float y, float wide, int how, int face, int metric,
-                        int spread, u32 rgb)
+                        int spread, int flags, u32 rgb)
 {
     for (float base = y + pt; *t; base += pt * 1.15f) {
         int n = 0, space = 0;
@@ -84,12 +92,13 @@ static void wrapped_out(PdfOut *o, const char *t, float pt, float x, float y, fl
                 pdfw_label(o, word, pt, at, base, 0, face, rgb);
                 at += text_wide(word, 127, metric, pt) + gap;
             }
-        } else
-            pdfw_label(o, line, pt,
-                       how == 1   ? x + 2 + wide / 2
-                       : how == 2 ? x + 2 + wide
-                                  : x + 2,
-                       base, how, face, rgb);
+            decorate(o, x + 2, base, wide, pt, flags, rgb);
+        } else {
+            float length = text_wide(line, n, metric, pt);
+            float to = how == 1 ? x + 2 + wide / 2 : how == 2 ? x + 2 + wide : x + 2;
+            pdfw_label(o, line, pt, to, base, how, face, rgb);
+            decorate(o, how == 1 ? to - length / 2 : how == 2 ? to - length : to, base, length, pt, flags, rgb);
+        }
     }
 }
 
@@ -115,27 +124,35 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
     int how = st.align == AL_CENTER || st.align == AL_ACROSS                  ? 1
               : st.align == AL_RIGHT || (st.align != AL_LEFT && v.t == V_NUM) ? 2
                                                                               : 0;
-    float at = how == 1 ? x + w / 2 : how == 2 ? x + w - 2 : x + 2;
-    float base = y + h - (h - pt * 0.72f) / 2;
+    float in = st.indent * 9.0f * SCALE; /* steps in from the side it is aligned to */
+    float at = how == 1 ? x + w / 2 : how == 2 ? x + w - 2 - in : x + 2 + in;
+    float base = st.valign == 1              ? y + pt * 0.85f + 1
+                 : st.valign == 0 && st.size ? y + h - pt * 0.25f - 1
+                                             : y + h - (h - pt * 0.72f) / 2;
+    u32 ink = st.color & 0xFFFFFF;
+    if (v.t == V_NUM && st.numfmt == NF_NEGRED && t[0] == '(') ink = 0xC00000;
     const char *url = NULL;
     for (int i = 0; i < sh->nlinks && !url; i++)
         if (sh->links[i].r == r && sh->links[i].c == c) url = sh->links[i].url;
     if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM) {
         PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h, w, h);
         wrapped_out(o, t, pt, x, y, w - 4, how, face, FACE(0, st.flags & S_B, st.flags & S_I), st.align == AL_BOTH,
-                    url ? 0x0563C1 : st.color & 0xFFFFFF);
+                    url ? st.flags | S_U : st.flags, url ? 0x0563C1 : ink);
         if (url) pdfw_link(o, x, y, w, h, url);
         PDFW_PUT(o, "Q\n");
         return;
     }
     PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h,
              how == 0 && wide > w - 4 && v.t != V_NUM ? wide + 4 : w, h); /* long words run on to the right */
-    pdfw_label(o, t, pt, at, base, how, face, url ? 0x0563C1 : st.color & 0xFFFFFF);
-    if (url) { /* underlined, as on screen, and the whole cell clicks through */
-        float line = fminf(wide, w - 4), from = how == 1 ? at - line / 2 : how == 2 ? at - line : at;
-        pdfw_box(o, from, base + 1.5f, line, 0.6f, 0x0563C1);
-        pdfw_link(o, x, y, w, h, url);
-    }
+    if (url) ink = 0x0563C1;
+    pdfw_label(o, t, pt, at, base, how, face, ink);
+    float line = fminf(wide, how == 0 && v.t != V_NUM ? wide : w - 4);
+    decorate(o,
+             how == 1   ? at - line / 2
+             : how == 2 ? at - line
+                        : at,
+             base, line, pt, url ? st.flags | S_U : st.flags, ink);
+    if (url) pdfw_link(o, x, y, w, h, url); /* the whole cell clicks through */
     PDFW_PUT(o, "Q\n");
 }
 
