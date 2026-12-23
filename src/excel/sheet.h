@@ -164,6 +164,7 @@ typedef struct {
 
     u8 hidden;             /* its tab is put away */
     u8 no_grid, no_head;   /* gridlines, and row and column headings, switched off */
+    u8 no_zero;            /* cells that come to nought are left blank */
     u8 frozen_r, frozen_c; /* rows and columns kept in view at the top and left */
 
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */

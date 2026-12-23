@@ -131,6 +131,7 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
     char t[128];
     Val v = cell_value(sh, r, c);
     cell_display(sh, r, c, t, sizeof t);
+    if (sh->no_zero && v.t == V_NUM && v.n == 0) return;
     if (!t[0]) return;
     int face = (st.flags & S_B ? 1 : 0) + (st.flags & S_I ? 2 : 0);
     float pt = st.size ? st.size * SCALE : TEXT;

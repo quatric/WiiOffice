@@ -3998,6 +3998,7 @@ typedef struct {
     int nafilter;
     char protect[512];
     char fcrit[1024];
+    u8 hidden, no_grid, no_head, no_zero, frozen_r, frozen_c;
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -4055,6 +4056,8 @@ BookSnap *book_snap(void)
         d->paper = sh->paper;
         d->afilter[0] = sh->afilter[0], d->nafilter = sh->nafilter;
         memcpy(d->protect, sh->protect, sizeof d->protect);
+        d->hidden = sh->hidden, d->no_grid = sh->no_grid, d->no_head = sh->no_head, d->no_zero = sh->no_zero;
+        d->frozen_r = sh->frozen_r, d->frozen_c = sh->frozen_c;
         memcpy(d->fcrit, sh->fcrit, sizeof d->fcrit);
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
@@ -4124,6 +4127,8 @@ void book_snap_restore(BookSnap *b)
         sh->paper = d->paper;
         sh->afilter[0] = d->afilter[0], sh->nafilter = d->nafilter;
         memcpy(sh->protect, d->protect, sizeof sh->protect);
+        sh->hidden = d->hidden, sh->no_grid = d->no_grid, sh->no_head = d->no_head, sh->no_zero = d->no_zero;
+        sh->frozen_r = d->frozen_r, sh->frozen_c = d->frozen_c;
         memcpy(sh->fcrit, d->fcrit, sizeof sh->fcrit);
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);

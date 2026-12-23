@@ -113,6 +113,7 @@ enum {
     CMD_FUNCMENU,
     CMD_ZOOM,
     CMD_GRID,
+    CMD_ZEROS,
     CMD_FORMULAS,
     CMD_ZOOMSEL,
     CMD_HEAD,
@@ -2003,6 +2004,8 @@ static void duplicate_sheet(void)
     to->paper = from->paper;
     to->afilter[0] = from->afilter[0], to->nafilter = from->nafilter;
     memcpy(to->protect, from->protect, sizeof to->protect);
+    to->no_grid = from->no_grid, to->no_head = from->no_head, to->no_zero = from->no_zero;
+    to->frozen_r = from->frozen_r, to->frozen_c = from->frozen_c;
     memcpy(to->fcrit, from->fcrit, sizeof to->fcrit);
     memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
@@ -3928,6 +3931,10 @@ static void do_cmd(int cmd, int arg)
         SH()->no_grid = !SH()->no_grid;
         book_touch();
         break;
+    case CMD_ZEROS:
+        SH()->no_zero = !SH()->no_zero;
+        book_touch();
+        break;
     case CMD_HEAD:
         SH()->no_head = !SH()->no_head;
         book_touch();
@@ -4948,6 +4955,7 @@ static void ribbon_draw(void)
         if (ui_btn(x + 92, y, 62, 18, "Formulas", 0, 10, show_formulas, 1)) do_cmd(CMD_FORMULAS, 0);
         if (ui_btn(x, y + 19, 90, 18, "Headings", 0, 10, show_head, 1)) do_cmd(CMD_HEAD, 0);
         if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, FR || FC, 1)) do_cmd(CMD_FREEZE, 0);
+        if (ui_btn(x + 92, y + 38, 62, 18, "Zeros", 0, 10, !SH()->no_zero, 1)) do_cmd(CMD_ZEROS, 0);
         if (ui_btn(x + 92, y + 19, 62, 18, "Print Area", 0, 10, SH()->nparea, 1)) {
             px_ = x + 92;
             py_ = y + 37;
@@ -5637,6 +5645,7 @@ static void draw_grid(void)
                 char t[128];
                 Val v = cell_value(sh, r, c);
                 val_text(&v, st.numfmt, t, sizeof t);
+                if (sh->no_zero && v.t == V_NUM && v.n == 0) t[0] = 0;
                 if (show_formulas && cell->isf) {
                     cell_input_text(sh, r, c, t, sizeof t);
                     v.t = V_STR;
@@ -5727,6 +5736,7 @@ static void draw_grid(void)
         char t[128];
         Val v = cell_value(sh, m->r1, m->c1);
         val_text(&v, st.numfmt, t, sizeof t);
+        if (sh->no_zero && v.t == V_NUM && v.n == 0 && !show_formulas) t[0] = 0;
         const int spx = cell_px(&st, fpx);
         int face = FACE(0, st.flags & S_B, st.flags & S_I);
         float tw = gfx_text_w(face, spx, t);
