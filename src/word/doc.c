@@ -2588,6 +2588,28 @@ int ed_insert_caption(const char *words)
     return 1;
 }
 
+/* the lines of a contents list that starts at `at`, one for each of these headings */
+static void number_contents(int at, const int *head, int n)
+{
+    for (int pass = 0; pass < 2; pass++) { /* the second knows which page each heading landed on */
+        for (int k = 0; k < n; k++) {
+            const Para *q = &D.p[head[k]];
+            char line[128];
+            int len = 0;
+            for (int i = 0; i < q->len && len < 70; i++)
+                line[len++] = q->t[i] >= 32 && q->t[i] < 127 ? (char)q->t[i] : '?';
+            int page = pass && q->nln ? (int)(q->ln[0].absy / (PG.h + PAGE_GAP)) + 1 : 1;
+            line[len++] = ' ';
+            while (len < 80)
+                line[len++] = '.';
+            snprintf(line + len, sizeof line - len, " %d", page);
+            D.p[at + 1 + k].indent = q->style - ST_H1;
+            set_text(at + 1 + k, line);
+        }
+        doc_layout();
+    }
+}
+
 int ed_insert_contents(void)
 {
     enum { MAXH = 40 };
@@ -2622,26 +2644,65 @@ int ed_insert_contents(void)
     }
     for (int k = 0; k < D.p[at].len; k++)
         D.p[at].f[k] = bold;
-    for (int pass = 0; pass < 2; pass++) { /* the second knows which page each heading landed on */
-        for (int k = 0; k < n; k++) {
-            const Para *q = &D.p[head[k]];
-            char line[128];
-            int len = 0;
-            for (int i = 0; i < q->len && len < 70; i++)
-                line[len++] = q->t[i] >= 32 && q->t[i] < 127 ? (char)q->t[i] : '?';
-            int page = pass && q->nln ? (int)(q->ln[0].absy / (PG.h + PAGE_GAP)) + 1 : 1;
-            line[len++] = ' ';
-            while (len < 80)
-                line[len++] = '.';
-            snprintf(line + len, sizeof line - len, " %d", page);
-            D.p[at + 1 + k].indent = q->style - ST_H1;
-            set_text(at + 1 + k, line);
-        }
-        doc_layout();
-    }
+    number_contents(at, head, n);
     caret.p = at + n + 1 < D.n ? at + n + 1 : at + n;
     caret.i = 0;
     anchor = caret;
+    doc_modified = 1;
+    return 1;
+}
+
+/* a line of a contents list: words, a run of dots and a page number */
+static int contents_line(const Para *p)
+{
+    int i = p->len, digits = 0, dots = 0;
+    if (p->tbl || p->style != ST_NORMAL) return 0;
+    while (i > 0 && p->t[i - 1] >= '0' && p->t[i - 1] <= '9')
+        i--, digits++;
+    if (!digits || i == 0 || p->t[--i] != ' ') return 0;
+    while (i > 0 && p->t[i - 1] == '.')
+        i--, dots++;
+    return dots >= 5;
+}
+
+/* rebuilds the first contents list from the headings as they are now; 0 when there is none to update */
+int ed_update_contents(void)
+{
+    enum { MAXH = 40 };
+    int at = -1, old = 0;
+    for (int i = 0; i + 1 < D.n && at < 0; i++) {
+        const Para *p = &D.p[i];
+        static const char title[] = "Contents";
+        int k = 0;
+        while (k < p->len && title[k] && p->t[k] == (u8)title[k])
+            k++;
+        if (k == 8 && p->len == 8 && contents_line(&D.p[i + 1])) at = i;
+    }
+    if (at < 0) return 0;
+    while (at + 1 + old < D.n && contents_line(&D.p[at + 1 + old]))
+        old++;
+    int head[MAXH], n = 0;
+    for (int i = at + 1 + old; i < D.n && n < MAXH; i++) /* headings after the list, then any before it */
+        if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;
+    for (int i = 0; i < at && n < MAXH; i++)
+        if (D.p[i].style >= ST_H1 && D.p[i].len && !D.p[i].tbl) head[n++] = i;
+    if (!n) return 0;
+    for (; old < n; old++) {
+        if (!doc_ins_para(at + 1)) return 0;
+        Para *p = &D.p[at + 1];
+        p->style = ST_NORMAL;
+        p->before = p->after = 0;
+        p->list = p->tbl = p->pic = p->align = 0;
+        for (int k = 0; k < n; k++)
+            if (head[k] > at) head[k]++;
+    }
+    for (; old > n; old--) {
+        doc_del_para(at + 1);
+        for (int k = 0; k < n; k++)
+            if (head[k] > at) head[k]--;
+    }
+    number_contents(at, head, n);
+    caret = anchor = (Pos){at, 0};
     doc_modified = 1;
     return 1;
 }

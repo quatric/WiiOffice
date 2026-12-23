@@ -653,6 +653,7 @@ static const HelpRow help_rows[] = {
     {"F5", "Go to page"},
     {"Shift+F5", "Back to the last change"},
     {"F7", "Word count"},
+    {"F9", "Update the contents list"},
     {"Ctrl+Alt+M", "Comment on a paragraph"},
     {"Ctrl+Alt+F / D", "Footnote, endnote"},
     {"F6", "Jump to a heading"},
@@ -3068,6 +3069,11 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x40:
         do_cmd(CMD_COUNT, 0);
+        return;
+    case 0x42: /* F9: bring the contents list up to date */
+        ck(0);
+        set_toast(ed_update_contents() ? "Contents updated." : "There is no contents list to update.");
+        want_scroll = 1;
         return;
     case 0x45:
         do_cmd(CMD_SAVEAS, 0);
