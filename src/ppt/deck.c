@@ -1171,7 +1171,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         return;
     }
     case OB_PIC:
-        if (image_draw_turned(o->img, o->imgn, x, y, w, h, o->turn)) return;
+        if (image_draw_cropped(o->img, o->imgn, x, y, w, h, o->turn, o->crop)) return;
         srect(x, y, w, h, RGB(217, 217, 217));
         soutline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, 1, RGB(150, 150, 150), 1);
         if (!(flags & R_THUMB)) {

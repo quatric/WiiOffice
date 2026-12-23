@@ -199,6 +199,54 @@ static Pic *pic_of(const u8 *data, long n)
     return old;
 }
 
+int image_draw_cropped(const u8 *data, long n, float x, float y, float w, float h, int turn, const int *crop)
+{
+    float c[4]; /* left, top, right, bottom, as parts of the whole */
+    int any = 0;
+    for (int i = 0; i < 4; i++) {
+        c[i] = crop && crop[i] > 0 ? crop[i] / 100000.0f : 0;
+        any |= c[i] > 0;
+    }
+    if (!any || c[0] + c[2] > 0.99f || c[1] + c[3] > 0.99f) return image_draw_turned(data, n, x, y, w, h, turn);
+    turn &= 3;
+    if (gfx_pdf()) { /* the whole picture, made large enough that the part kept fills the box, and clipped to it */
+        float d[4];
+        for (int i = 0; i < 4; i++)
+            d[i] = c[(i - turn + 4) & 3];
+        float fw = w / (1 - d[0] - d[2]), fh = h / (1 - d[1] - d[3]);
+        int e = image_turn(data, n);
+        pdfw_clip_in(gfx_pdf(), x, y, w, h);
+        pdfw_picture(gfx_pdf(), data, x - d[0] * fw, y - d[1] * fh, fw, fh,
+                     turn + (e == 3   ? 2
+                             : e == 6 ? 1
+                             : e == 8 ? 3
+                                      : 0));
+        pdfw_clip_out(gfx_pdf());
+        return 1;
+    }
+    Pic *p = pic_of(data, n);
+    if (!p || !p->tex || !p->tex->data) return 0;
+    /* a quad over the box, each corner taking the corner of the kept part that turns onto it */
+    float u[4] = {c[0], 1 - c[2], 1 - c[2], c[0]}, v[4] = {c[1], c[1], 1 - c[3], 1 - c[3]};
+    float px[4] = {x, x + w, x + w, x}, py[4] = {y, y, y + h, y + h};
+    GXTexObj t;
+    GX_InitTexObj(&t, p->tex->data, p->tex->w, p->tex->h, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GX_LoadTexObj(&t, GX_TEXMAP0);
+    GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
+    GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+    for (int i = 0; i < 4; i++) {
+        int s = (i - turn + 4) & 3;
+        GX_Position3f32(px[i], py[i], 0);
+        GX_Color1u32(0xFFFFFFFF);
+        GX_TexCoord2f32(u[s], v[s]);
+    }
+    GX_End();
+    GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+    GX_SetVtxDesc(GX_VA_TEX0, GX_NONE);
+    return 1;
+}
+
 int image_draw_turned(const u8 *data, long n, float x, float y, float w, float h, int turn)
 {
     if (gfx_pdf()) {

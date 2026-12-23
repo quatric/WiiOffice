@@ -158,6 +158,16 @@ void pdfw_clip(PdfOut *o, float x, float y, float w, float h)
     o->clipped = 1;
 }
 
+void pdfw_clip_in(PdfOut *o, float x, float y, float w, float h)
+{
+    PDFW_PUT(o, "q %.2f %.2f %.2f %.2f re W n\n", x, o->high - y - h, w, h);
+}
+
+void pdfw_clip_out(PdfOut *o)
+{
+    PDFW_PUT(o, "Q\n");
+}
+
 void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn)
 {
     int i = 0;

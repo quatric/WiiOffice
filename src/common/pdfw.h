@@ -46,6 +46,9 @@ void pdfw_glyph(PdfOut *o, int face, float pt, u32 cp, float x, float y, u32 rgb
 void pdfw_clip(PdfOut *o, float x, float y, float w, float h);
 void pdfw_unclip(PdfOut *o);
 /* picture "data" in the box, turned so many quarter turns clockwise */
+/* a clip of its own inside whatever is already clipped, until pdfw_clip_out */
+void pdfw_clip_in(PdfOut *o, float x, float y, float w, float h);
+void pdfw_clip_out(PdfOut *o);
 void pdfw_picture(PdfOut *o, const u8 *data, float x, float y, float w, float h, int turn);
 /* makes the box open the address when clicked; places within a document are left alone */
 void pdfw_link(PdfOut *o, float x, float y, float w, float h, const char *url);

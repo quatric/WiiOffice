@@ -487,6 +487,12 @@ static void sl_start(void *ud, const char *el0, const char **a)
                 s->s[n + 1] = 0;
             }
         }
+    } else if (!strcmp(el, "srcRect") && o->type == OB_PIC) {
+        static const char *const side[4] = {"l", "t", "r", "b"};
+        for (int i = 0; i < 4; i++) {
+            const char *v = attr(a, side[i]);
+            o->crop[i] = v ? atoi(v) : 0;
+        }
     } else if (!strcmp(el, "blip") && o->type == OB_PIC && !p->nopics) {
         const Rel *r = rel_find(p->rels, attr(a, "embed"));
         if (r) {
@@ -1321,8 +1327,11 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
             b,
             "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"%s<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>",
             id, id, tail);
-        buf_f(b, "<p:blipFill><a:blip r:embed=\"rId%d\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
-              rid);
+        buf_f(b, "<p:blipFill><a:blip r:embed=\"rId%d\"/>", rid);
+        if (o->crop[0] || o->crop[1] || o->crop[2] || o->crop[3])
+            buf_f(b, "<a:srcRect l=\"%d\" t=\"%d\" r=\"%d\" b=\"%d\"/>", o->crop[0], o->crop[1], o->crop[2],
+                  o->crop[3]);
+        buf_s(b, "<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>");
         put_xfrm(b, o);
         buf_s(b, "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
         return;
