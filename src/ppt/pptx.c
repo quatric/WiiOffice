@@ -155,6 +155,9 @@ typedef struct {
     long zn;
     const Rels *rels;
     const char *part;
+    int alt_objs, alt_math; /* what a newer form of something gave us, so its older copy is not read too */
+    size_t math_at[8];
+    int math_depth;
     int nopics, skip, kind, cur;
     int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end, in_lnSpc;
     int quarter, flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
@@ -219,6 +222,48 @@ static int font_map(const char *f)
 
 static const char *const JUMPS[5] = {"nextslide", "previousslide", "firstslide", "lastslide", "endshow"};
 
+/* the text of the paragraph being read, with s put in at "at" (or at the end) */
+static void para_insert(P *p, size_t at, const char *s, size_t n)
+{
+    SPara *sp = cur_para(p);
+    if (!sp) return;
+    size_t l = sp->s ? strlen(sp->s) : 0;
+    if (at > l) at = l;
+    char *ns = realloc(sp->s, l + n + 1);
+    if (!ns) return;
+    memmove(ns + at + n, ns + at, l - at);
+    memcpy(ns + at, s, n);
+    ns[l + n] = 0;
+    sp->s = ns;
+}
+
+/* equations are kept as one line of ordinary characters; this puts in what keeps them readable */
+static void math_part(P *p, const char *el, int opening)
+{
+    SPara *sp = cur_para(p);
+    if (!sp || !p->in_p) return;
+    size_t l = sp->s ? strlen(sp->s) : 0;
+    if (!strcmp(el, "m:d")) {
+        para_insert(p, l, opening ? "(" : ")", 1);
+    } else if (!strcmp(el, "m:rad")) {
+        if (opening) para_insert(p, l, "\xe2\x88\x9a", 3);
+    } else if (!strcmp(el, "m:num") || !strcmp(el, "m:den") || !strcmp(el, "m:sup") || !strcmp(el, "m:sub")) {
+        if (opening) {
+            if (!strcmp(el, "m:den")) para_insert(p, l, "/", 1), l++;
+            if (!strcmp(el, "m:sup")) para_insert(p, l, "^", 1), l++;
+            if (!strcmp(el, "m:sub")) para_insert(p, l, "_", 1), l++;
+            if (p->math_depth < 8) p->math_at[p->math_depth] = l;
+            p->math_depth++;
+        } else if (p->math_depth) {
+            if (--p->math_depth >= 8) return;
+            size_t from = p->math_at[p->math_depth];
+            if (l < from + 2) return; /* one character needs no brackets */
+            para_insert(p, l, ")", 1);
+            para_insert(p, from, "(", 1);
+        }
+    }
+}
+
 static void sl_start(void *ud, const char *el0, const char **a)
 {
     P *p = ud;
@@ -227,6 +272,20 @@ static void sl_start(void *ud, const char *el0, const char **a)
     if (p->skip) {
         p->skip++;
         return;
+    }
+    if (!strcmp(el, "Choice")) {
+        p->alt_objs = p->sl ? p->sl->n : 0;
+        p->alt_math = 0;
+        return;
+    }
+    if (!strcmp(el, "Fallback") && (p->alt_math || (p->sl && p->sl->n > p->alt_objs))) {
+        p->skip = 1;
+        return;
+    }
+    if (!strncmp(el0, "m:", 2)) {
+        p->alt_math = 1;
+        math_part(p, el0, 1);
+        if (strcmp(el0, "m:t")) return; /* m:t is read like any other text */
     }
     if (!strcmp(el, "graphicFrame")) {
         p->skip = 1;
@@ -524,6 +583,10 @@ static void sl_end(void *ud, const char *el0)
     if (p->skip) {
         p->skip--;
         return;
+    }
+    if (!strncmp(el0, "m:", 2)) {
+        math_part(p, el0, 0);
+        if (strcmp(el0, "m:t")) return;
     }
     if (!strcmp(el, "bg"))
         p->in_bg = 0;
