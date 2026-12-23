@@ -155,6 +155,7 @@ enum {
     CMD_TOTEXT,
     CMD_ROWSORT,
     CMD_HEADROW,
+    CMD_READ,
     CMD_CELLSUM,
     CMD_LINESP,
     CMD_INDENT,
@@ -215,8 +216,11 @@ static int view_x(void)
 }
 #define RULER_H 14
 static int show_ruler;
+static int reading; /* Read Mode: the page fills the screen and nothing can change it */
+
 static int view_y(void)
 {
+    if (reading) return 0;
     return TITLE_H + TAB_H + (ribbon_open ? RIB_H : 0) + (show_ruler ? RULER_H : 0);
 }
 static int view_w(void)
@@ -1591,6 +1595,10 @@ static void do_cmd(int cmd, int arg)
         if (!ed_table_sort(arg)) set_toast("There are not two rows to sort.");
         want_scroll = 1;
         break;
+    case CMD_READ:
+        popup_close();
+        reading = 1;
+        break;
     case CMD_HEADROW:
         ck(0);
         set_toast(ed_table_heading() ? "The first row now repeats on each page." : "The first row no longer repeats.");
@@ -2120,6 +2128,7 @@ static void ribbon_draw(void)
         if (btn(x + 84, y, 60, 26, "Ruler", 0, 11, show_ruler, 1)) do_cmd(CMD_RULER, 0);
         if (btn(x + 84, y + 28, 100, 26, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
         if (btn(x + 190, y, 80, 26, "Whole Page", 0, 11, 0, 1)) do_cmd(CMD_FIT, 1);
+        if (btn(x + 190, y + 28, 80, 26, "Read Mode", 0, 11, 0, 1)) do_cmd(CMD_READ, 0);
         x += 278;
         group_label(x0, x - x0, "Fit");
     }
@@ -2483,7 +2492,7 @@ static void doc_draw(void)
         }
     }
     Pos sa, sb;
-    int has_sel = ed_has_sel();
+    int has_sel = ed_has_sel() && !reading;
     ed_sel_range(&sa, &sb);
     /* first visible paragraph */
     Pos first = view_to_pos(0, (scroll_y - 10) / zoom);
@@ -2532,7 +2541,7 @@ static void doc_draw(void)
     }
     /* caret */
     float cx, cy, ch;
-    if (!osk && !modal.active && ((frame / 30) & 1 || ed_has_sel() == 0 ? (frame / 30) % 2 == 0 : 0) &&
+    if (!reading && !osk && !modal.active && ((frame / 30) & 1 || ed_has_sel() == 0 ? (frame / 30) % 2 == 0 : 0) &&
         pos_to_view(caret, &cx, &cy, &ch)) {
         float x = pl + cx * zoom, y = sy(cy);
         gfx_rect((int)x, y, 1.5f, ch * zoom, RGB(0, 0, 0));
@@ -2828,8 +2837,51 @@ static void typed_rule(void)
 }
 
 /* --------------------------------------------------------------- input */
+/* moves the page down by so much of a screenful; negative goes up */
+static void read_on(float screens)
+{
+    scroll_y += screens * view_h();
+    clamp_scroll();
+}
+
+static void read_key(const input_key_event *ev)
+{
+    switch (ev->code) {
+    case 0x29: /* Esc */
+        reading = 0;
+        break;
+    case 0x52: /* up, down */
+        read_on(-0.1f);
+        break;
+    case 0x51:
+        read_on(0.1f);
+        break;
+    case 0x50: /* left, Page Up, Backspace */
+    case 0x4B:
+    case 0x2A:
+        read_on(-0.9f);
+        break;
+    case 0x4F: /* right, Page Down, space, Enter */
+    case 0x4E:
+    case 0x2C:
+    case 0x28:
+        read_on(0.9f);
+        break;
+    case 0x4A: /* Home, End */
+        scroll_y = 0;
+        break;
+    case 0x4D:
+        read_on((float)doc_height);
+        break;
+    }
+}
+
 static void handle_key(const input_key_event *ev)
 {
+    if (reading) {
+        read_key(ev);
+        return;
+    }
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (osk) return;
     if (help_open) {
@@ -3427,6 +3479,38 @@ static void click_in_doc(void)
     }
 }
 
+static void read_frame(u32 bd, u32 bh)
+{
+    input_key_event ev;
+    while (INPUT_KeyPop(&ev))
+        handle_key(&ev);
+    rep_on = 0;
+    if (rep(0, bh & WPAD_BUTTON_UP)) read_on(-0.1f);
+    if (rep(1, bh & WPAD_BUTTON_DOWN)) read_on(0.1f);
+    if (rep(2, bh & WPAD_BUTTON_LEFT)) read_on(-0.9f);
+    if (rep(3, bh & WPAD_BUTTON_RIGHT)) read_on(0.9f);
+    if (bd & WPAD_BUTTON_PLUS) set_zoom(zoom + 0.1333f);
+    if (bd & WPAD_BUTTON_MINUS) set_zoom(zoom - 0.1333f);
+    if (bd & WPAD_BUTTON_HOME) reading = 0;
+    int wheel = 0, dx, dy;
+    INPUT_MouseDelta(&dx, &dy, &wheel);
+    scroll_y -= wheel * 40;
+    doc_layout();
+    clamp_scroll();
+    gfx_begin();
+    gfx_rect(0, 0, gfx_w(), gfx_h(), C_WORK);
+    doc_draw();
+    float y = gfx_h() - STATUS_H;
+    gfx_rect(0, y, gfx_w(), STATUS_H, C_BLUE);
+    gfx_text(0, 11, "Read Mode: arrows turn the page, Esc or HOME closes", 8, y + STATUS_H - 6, C_WHITE);
+    ui_click = click_raw;
+    gfx_rect(gfx_w() - 70, y + 2, 62, STATUS_H - 4, C_WHITE);
+    if (btn(gfx_w() - 70, y + 2, 62, STATUS_H - 4, "Close", 0, 11, 0, 1)) reading = 0;
+    ui_click = 0;
+    draw_cursor();
+    gfx_end();
+}
+
 int main(int argc, char **argv)
 {
     /* locate fonts next to the executable, else /apps/WiiWord */
@@ -3481,6 +3565,11 @@ int main(int argc, char **argv)
             my = iy;
         }
         dbl_click = 0;
+
+        if (reading) {
+            read_frame(bd, bh);
+            continue;
+        }
 
         if (WIIUPDATE_TakeNotice()) set_toast("An update is available (File > Update).");
 
