@@ -20,6 +20,7 @@
 #include "recent.h"
 #include <strings.h>
 #include "image.h"
+#include "autofix.h"
 #include "sheet.h"
 #include "spell.h"
 #include "xlsx.h"
@@ -82,6 +83,7 @@ enum {
     CMD_PDF,
     CMD_CALC,
     CMD_SPELL,
+    CMD_AUTOCORR,
     CMD_SPELLPICK,
     CMD_SPELLSKIP,
     CMD_SAVEAS,
@@ -2531,6 +2533,42 @@ static void on_osk_csv(const char *t)
 
 /* ------------------------------------------------------------ editing */
 /* 0 when the cell refuses the entry */
+static int autocorrect = 1;
+
+/* The typed words with common typos put right; 0 when there are none. Only whole words of three letters or more:
+ * a cell often holds codes and figures, so the signs and single letters Word changes are left as typed. */
+static int corrected(const char *txt, char *out, size_t size)
+{
+    size_t used = 0;
+    int changed = 0;
+    for (const char *p = txt; *p;) {
+        size_t n = strcspn(p, " ");
+        const char *to = NULL;
+        size_t core = n; /* without the stop or comma after it */
+        while (core && strchr(".,;:!?", p[core - 1]))
+            core--;
+        for (int k = 0; core >= 3 && !to && k < (int)(sizeof autofix / sizeof autofix[0]); k++) {
+            const char *from = autofix[k][0];
+            if (strlen(from) == core && !strncasecmp(p, from, core) && ((from[0] | 32) - 'a') >= 0 &&
+                ((from[0] | 32) - 'a') < 26)
+                to = autofix[k][1];
+        }
+        size_t add = to ? strlen(to) : core;
+        if (used + add + (n - core) + 2 >= size) return 0;
+        memcpy(out + used, to ? to : p, add);
+        if (to && p[0] >= 'A' && p[0] <= 'Z' && out[used] >= 'a' && out[used] <= 'z') out[used] -= 32;
+        used += add;
+        changed |= to != NULL;
+        memcpy(out + used, p + core, n - core);
+        used += n - core;
+        p += n;
+        while (*p == ' ' && used + 2 < size)
+            out[used++] = *p++;
+    }
+    out[used] = 0;
+    return changed;
+}
+
 static int commit_input(const char *txt)
 {
     const PickList *pl = list_at(SH(), ar, ac);
@@ -2540,6 +2578,13 @@ static int commit_input(const char *txt)
     }
     ckpt();
     sheet_set_input(SH(), ar, ac, txt);
+    static char fixed[600];
+    const Cell *now = sheet_cell(SH(), ar, ac, 0);
+    if (autocorrect && !pl && txt[0] != '=' && txt[0] != '\'' && now && now->type == V_STR &&
+        corrected(txt, fixed, sizeof fixed)) {
+        ckpt(); /* so that one Undo brings back what was typed */
+        sheet_set_input(SH(), ar, ac, fixed);
+    }
     if (txt[0] == '=') { /* a list shows as an error until it is given room, so say how */
         int n = sheet_spill(SH(), ar, ac, 0);
         if (n > 0)
@@ -3978,6 +4023,10 @@ static void do_cmd(int cmd, int arg)
         else
             spell_from(ar, ac, 0);
         break;
+    case CMD_AUTOCORR:
+        autocorrect = !autocorrect;
+        ui_toast(autocorrect ? "AutoCorrect is on." : "AutoCorrect is off.");
+        break;
     case CMD_SPELLPICK:
         if (arg >= 0 && arg < 6) spell_pick(arg);
         break;
@@ -5380,8 +5429,9 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 60, 52, "Spelling", 0, 11, 0, 1)) do_cmd(CMD_SPELL, 0);
-        x += 64;
+        if (ui_btn(x, y, 76, 25, "Spelling", 0, 11, 0, 1)) do_cmd(CMD_SPELL, 0);
+        if (ui_btn(x, y + 27, 76, 25, "AutoCorrect", 0, 10, autocorrect, 1)) do_cmd(CMD_AUTOCORR, 0);
+        x += 80;
         ui_group_label(x0, x - x0, "Proofing");
     }
 }
