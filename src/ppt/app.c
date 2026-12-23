@@ -154,6 +154,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
     {"Shift+F3", "Change case"},
+    {"Alt+Shift+Up / Down", "Move a bullet"},
     {"Ctrl+drag", "Drag away a copy"},
     {"Shift while dragging", "Keep straight, keep shape"},
     {"Shift+arrows, drag", "Select text in a box"},
@@ -2950,6 +2951,21 @@ static void handle_key(const input_key_event *ev)
             cell_set(t, tcell, buf);
             return;
         }
+    }
+    if (edit_obj >= 0 && (ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) &&
+        (ev->code == 0x52 || ev->code == 0x51)) { /* swap this line with the one above or below */
+        Obj *o = &CS()->o[edit_obj];
+        int other = ep + (ev->code == 0x52 ? -1 : 1);
+        if (ep < o->np && other >= 0 && other < o->np) {
+            ckpt();
+            SPara t = o->p[ep];
+            o->p[ep] = o->p[other];
+            o->p[other] = t;
+            ep = other;
+            mark = -1;
+            deck_modified = 1;
+        }
+        return;
     }
     if (edit_obj >= 0 && mark_key(ev)) return;
     if (ev->code == 0x3C && (ev->mods & INPUT_MOD_SHIFT)) {
