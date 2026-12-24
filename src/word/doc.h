@@ -284,7 +284,8 @@ int pos_to_view(Pos p, float *x, float *absy, float *h);
 Pos view_to_pos(float x, float absy);
 int doc_word_count(void);
 int doc_sel_words(void);
-int ed_insert_contents(void); /* 0 when there are no headings */
+void ed_cross_ref(int heading); /* that heading's words and page number, as they are now, at the caret */
+int ed_insert_contents(void);   /* 0 when there are no headings */
 int ed_sort_paras(
     int desc); /* the selected paragraphs A to Z, or Z to A, or all; 0 if a table or picture is in the way */
 int cell_joined(const Para *p, int col, int up); /* whether that cell is part of its neighbour */

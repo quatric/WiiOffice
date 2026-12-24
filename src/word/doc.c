@@ -3086,6 +3086,27 @@ static void number_contents(int at, const int *head, int n)
     }
 }
 
+void ed_cross_ref(int heading)
+{
+    if (heading < 0 || heading >= D.n) return;
+    const Para *q = &D.p[heading];
+    char line[240];
+    int len = 0;
+    for (int i = 0; i < q->len && len < 200; i++) {
+        u32 c = q->t[i];
+        if (c < 32) c = ' ';
+        if (c < 0x80)
+            line[len++] = c;
+        else if (c < 0x800)
+            line[len++] = 0xC0 | c >> 6, line[len++] = 0x80 | (c & 63);
+        else
+            line[len++] = 0xE0 | (c >> 12 & 15), line[len++] = 0x80 | (c >> 6 & 63), line[len++] = 0x80 | (c & 63);
+    }
+    int page = q->nln ? (int)(q->ln[0].absy / (PG.h + PAGE_GAP)) + 1 : 1;
+    snprintf(line + len, sizeof line - len, " (page %d)", page);
+    ed_insert_utf8(line);
+}
+
 /* ------------------------------------------------------------ spelling */
 /* a letter that can be part of a word; a curly apostrophe counts as a straight one */
 static int word_letter(u32 c)

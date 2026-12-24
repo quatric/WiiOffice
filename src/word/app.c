@@ -143,6 +143,8 @@ enum {
     CMD_FOOTNOTE,
     CMD_NOTEMENU,
     CMD_CAPTION,
+    CMD_XREFMENU,
+    CMD_XREF,
     CMD_CAPMENU,
     CMD_FIGURES,
     CMD_TABMENU,
@@ -1353,6 +1355,28 @@ static void do_cmd(int cmd, int arg)
         if (!n) set_toast("Give a line a Title or Heading style to list it here.");
         break;
     }
+    case CMD_XREFMENU: {
+        popup_close();
+        int n = 0;
+        for (int i = 0; i < D.n && n < 100; i++) {
+            const Para *p = &D.p[i];
+            if (p->style == ST_NORMAL || !p->len || p->tbl) continue;
+            char name[48];
+            int len = 0;
+            for (int k = 0; k < p->len && len < 40; k++)
+                name[len++] = p->t[k] >= 32 && p->t[k] < 127 ? (char)p->t[k] : '?';
+            name[len] = 0;
+            popup_add(name, CMD_XREF, i, 0xFFFFFFFF, 0);
+            n++;
+        }
+        if (!n) set_toast("Give a line a Title or Heading style to refer to it.");
+        break;
+    }
+    case CMD_XREF:
+        ck(0);
+        ed_cross_ref(arg);
+        want_scroll = 1;
+        break;
     case CMD_CONTENTS:
         ck(0);
         if (ed_update_toc())
@@ -1770,6 +1794,7 @@ static void do_cmd(int cmd, int arg)
         popup_close();
         popup_add("Caption...", CMD_CAPTION, 0, 0xFFFFFFFF, 0);
         popup_add("Table of figures", CMD_FIGURES, 0, 0xFFFFFFFF, 0);
+        popup_add("Cross-reference...", CMD_XREFMENU, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_FIGURES:
         ck(0);
