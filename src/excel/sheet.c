@@ -5719,11 +5719,28 @@ int rule_paint(Sheet *sh, const Rule *q, const RuleSeen *seen, int r, int c, u32
     case RULE_BAR: {
         double from = seen->lo > 0 ? 0 : seen->lo;
         *part = seen->hi > from ? (float)((v.n - from) / (seen->hi - from)) : 0;
-        *rgb = 0x9BBBE6;
+        *rgb = q->fill ? q->fill & 0xFFFFFF : 0x9BBBE6;
         return PAINT_BAR;
     }
     default: { /* red through yellow to green */
         float k = seen->hi > seen->lo ? (float)((v.n - seen->lo) / (seen->hi - seen->lo)) : 0.5f;
+        if (q->fill && q->ink) { /* the file's colours: low to high, by way of a middle one if it has one */
+            u32 from = q->fill, to = q->ink;
+            float t = k;
+            if (q->mid) {
+                if (k < 0.5f)
+                    to = q->mid, t = k * 2;
+                else
+                    from = q->mid, t = (k - 0.5f) * 2;
+            }
+            u32 out = 0;
+            for (int sh_ = 0; sh_ <= 16; sh_ += 8) {
+                int x = from >> sh_ & 255, y = to >> sh_ & 255;
+                out |= (u32)(x + (int)((y - x) * t)) << sh_;
+            }
+            *rgb = out;
+            return PAINT_FILL;
+        }
         int R = k < 0.5f ? 248 + (int)((255 - 248) * k * 2) : 255 - (int)((255 - 99) * (k - 0.5f) * 2);
         int G = k < 0.5f ? 105 + (int)((235 - 105) * k * 2) : 235 - (int)((235 - 190) * (k - 0.5f) * 2);
         int Bl = k < 0.5f ? 107 + (int)((132 - 107) * k * 2) : 132 - (int)((132 - 123) * (k - 0.5f) * 2);

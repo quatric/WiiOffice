@@ -112,7 +112,9 @@ typedef struct {
     s16 r1, c1, r2, c2;
     u8 type;
     double val;    /* what RULE_GT and RULE_LT compare with */
-    u32 fill, ink; /* RULE_FORMULA: the file's own colours, with the top byte set; 0 for none */
+    u32 fill, ink; /* the file's own colours, with the top byte set, 0 for none: a formula rule's, a data bar's
+                      (fill), or a colour scale's low (fill) and high (ink) */
+    u32 mid;       /* and a three-colour scale's middle */
 } Rule;
 /* formulas of highlighting rules are kept once each; keep returns 0 when there is no room */
 int rule_formula_keep(const char *f);

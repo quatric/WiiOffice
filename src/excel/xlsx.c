@@ -904,7 +904,9 @@ static int map_numfmt(Styles *s, int id)
 /* ================================================================ sheet */
 typedef struct {
     Sheet *sh;
-    int rule; /* the conditional format being read, or -1 */
+    int rule;
+    int tinting, ntints; /* 1 + the bar or scale rule whose colours are being read */
+    u32 tints[3];        /* the conditional format being read, or -1 */
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
     int in_band;    /* 1 reading the page header, 2 the footer */
@@ -1109,6 +1111,8 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *t = attr(a, "type");
         if (x->rule >= 0 && t && (!strcmp(t, "dataBar") || !strcmp(t, "colorScale"))) {
             x->pend.type = !strcmp(t, "dataBar") ? RULE_BAR : RULE_SCALE;
+            x->pend.fill = x->pend.ink = x->pend.mid = 0;
+            x->tinting = x->sh->nrule + 1, x->ntints = 0; /* its colours follow */
             x->sh->rules[x->sh->nrule++] = x->pend;
             x->rule = -1;
         } else if (x->rule >= 0 && t && !strcmp(t, "duplicateValues")) {
@@ -1152,6 +1156,12 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "formula") && x->rule >= 0 && x->pend.type >= RULE_GT) {
         x->in_formula = 1;
         buf_clear(&x->cf);
+    } else if (!strcmp(l, "color") && x->tinting) {
+        const char *rgb = attr(a, "rgb");
+        if (x->ntints < 3)
+            x->tints[x->ntints] =
+                rgb && strlen(rgb) >= 6 ? (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000 : 0;
+        x->ntints++;
     } else if (!strcmp(l, "tabColor")) {
         const char *rgb = attr(a, "rgb");
         if (rgb && strlen(rgb) >= 6) x->sh->tab = (u32)strtoul(rgb + strlen(rgb) - 6, NULL, 16) | 0x1000000;
@@ -1448,6 +1458,15 @@ static void sx_end(void *ud, const char *el)
         char *to = x->in_band == 1 ? x->sh->head : x->sh->foot;
         snprintf(to, sizeof x->sh->head, "%.*s", (int)x->cf.n, x->cf.b ? (char *)x->cf.b : "");
         x->in_band = 0;
+    } else if (x->tinting && (!strcmp(l, "colorScale") || !strcmp(l, "dataBar"))) {
+        Rule *q = &x->sh->rules[x->tinting - 1];
+        if (q->type == RULE_BAR && x->ntints == 1)
+            q->fill = x->tints[0];
+        else if (q->type == RULE_SCALE && x->ntints == 2 && x->tints[0] && x->tints[1])
+            q->fill = x->tints[0], q->ink = x->tints[1];
+        else if (q->type == RULE_SCALE && x->ntints == 3 && x->tints[0] && x->tints[1] && x->tints[2])
+            q->fill = x->tints[0], q->mid = x->tints[1], q->ink = x->tints[2];
+        x->tinting = 0;
     } else if (!strcmp(l, "formula") && x->in_formula) {
         x->in_formula = 0;
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
@@ -2991,6 +3010,21 @@ int xlsx_save(const char *path)
                       "<cfRule type=\"cellIs\" dxfId=\"%d\" priority=\"%d\" operator=\"%s\"><formula>%.15g</formula>"
                       "</cfRule></conditionalFormatting>",
                       q->type == RULE_GT ? 1 : 0, i + 1, q->type == RULE_GT ? "greaterThan" : "lessThan", q->val);
+                continue;
+            }
+            if (q->type == RULE_SCALE && q->fill && q->ink) {
+                buf_f(&sx, "<cfRule type=\"colorScale\" priority=\"%d\"><colorScale><cfvo type=\"min\"/>", i + 1);
+                if (q->mid) buf_s(&sx, "<cfvo type=\"percentile\" val=\"50\"/>");
+                buf_f(&sx, "<cfvo type=\"max\"/><color rgb=\"FF%06X\"/>", q->fill & 0xFFFFFF);
+                if (q->mid) buf_f(&sx, "<color rgb=\"FF%06X\"/>", q->mid & 0xFFFFFF);
+                buf_f(&sx, "<color rgb=\"FF%06X\"/></colorScale></cfRule></conditionalFormatting>", q->ink & 0xFFFFFF);
+                continue;
+            }
+            if (q->type == RULE_BAR && q->fill) {
+                buf_f(&sx,
+                      "<cfRule type=\"dataBar\" priority=\"%d\"><dataBar><cfvo type=\"min\"/><cfvo type=\"max\"/>"
+                      "<color rgb=\"FF%06X\"/></dataBar></cfRule></conditionalFormatting>",
+                      i + 1, q->fill & 0xFFFFFF);
                 continue;
             }
             buf_f(
