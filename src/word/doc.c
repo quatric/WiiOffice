@@ -367,7 +367,7 @@ static float adv_at(const Para *p, int i, float xcur)
     Fmt f = fmt_of(p->f[i]);
     if (c == '\t') return tab_adv(p, i, xcur);
     if (c == '\n') return 0;
-    return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f);
+    return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f) + f.track / 20.0f;
 }
 
 static u32 fills[255];

@@ -15,6 +15,13 @@ void text_copy(char *to, int cap, const char *s); /* zipio.c; its header would c
 
 const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 
+/* underlines other than single and double are kept by name and drawn as single */
+static const char *const ulines[] = {
+    "single",        "words",   "thick",        "dotted",     "dottedHeavy",     "dash", "dashedHeavy", "dashLong",
+    "dashLongHeavy", "dotDash", "dashDotHeavy", "dotDotDash", "dashDotDotHeavy", "wave", "wavyHeavy",   "wavyDouble"};
+#define NULINES ((int)(sizeof ulines / sizeof ulines[0]))
+
+
 /* a number from a file, kept small enough that sums with it cannot overflow */
 static int whole(const char *s)
 {
@@ -906,6 +913,13 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             const char *v = attr(a, "w:val");
             s->rf.flags &= ~(F_U | F_DBLU);
             if (onoff(a)) s->rf.flags |= v && !strncmp(v, "double", 6) ? F_DBLU : F_U;
+            s->rf.uline = 0;
+            for (int i = 1; v && i < NULINES; i++)
+                if (!strcmp(v, ulines[i])) s->rf.uline = i;
+        } else if (!strcmp(el, "w:spacing")) {
+            const char *v = attr(a, "w:val");
+            int tw = v ? whole(v) : 0;
+            s->rf.track = tw > 1000 ? 1000 : tw < -100 ? -100 : tw;
         } else if (!strcmp(el, "w:strike")) {
             if (onoff(a))
                 s->rf.flags |= F_S;
@@ -1469,10 +1483,16 @@ static void put_rpr(Buf *b, Fmt f)
     if (f.flags & F_S) buf_s(b, "<w:strike/>");
     if (f.flags & F_DSTRIKE) buf_s(b, "<w:dstrike/>");
     if (f.flags & F_HIDDEN) buf_s(b, "<w:vanish/>");
+    if (f.track) {
+        snprintf(t, sizeof t, "<w:spacing w:val=\"%d\"/>", f.track);
+        buf_s(b, t);
+    }
     if (f.flags & F_DBLU)
         buf_s(b, "<w:u w:val=\"double\"/>");
-    else if (f.flags & F_U)
-        buf_s(b, "<w:u w:val=\"single\"/>");
+    else if (f.flags & F_U) {
+        snprintf(t, sizeof t, "<w:u w:val=\"%s\"/>", ulines[f.uline < NULINES ? f.uline : 0]);
+        buf_s(b, t);
+    }
     if (f.flags & F_HL) {
         buf_s(b, "<w:highlight w:val=\"");
         buf_s(b, hl_words[f.hl < HL_COUNT ? f.hl : 0]);

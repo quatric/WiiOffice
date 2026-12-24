@@ -2367,7 +2367,8 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
                 Fmt f = fmt_of(p->f[i]);
                 float adv = p->t[i] == '\t'   ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
                             : p->t[i] == '\n' ? 0
-                                              : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f);
+                                              : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f) +
+                                                    f.track / 20.0f;
                 adv += ln_stretch(l, p->t[i], i);
                 if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
                 px += adv * zoom;
@@ -2395,7 +2396,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         else if (cp == '\n')
             adv = 0;
         else
-            adv = gfx_adv_em(face, shown_char(cp, f)) * pt + (big ? 3 : 0);
+            adv = gfx_adv_em(face, shown_char(cp, f)) * pt + (big ? 3 : 0) + f.track / 20.0f;
         adv += ln_stretch(l, cp, i);
         if (cp == '\t') {
             int lead = tab_leader(p, i, xcur);

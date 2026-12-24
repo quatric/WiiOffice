@@ -10,7 +10,10 @@ typedef struct {
     u8 hl;   /* which colour F_HL marks in, an index into hl_colors; 0 is yellow */
     u8 foot; /* 1 + the footnote this is the number of, or 0; see doc_feet. Also keeps the struct free of gaps */
     u32 color;
-} Fmt; /* size2 = half-points */
+    s16 track; /* extra room after each letter, in twentieths of a point */
+    u8 uline;  /* which kind of underline F_U is, an index into the names in docx.c; 0 is single */
+    u8 spare;  /* keeps the struct free of gaps */
+} Fmt;         /* size2 = half-points */
 enum {
     F_B = 1,
     F_I = 2,

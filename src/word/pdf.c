@@ -35,6 +35,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
     for (int i = l->start; i < l->end; i++) {
         u32 cp = p->t[i];
         Fmt f = fmt_of(p->f[i]);
+        int tracked = i > l->start && fmt_of(p->f[i - 1]).track;
         float size = char_pt(cp, f), full = f.size2 / 2.0f;
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0);
         if (!i && drop_size(p)) size = drop_size(p), by = base + drop_fall(p);
@@ -42,7 +43,8 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         float adv = cp == '\n' ? 0 : line_x_at(p, l, i + 1) - x;
         u32 col = f.link ? 0x0563C1 : f.color & 0xFFFFFF;
         int gap = cp == ' ' || cp == '\t' || cp == '\n' || cp == 0xA0;
-        if (n && (gap || n >= (int)sizeof run || face_no(f) != face || size != pt || by != ry || col != ink)) {
+        if (n && (gap || f.track || tracked || n >= (int)sizeof run || face_no(f) != face || size != pt || by != ry ||
+                  col != ink)) {
             pdfw_words(o, run, n, face, pt, rx, ry, ink);
             n = 0;
         }
