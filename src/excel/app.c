@@ -3935,9 +3935,10 @@ static void next_scale(Sheet *sh)
 static void on_osk_format(const char *s)
 {
     if (!*s) return;
-    int id = code_shows(s) ? code_add(s, strchr(s, '%') ? NF_PERCENT2 : NF_2DEC) : 0;
+    int near = strpbrk(s, "0#") ? strchr(s, '%') ? NF_PERCENT2 : NF_2DEC : NF_DATE;
+    int id = code_shows(s) ? code_add(s, near) : 0;
     if (!id) {
-        ui_toast("That format cannot be shown here. Use 0 and # with signs or quoted words.");
+        ui_toast("That format cannot be shown here. Try 0.00, #,##0 or d-mmm-yy.");
         return;
     }
     apply_style(st_ownfmt, id, 0);

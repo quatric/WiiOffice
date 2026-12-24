@@ -494,8 +494,40 @@ static void group_thousands(char *buf, size_t bufsz)
 
 /* A number as a format such as #,##0.0" kg" or 000;(000);"-" shows it. 0 when the format asks for something not
  * done here (dates, fractions, powers of ten, conditions, digits split by signs). */
+static int date_mask(const char *f);
+static void date_text(double serial, const char *f, char *out, int size);
+
+/* The date or time pattern in a format, without its language and colour marks; 0 when it isn't one, or asks for
+ * something not done here (elapsed time, parts of a second, padding). */
+static int date_part(const char *code, char out[64])
+{
+    int n = 0, quoted = 0;
+    for (const char *p = code; *p && (quoted || *p != ';') && n < 62; p++) {
+        if (*p == '"')
+            quoted = !quoted;
+        else if (!quoted && *p == '\\' && p[1])
+            out[n++] = *p++;
+        else if (!quoted && *p == '[') {
+            const char *e = strchr(p, ']');
+            if (!e || !(p[1] == '$' && p[2] == '-')) return 0; /* a currency sign or an elapsed time */
+            p = e;
+            continue;
+        } else if (!quoted && strchr("#0?@_*%", *p))
+            return 0;
+        out[n++] = *p;
+    }
+    out[n] = 0;
+    return date_mask(out);
+}
+
 static int own_format(double v, const char *code, char *out, int n)
 {
+    char when[64];
+    if (date_part(code, when)) {
+        if (!(v >= 0 && v < 2958466)) return 0;
+        date_text(v, when, out, n);
+        return 1;
+    }
     const char *part[4] = {code};
     int parts = 1, quoted = 0;
     for (const char *p = code; *p; p++) {
@@ -599,7 +631,8 @@ static int own_format(double v, const char *code, char *out, int n)
 
 int code_shows(const char *code)
 {
-    char o[128];
+    char o[128], when[64];
+    if (strlen(code) < 64 && date_part(code, when)) return 1;
     return strlen(code) < 64 && strpbrk(code, "0#") && own_format(1234.5, code, o, sizeof o) &&
            own_format(-1234.5, code, o, sizeof o) && own_format(0, code, o, sizeof o);
 }
