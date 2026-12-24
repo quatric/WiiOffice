@@ -1939,13 +1939,11 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_HEADER:
         running_at = docx_section_of(caret.p);
-        osk_open(7, running_at < 0 ? "Header text" : "Header text (this section)",
-                 running_at < 0 ? PG.header : docx_section_running(running_at, 0), 0);
+        osk_open(7, "Header text", running_at < 0 ? PG.header : docx_section_running(running_at, 0), 0);
         break;
     case CMD_FOOTER:
         running_at = docx_section_of(caret.p);
-        osk_open(9, running_at < 0 ? "Footer text" : "Footer text (this section)",
-                 running_at < 0 ? PG.footer : docx_section_running(running_at, 1), 0);
+        osk_open(9, "Footer text", running_at < 0 ? PG.footer : docx_section_running(running_at, 1), 0);
         break;
     case CMD_AUTOCORR:
         autocorrect = !autocorrect;
@@ -4057,14 +4055,18 @@ int main(int argc, char **argv)
                         ck(0);
                         if (running_at < 0)
                             ed_set_footer(buf);
-                        else if (docx_set_running(running_at, 1, buf))
+                        else if (docx_set_running(running_at, 1, buf)) {
                             doc_modified = 1;
+                            set_toast("Changed this section's footer.");
+                        }
                     } else if (osk_purpose == 7) {
                         ck(0);
                         if (running_at < 0)
                             ed_set_header(buf);
-                        else if (docx_set_running(running_at, 0, buf))
+                        else if (docx_set_running(running_at, 0, buf)) {
                             doc_modified = 1;
+                            set_toast("Changed this section's header.");
+                        }
                     } else if (osk_purpose == 5) {
                         if (repl_one) {
                             snprintf(repl_s, sizeof repl_s, "%.63s", buf);
