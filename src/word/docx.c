@@ -842,9 +842,16 @@ static u16 sect_keep(const char *xml)
 
 /* The headers and footers of sections that end part way through, each kept as the part it was */
 #define MAXHPART 100
+#define MAXHPIC  4
 static struct {
-    u8 footer;
+    u8 footer, npic;
     char *xml;
+    char *was, *rels; /* its own relationships as read, and as they are to be written; NULL with none */
+    struct {
+        u8 *data;
+        long n;
+        char name[24];
+    } pic[MAXHPIC];
 } hparts[MAXHPART];
 static int nhparts;
 
@@ -870,23 +877,119 @@ static int part_of(const char *rels, const char *rid, char *name, int size)
     return 1;
 }
 
-/* a reference written again to name the kept copy. A header with pictures or links of its own is not kept:
- * those would point at nothing */
+/* the value of an attribute within one relationship, "" without it */
+static void rel_value(const char *at, const char *end, const char *name, char *out, int size)
+{
+    out[0] = 0;
+    const char *v = strstr(at, name);
+    if (!v || v > end) return;
+    v += strlen(name);
+    int n = 0;
+    while (*v && *v != '"' && n < size - 1)
+        out[n++] = *v++;
+    out[n] = 0;
+}
+
+/* A part's own relationships, for part number k: links are kept as they are, pictures are taken along under
+ * names of their own. 0 if it names anything else, which could not be carried */
+static int part_rels(int k, const char *was, const u8 *z, long zn)
+{
+    Buf out = {0};
+    buf_s(&out, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+    int ok = 1;
+    static long held; /* of pictures kept this way, all told */
+    for (const char *at = was; ok && (at = strstr(at, "<Relationship ")) != NULL; at++) {
+        const char *end = strchr(at, '>');
+        char id[64], type[160], target[1024], mode[16];
+        if (!end) break;
+        rel_value(at, end, " Id=\"", id, sizeof id);
+        rel_value(at, end, " Type=\"", type, sizeof type);
+        rel_value(at, end, " Target=\"", target, sizeof target);
+        rel_value(at, end, " TargetMode=\"", mode, sizeof mode);
+        if (!strcmp(mode, "External")) { /* the values are still escaped, as they were */
+            {
+                char line[400];
+                snprintf(line, sizeof line, "<Relationship Id=\"%s\" Type=\"%s\" TargetMode=\"External\" Target=\"", id,
+                         type);
+                buf_s(&out, line);
+            }
+            buf_s(&out, target);
+            buf_s(&out, "\"/>");
+            continue;
+        }
+        const char *dot = strrchr(target, '.');
+        int j = hparts[k].npic;
+        static const char *const kinds[] = {"png", "jpg", "jpeg", "gif", "emf", "wmf", "tif", "tiff"};
+        int kind = 0;
+        while (kind < 8 && (!dot || strcasecmp(dot + 1, kinds[kind])))
+            kind++;
+        ok = kind < 8 && strstr(type, "/image") && j < MAXHPIC;
+        if (!ok) break;
+        char name[1100];
+        snprintf(name, sizeof name, "%s%s", *target == '/' ? "" : "word/", *target == '/' ? target + 1 : target);
+        long n = 0;
+        u8 *data = zip_extract(z, zn, name, &n);
+        ok = data && n > 0 && held + n < 4 * 1024 * 1024;
+        if (!ok) {
+            free(data);
+            break;
+        }
+        held += n;
+        hparts[k].pic[j].data = data;
+        hparts[k].pic[j].n = n;
+        snprintf(hparts[k].pic[j].name, sizeof hparts[k].pic[j].name, "sec%d_%d.%s", k, j, kinds[kind]);
+        {
+            char line[400];
+            snprintf(line, sizeof line, "<Relationship Id=\"%s\" Type=\"%s\" Target=\"media/%s\"/>", id, type,
+                     hparts[k].pic[j].name);
+            buf_s(&out, line);
+        }
+        hparts[k].npic++;
+    }
+    buf_s(&out, "</Relationships>");
+    if (ok && !out.bad) {
+        hparts[k].rels = (char *)out.b;
+        return 1;
+    }
+    free(out.b);
+    while (hparts[k].npic > 0) {
+        int j = --hparts[k].npic;
+        held -= hparts[k].pic[j].n;
+        free(hparts[k].pic[j].data);
+    }
+    return 0;
+}
+
+/* a reference written again to name the kept copy */
 static void sect_ref(Buf *b, const char *rels, const u8 *z, long zn, const char *el, const char **a)
 {
-    char name[200], x[160];
+    char name[200], own[240], x[160];
     if (!part_of(rels, attr(a, "r:id"), name, sizeof name)) return;
-    long len = 0;
+    long len = 0, rn = 0;
     u8 *data = zip_extract(z, zn, name, &len);
     if (!data) return;
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    snprintf(own, sizeof own, "%.*s_rels/%s.rels", (int)(base - name), name, base);
+    int needs = strstr((char *)data, "r:id=") || strstr((char *)data, "r:embed=");
+    u8 *was = needs ? zip_extract(z, zn, own, &rn) : NULL;
     int footer = !strcmp(el, "w:footerReference");
-    if (len > 0 && len < 100000 && !strstr((char *)data, "r:id=") && !strstr((char *)data, "r:embed=")) {
+    if (len > 0 && len < 100000 && (!needs || (was && rn < 100000))) {
         int k = 0;
-        while (k < nhparts && (hparts[k].footer != footer || strcmp(hparts[k].xml, (char *)data)))
+        while (k < nhparts && (hparts[k].footer != footer || strcmp(hparts[k].xml, (char *)data) ||
+                               strcmp(hparts[k].was ? hparts[k].was : "", was ? (char *)was : "")))
             k++;
-        if (k == nhparts && nhparts < MAXHPART && (hparts[k].xml = strdup((char *)data))) {
-            hparts[k].footer = (u8)footer;
-            nhparts++;
+        if (k == nhparts && nhparts < MAXHPART) {
+            memset(&hparts[k], 0, sizeof hparts[k]);
+            if ((hparts[k].xml = strdup((char *)data)) != NULL &&
+                (!was || ((hparts[k].was = strdup((char *)was)) != NULL && part_rels(k, (char *)was, z, zn)))) {
+                hparts[k].footer = (u8)footer;
+                nhparts++;
+            } else {
+                free(hparts[k].xml);
+                free(hparts[k].was);
+            }
         }
         const char *type = attr(a, "w:type");
         if (k < nhparts) {
@@ -899,6 +1002,7 @@ static void sect_ref(Buf *b, const char *rels, const u8 *z, long zn, const char 
         }
     }
     free(data);
+    free(was);
 }
 
 /* what of a section's settings is written as it was read; the references are written by sect_ref */
@@ -2674,7 +2778,7 @@ int docx_save(const char *path)
     }
     buf_s(&notes_xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                       "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
-    ZEnt ents[14 + MAXPICS + MAXHPART];
+    static ZEnt ents[14 + MAXPICS + MAXHPART * (2 + MAXHPIC)];
     int ne = 0;
     char t[512];
     buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
@@ -2913,6 +3017,24 @@ int docx_save(const char *path)
         buf_s(&dr, "</Relationships>");
         snprintf(m, sizeof m, "word/sec%d.xml", k);
         feet_ok = feet_ok && zip_add(&out, ents, &ne, m, hparts[k].xml, strlen(hparts[k].xml));
+        if (hparts[k].rels) {
+            snprintf(m, sizeof m, "word/_rels/sec%d.xml.rels", k);
+            feet_ok = feet_ok && zip_add(&out, ents, &ne, m, hparts[k].rels, strlen(hparts[k].rels));
+        }
+        for (int j = 0; j < hparts[k].npic; j++) {
+            const char *ext = strrchr(hparts[k].pic[j].name, '.') + 1;
+            snprintf(m, sizeof m, "word/media/%s", hparts[k].pic[j].name);
+            feet_ok = feet_ok && zip_add(&out, ents, &ne, m, hparts[k].pic[j].data, hparts[k].pic[j].n);
+            /* png and jpg are declared for the document's own pictures; any other kind once, here */
+            snprintf(m, sizeof m, "<Default Extension=\"%s\"", ext);
+            if (!strcmp(ext, "png") || !strcmp(ext, "jpg") || ct.bad || strstr((char *)ct.b, m)) continue;
+            snprintf(m, sizeof m, "<Default Extension=\"%s\" ContentType=\"image/%s\"/>", ext,
+                     !strcmp(ext, "tif")   ? "tiff"
+                     : !strcmp(ext, "emf") ? "x-emf"
+                     : !strcmp(ext, "wmf") ? "x-wmf"
+                                           : ext);
+            buf_s(&ct, m);
+        }
     }
     buf_s(&ct, "</Types>");
     int ok = feet_ok && !ct.bad && !doc.bad && !num.bad &&
