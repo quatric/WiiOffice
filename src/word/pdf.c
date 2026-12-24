@@ -132,6 +132,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             continue;
         }
         if (!n) face = face_no(f), pt = size, rx = x, ry = by, ink = col;
+        if (cp == 0xAD) continue; /* shown nowhere, as on screen */
         if (!n) runw = fmt_widen(f), runfx = f.effects;
         run[n++] = pdfw_western(shown_char(cp, f));
     }

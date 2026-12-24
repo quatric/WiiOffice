@@ -280,8 +280,38 @@ float para_indent(const Para *p)
 }
 
 static u32 up(u32 c);
+static struct {
+    char font[32];
+    u32 code;
+} syms[SYM_LAST - SYM_FIRST + 1]; /* for the whole run: copied text may outlive its document */
+static int nsyms;
+
+u32 sym_char(const char *font, u32 code)
+{
+    if (!font || strlen(font) >= sizeof syms[0].font) return 0;
+    for (int i = 0; i < nsyms; i++)
+        if (syms[i].code == code && !strcmp(syms[i].font, font)) return SYM_FIRST + i;
+    if (nsyms >= (int)(sizeof syms / sizeof syms[0])) return 0;
+    snprintf(syms[nsyms].font, sizeof syms[0].font, "%s", font);
+    syms[nsyms].code = code;
+    return SYM_FIRST + nsyms++;
+}
+
+int sym_named(u32 cp, const char **font, u32 *code)
+{
+    if (cp < SYM_FIRST || cp >= SYM_FIRST + nsyms) return 0;
+    *font = syms[cp - SYM_FIRST].font;
+    *code = syms[cp - SYM_FIRST].code;
+    return 1;
+}
+
 u32 shown_char(u32 c, Fmt f)
 {
+    const char *font;
+    u32 code;
+    if (sym_named(c, &font, &code)) /* we have none of those fonts: an arrow for their arrows, else a bullet */
+        return code == 0xF0E0 || code == 0xF0E8 || code == 0xF0D8 || code == 0xF0AE ? 0x2192 : 0x2022;
+    if (c == 0x2011) return '-'; /* the hyphen a line may not break at */
     return f.flags & (F_CAPS | F_SMALL) ? up(c) : c;
 }
 
@@ -377,6 +407,7 @@ static float adv_at(const Para *p, int i, float xcur)
     Fmt f = fmt_of(p->f[i]);
     if (c == '\t') return tab_adv(p, i, xcur);
     if (c == '\n') return 0;
+    if (c == 0xAD) return 0; /* a hyphen only for when the word is split, which we do not do */
     return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f) * fmt_widen(f) + f.track / 20.0f;
 }
 

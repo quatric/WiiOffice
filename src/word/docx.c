@@ -1075,7 +1075,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             ed_insert_cp('\t');
         } else if (!strcmp(el, "w:noBreakHyphen")) {
             curfmt = s->rf;
-            ed_insert_cp('-');
+            ed_insert_cp(0x2011);
+        } else if (!strcmp(el, "w:softHyphen")) {
+            curfmt = s->rf;
+            ed_insert_cp(0xAD);
         } else if (!strcmp(el, "w:cr")) {
             curfmt = s->rf;
             ed_insert_cp('\n');
@@ -1083,7 +1086,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             const char *code = attr(a, "w:char");
             unsigned long c = code ? strtoul(code, NULL, 16) : 0;
             curfmt = s->rf;
-            if (c >= 0xF000 && c <= 0xF0FF) /* private to that font: a bullet stands for it */
+            u32 kept = code ? sym_char(attr(a, "w:font"), (u32)c) : 0;
+            if (kept)
+                ed_insert_cp(kept);
+            else if (c >= 0xF000 && c <= 0xF0FF) /* private to that font: a bullet stands for it */
                 ed_insert_cp(0x2022);
             else if (c >= 32 && c < 0x10000)
                 ed_insert_cp((u32)c);
@@ -1661,6 +1667,13 @@ static int notes_n;
 
 static int framing; /* writing the one-letter paragraph Word frames as a drop cap */
 
+static int own_element(u32 c)
+{
+    const char *font;
+    u32 code;
+    return c == '\t' || c == '\n' || c == 0xAD || c == 0x2011 || sym_named(c, &font, &code);
+}
+
 static void write_para(Buf *b, const Para *p, int from, int to)
 {
     char t[160];
@@ -1827,20 +1840,32 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             }
             open = f.link;
         }
-        /* split the run at tabs and soft breaks */
+        /* split the run at tabs, soft breaks and the characters that are elements of their own */
         int k = i;
         while (k < j) {
-            if (p->t[k] == '\t' || p->t[k] == '\n') {
+            if (own_element(p->t[k])) {
                 buf_s(b, "<w:r>");
                 put_rpr(b, f);
-                buf_s(b, p->t[k] == '\t' ? "<w:tab/>" : "<w:br/>");
+                const char *font;
+                u32 code;
+                if (sym_named(p->t[k], &font, &code)) {
+                    buf_s(b, "<w:sym w:font=\"");
+                    buf_esc(b, font, strlen(font));
+                    char t[32];
+                    snprintf(t, sizeof t, "\" w:char=\"%04X\"/>", (unsigned)code);
+                    buf_s(b, t);
+                } else
+                    buf_s(b, p->t[k] == '\t'     ? "<w:tab/>"
+                             : p->t[k] == 0xAD   ? "<w:softHyphen/>"
+                             : p->t[k] == 0x2011 ? "<w:noBreakHyphen/>"
+                                                 : "<w:br/>");
                 buf_s(b, "</w:r>");
                 k++;
                 continue;
             }
             int m = k;
             Buf tx = {0};
-            while (m < j && p->t[m] != '\t' && p->t[m] != '\n') {
+            while (m < j && !own_element(p->t[m])) {
                 buf_u8(&tx, p->t[m]);
                 m++;
             }

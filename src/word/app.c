@@ -2449,7 +2449,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             for (int i = s; i < e; i++) {
                 Fmt f = fmt_of(p->f[i]);
                 float adv = p->t[i] == '\t' ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
-                            : p->t[i] == '\n'
+                            : p->t[i] == '\n' || p->t[i] == 0xAD
                                 ? 0
                                 : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f) * fmt_widen(f) +
                                       f.track / 20.0f;
@@ -2477,7 +2477,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         float adv;
         if (cp == '\t')
             adv = tab_adv(p, i, xcur);
-        else if (cp == '\n')
+        else if (cp == '\n' || cp == 0xAD)
             adv = 0;
         else
             adv = gfx_adv_em(face, shown_char(cp, f)) * pt * (big ? 1 : fmt_widen(f)) + (big ? 3 : 0) + f.track / 20.0f;
@@ -2492,7 +2492,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         }
         if ((f.flags & F_HL) && cp != '\n' && !has_sel)
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, (hl_colors[f.hl < HL_COUNT ? f.hl : 0] << 8) | 255);
-        if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
+        if (cp != '\t' && cp != '\n' && cp != ' ' && cp != 0xAD && pen + adv * zoom > 0 && pen < view_w()) {
             u32 col = f.link ? RGB(5, 99, 193) : f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
             effect_glyph(f.effects, face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
                          (float)(int)(by + 0.5f), col, big ? 1 : fmt_widen(f));

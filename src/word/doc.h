@@ -144,6 +144,11 @@ void ed_set_link(int id); /* on the selection */
 int ed_link_at_caret(void);
 void ed_link_change(int id, const char *url); /* every place that goes there; "" unlinks them */
 Fmt fmt_of(u16 id);
+/* a character a file names by its number in a symbol font stands in the text as SYM_FIRST + where it is kept */
+#define SYM_FIRST 0x100000u
+#define SYM_LAST  0x1000FFu
+u32 sym_char(const char *font, u32 code); /* 0 when the table is full */
+int sym_named(u32 cp, const char **font, u32 *code);
 /* how much wider or narrower than usual this text's letters are drawn */
 static inline float fmt_widen(Fmt f)
 {
