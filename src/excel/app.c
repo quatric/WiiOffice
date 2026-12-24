@@ -5067,6 +5067,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add(find_entire ? "Whole cell only: on" : "Whole cell only: off", CMD_FINDENTIRE, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Replace one at a time...", CMD_REPLONE, 1, 0xFFFFFFFF, 0);
         if (repl_ready) ui_popup_add("Replace this one (F4)", CMD_REPLONE, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Select data block", CMD_REGION, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_FINDCASE:
         find_case = !find_case;
@@ -5574,22 +5575,6 @@ static void ribbon_draw(void)
             do_cmd(CMD_CSVMENU, 0);
         }
         x += 68;
-        ui_vsep(x, y, 62);
-        x += 6;
-        x0 = x;
-        if (ui_btn(x, y, 56, 37, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
-        icon_find(x + 17, y + 3, RGB(80, 80, 80));
-        gfx_text(0, 11, "Find", ui_cx(0, 11, "Find", x, 56), y + 33, C_TEXT);
-        if (ui_btn(x, y + 38, 56, 18, "Options v", 0, 10, find_case || find_entire, 1)) {
-            px_ = x;
-            py_ = y + 56;
-            do_cmd(CMD_FINDMENU, 0);
-        }
-        if (ui_btn(x + 58, y, 70, 18, "Replace", 0, 10, 0, 1)) do_cmd(CMD_REPLACE, 0);
-        if (ui_btn(x + 58, y + 19, 70, 18, "Go to", 0, 10, 0, 1)) do_cmd(CMD_GOTO, 0);
-        if (ui_btn(x + 58, y + 38, 70, 18, "Fit width", 0, 10, 0, 1)) do_cmd(CMD_AUTOFIT, 0);
-        x += 132;
-        ui_group_label(x0, x - x0, "Find");
     } else if (cur_tab == TAB_VIEW) {
         x0 = x;
         static const int zs[] = {50, 75, 100, 125, 150, 200};
@@ -5635,6 +5620,23 @@ static void ribbon_draw(void)
         if (ui_btn(x, y + 27, 76, 25, "AutoCorrect", 0, 10, autocorrect, 1)) do_cmd(CMD_AUTOCORR, 0);
         x += 80;
         ui_group_label(x0, x - x0, "Proofing");
+        /* here, where there is room: at the end of the Data tab these were past the edge of the screen */
+        ui_vsep(x, y, 62);
+        x += 6;
+        x0 = x;
+        if (ui_btn(x, y, 56, 37, NULL, 0, 11, 0, 1)) do_cmd(CMD_FIND, 0);
+        icon_find(x + 17, y + 3, RGB(80, 80, 80));
+        gfx_text(0, 11, "Find", ui_cx(0, 11, "Find", x, 56), y + 33, C_TEXT);
+        if (ui_btn(x, y + 38, 56, 18, "Options v", 0, 10, find_case || find_entire, 1)) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_FINDMENU, 0);
+        }
+        if (ui_btn(x + 58, y, 70, 18, "Replace", 0, 10, 0, 1)) do_cmd(CMD_REPLACE, 0);
+        if (ui_btn(x + 58, y + 19, 70, 18, "Go to", 0, 10, 0, 1)) do_cmd(CMD_GOTO, 0);
+        if (ui_btn(x + 58, y + 38, 70, 18, "Fit width", 0, 10, 0, 1)) do_cmd(CMD_AUTOFIT, 0);
+        x += 132;
+        ui_group_label(x0, x - x0, "Find");
     }
 }
 
