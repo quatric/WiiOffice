@@ -631,6 +631,60 @@ static u32 parse_rgb(const char *s)
     return 0;
 }
 
+/* The workbook's theme, in the order a colour names it by number. Without one, Excel's usual */
+static u32 theme_rgb[10];
+
+static void theme_read(const char *xml)
+{
+    static const char *const name[10] = {"lt1",     "dk1",     "lt2",     "dk2",     "accent1",
+                                         "accent2", "accent3", "accent4", "accent5", "accent6"};
+    static const u32 usual[10] = {0xFFFFFF, 0x000000, 0xEEECE1, 0x1F497D, 0x4F81BD,
+                                  0xC0504D, 0x9BBB59, 0x8064A2, 0x4BACC6, 0xF79646};
+    for (int i = 0; i < 10; i++) {
+        theme_rgb[i] = usual[i];
+        char open[16], close[16];
+        snprintf(open, sizeof open, "<a:%s>", name[i]);
+        snprintf(close, sizeof close, "</a:%s>", name[i]);
+        const char *from = xml ? strstr(xml, open) : NULL, *to = from ? strstr(from, close) : NULL;
+        if (!to) continue;
+        const char *v = strstr(from, "lastClr=\"");
+        if (!v || v > to) v = strstr(from, "srgbClr val=\"");
+        if (v && v < to) theme_rgb[i] = (u32)strtoul(strchr(v, '"') + 1, NULL, 16) & 0xFFFFFF;
+    }
+}
+
+/* lighter (up to 1) or darker (down to -1) by the lightness, as a tint is defined */
+static u32 tinted(u32 rgb, double by)
+{
+    double r = (rgb >> 16 & 255) / 255.0, g = (rgb >> 8 & 255) / 255.0, b = (rgb & 255) / 255.0;
+    double hi = r > g ? (r > b ? r : b) : g > b ? g : b, lo = r < g ? (r < b ? r : b) : g < b ? g : b;
+    double l = (hi + lo) / 2;
+    if (by < -1 || by > 1) by = 0;
+    double to = by < 0 ? l * (1 + by) : l * (1 - by) + by;
+    /* the same hue and saturation at the new lightness: scale the distance from grey by what room there is */
+    double room = 1 - fabs(2 * l - 1), then = 1 - fabs(2 * to - 1), k = room > 0 ? then / room : 0;
+    double c[3] = {to + (r - l) * k, to + (g - l) * k, to + (b - l) * k};
+    u32 out = 0;
+    for (int i = 0; i < 3; i++)
+        out = out << 8 | (u32)(c[i] < 0 ? 0 : c[i] > 1 ? 255 : (int)(c[i] * 255 + 0.5));
+    return out;
+}
+
+/* attributes with a theme colour turned into the colour itself, so it is shown, and saved without the theme */
+static const char **themed(const char **a, const char **out, char *rgb)
+{
+    const char *which = attr(a, "theme"), *tint = attr(a, "tint");
+    int i = which ? atoi(which) : -1;
+    if (i < 0 || i > 9) return a;
+    int n = 0;
+    for (int k = 0; a[k] && n < 20; k += 2)
+        if (strcmp(a[k], "theme") && strcmp(a[k], "tint") && strcmp(a[k], "rgb")) out[n++] = a[k], out[n++] = a[k + 1];
+    snprintf(rgb, 12, "FF%06X", (unsigned)tinted(theme_rgb[i], tint ? strtod(tint, NULL) : 0));
+    out[n++] = "rgb", out[n++] = rgb;
+    out[n] = NULL;
+    return out;
+}
+
 static void rec_reset(Buf *b)
 {
     b->n = 0;
@@ -652,6 +706,9 @@ static void styles_free(Styles *s)
 
 static void st_start(void *ud, const char *el, const char **a)
 {
+    const char *swapped[24];
+    char colour[12];
+    a = themed(a, swapped, colour);
     Styles *s = ud;
     const char *l = local(el);
     if (!strcmp(l, "dxfs"))
@@ -1040,6 +1097,9 @@ static u16 msg_of(const char **a)
 
 static void sx_start(void *ud, const char *el, const char **a)
 {
+    const char *swapped[24];
+    char colour[12];
+    a = themed(a, swapped, colour);
     SX *x = ud;
     const char *l = local(el), *v;
     if (!strcmp(l, "sparklineGroup")) {
@@ -2154,6 +2214,10 @@ int xlsx_load(const char *path)
     u8 *tx = zip_extract(z, zn, "xl/styles.xml", &n);
     if (tx) {
         memset(file_dxf, 0, sizeof file_dxf);
+        long tn = 0; /* not n: that is the length of the styles */
+        u8 *th = (u8 *)zip_extract(z, zn, "xl/theme/theme1.xml", &tn);
+        theme_read((const char *)th);
+        free(th);
         parse_xml(tx, n, st_start, st_end, NULL, st);
         free(tx);
         for (int i = 0; i < st->nxf && i < MAXXF; i++) {
