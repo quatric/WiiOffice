@@ -204,6 +204,33 @@ static unsigned tab_click_frame;
 static int backstage, bs_page; /* bs_page: 0 info, 1 open */
 static char path[256];
 static float zoom = 1.0f;
+/* one letter with its effects: bits for outline, shadow, emboss and imprint, in that order */
+static void effect_glyph(int effects, int face, int px, u32 cp, float x, float y, u32 ink, float wide)
+{
+    float d = zoom < 1 ? 1 : (float)(int)(zoom + 0.5f);
+    if (effects & (4 | 8)) { /* raised or pressed in: a light edge one side, a dark one the other */
+        float up = effects & 4 ? -d : d;
+        gfx_glyph_wide(face, px, cp, x + up, y + up, RGB(200, 200, 200), wide);
+        gfx_glyph_wide(face, px, cp, x - up, y - up, RGB(96, 96, 96), wide);
+        gfx_glyph_wide(face, px, cp, x, y, RGB(255, 255, 255), wide);
+        return;
+    }
+    if (effects & 2) gfx_glyph_wide(face, px, cp, x + d, y + d, RGB(160, 160, 160), wide);
+    if (effects & 1) {
+        for (int k = 0; k < 4; k++)
+            gfx_glyph_wide(face, px, cp,
+                           x + (k == 0   ? -d
+                                : k == 1 ? d
+                                         : 0),
+                           y + (k == 2   ? -d
+                                : k == 3 ? d
+                                         : 0),
+                           ink, wide);
+        ink = RGB(255, 255, 255);
+    }
+    gfx_glyph_wide(face, px, cp, x, y, ink, wide);
+}
+
 static void uline_box(void *ud, float x, float y, float w, float h)
 {
     gfx_rect(x, y, w, h, *(const u32 *)ud);
@@ -2467,8 +2494,8 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, (hl_colors[f.hl < HL_COUNT ? f.hl : 0] << 8) | 255);
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
             u32 col = f.link ? RGB(5, 99, 193) : f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
-            gfx_glyph_wide(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
-                           (float)(int)(by + 0.5f), col, big ? 1 : fmt_widen(f));
+            effect_glyph(f.effects, face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
+                         (float)(int)(by + 0.5f), col, big ? 1 : fmt_widen(f));
         }
         if ((f.flags & F_DBLU) && cp != '\n') {
             gfx_rect(pen, base + 1.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));

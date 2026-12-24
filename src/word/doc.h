@@ -12,7 +12,7 @@ typedef struct {
     u32 color;
     s16 track;  /* extra room after each letter, in twentieths of a point */
     u8 uline;   /* which kind of underline F_U is, an index into the names in docx.c; 0 is single */
-    u8 effects; /* kept for the file only: bits in the order of effect_names in docx.c */
+    u8 effects; /* bits in the order of effect_names in docx.c; drawn on screen, not in the PDF */
     u16 scale;  /* letter width in percent, 0 is the usual; kept for the file only */
     u16 face;   /* 1 + the typeface the file named, where font is only the nearest of ours; see docx.c */
 } Fmt;          /* size2 = half-points */
