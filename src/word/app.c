@@ -2477,18 +2477,20 @@ static void running_text(const char *text, float pl, float base)
 static void row_borders(const Para *p, float pl)
 {
     float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
-    float left = pl + (PG.ml + p->ln[0].cx0) * zoom, cw = col_width() / p->tbl * zoom;
+    float left = pl + (PG.ml + p->ln[0].cx0) * zoom, wide = col_width() * zoom;
+#define X(k) (left + cell_x(p, k, wide))
     const Para *next = p + 1 < D.p + D.n && p[1].tbl == p->tbl ? p + 1 : NULL;
     for (int k = 0; k < p->tbl; k++) {
         u32 rgb = cell_joined(p, k, 0) ? 0 : cell_fill(p, k);
-        if (rgb) gfx_rect(left + cw * k, top, cw * cell_across(p, k), high, ((rgb & 0xFFFFFF) << 8) | 255);
+        if (rgb) gfx_rect(X(k), top, X(k + cell_across(p, k)) - X(k), high, ((rgb & 0xFFFFFF) << 8) | 255);
     }
     for (int k = 0; k < p->tbl; k++) { /* no line between cells that are one */
-        if (!cell_joined(p, k, 1)) gfx_rect(left + cw * k, top, cw, 2, RGB(110, 110, 110));
-        if (!next || !cell_joined(next, k, 1)) gfx_rect(left + cw * k, top + high, cw, 2, RGB(110, 110, 110));
+        if (!cell_joined(p, k, 1)) gfx_rect(X(k), top, X(k + 1) - X(k), 2, RGB(110, 110, 110));
+        if (!next || !cell_joined(next, k, 1)) gfx_rect(X(k), top + high, X(k + 1) - X(k), 2, RGB(110, 110, 110));
     }
     for (int k = 0; k <= p->tbl; k++)
-        if (!cell_joined(p, k, 0)) gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
+        if (!cell_joined(p, k, 0)) gfx_rect(X(k), top, 2, high, RGB(110, 110, 110));
+#undef X
 }
 
 /* the table's heading row, drawn again above the first row of a later page */

@@ -388,6 +388,17 @@ u32 cell_fill(const Para *p, int col)
     return p->tbl && col >= 0 && col < 32 && p->fill[col] ? fills[p->fill[col] - 1] : 0;
 }
 
+float cell_x(const Para *p, int col, float total)
+{
+    long before = 0, all = 0;
+    for (int k = 0; k < p->tbl && k < 32; k++) {
+        if (!p->colw[k]) return total * col / p->tbl; /* not all known: even */
+        if (k < col) before += p->colw[k];
+        all += p->colw[k];
+    }
+    return p->tbl <= 32 && all ? total * before / all : total * col / p->tbl;
+}
+
 int cell_joined(const Para *p, int col, int up)
 {
     if (!p->tbl || col < 0 || col >= p->tbl || col >= 32 || !(((up ? p->joinup : p->joinl) >> col) & 1)) return 0;
@@ -412,14 +423,16 @@ int cell_across(const Para *p, int col)
 /* the cells of a table row side by side, each wrapping in its own width */
 static void table_break(Para *p, float avail)
 {
-    float cw = avail / p->tbl, inner = cw - 2 * CELL_PAD, tallest = 0;
+    float inner, tallest = 0;
     int at = 0;
     p->nln = 0;
     for (int col = 0; col < p->tbl && at <= p->len; col++) {
         int end = at;
         while (end < p->len && (p->t[end] != '\t' || col == p->tbl - 1))
             end++;
-        inner = cw * cell_across(p, col) - 2 * CELL_PAD;
+        float left = cell_x(p, col, avail);
+        inner = cell_x(p, col + cell_across(p, col), avail) - left - 2 * CELL_PAD;
+        if (inner < 4) inner = 4;
         float yoff = CELL_PAD;
         int start = at, hard;
         do {
@@ -470,7 +483,7 @@ static void table_break(Para *p, float avail)
                       wvis,
                       (asc + desc) * LINE_MULT,
                       asc * LINE_MULT,
-                      col * cw + CELL_PAD +
+                      left + CELL_PAD +
                           (p->align == AL_CENTER  ? space / 2
                            : p->align == AL_RIGHT ? space
                                                   : 0),
@@ -874,9 +887,9 @@ Pos view_to_pos(float x, float absy)
     if (!p->nln) return r;
     int li = 0;
     if (p->tbl) {
-        float cw = col_width() / p->tbl;
-        int col = (int)((x - PG.ml - p->ln[0].cx0) / cw);
-        col = col < 0 ? 0 : col >= p->tbl ? p->tbl - 1 : col;
+        int col = 0;
+        while (col + 1 < p->tbl && x - PG.ml - p->ln[0].cx0 >= cell_x(p, col + 1, col_width()))
+            col++;
         while (cell_joined(p, col, 0)) /* a click anywhere on a merged cell goes to its words */
             col--;
         li = p->nln - 1;
@@ -2311,6 +2324,9 @@ void ed_table_row(int add)
         int at = caret.p + (add != 2); /* 2 is above */
         if (!doc_ins_para(at)) return;
         make_row(at, cols);
+        int beside = add == 2 ? at + 1 : at - 1;
+        if (beside >= 0 && beside < D.n && D.p[beside].tbl == cols)
+            memcpy(D.p[at].colw, D.p[beside].colw, sizeof D.p[at].colw);
         if (add == 2 && D.p[at + 1].heads) { /* put above a repeated heading, the new row is the heading now */
             D.p[at].heads = 1;
             D.p[at + 1].heads = 0;
@@ -2465,6 +2481,7 @@ void ed_table_col(int add)
             p->len++;
             p->tbl = cols + 1;
             p->joinl = p->joinup = 0; /* the columns moved */
+            memset(p->colw, 0, sizeof p->colw);
             int new_col = add == 2 ? k : k + 1;
             if (new_col < 32) {
                 memmove(p->fill + new_col + 1, p->fill + new_col, 31 - new_col);
@@ -2480,6 +2497,7 @@ void ed_table_col(int add)
             p->len -= to - from;
             p->tbl = cols - 1;
             p->joinl = p->joinup = 0;
+            memset(p->colw, 0, sizeof p->colw);
             if (k < 32) {
                 memmove(p->fill + k, p->fill + k + 1, 31 - k);
                 p->fill[31] = 0;

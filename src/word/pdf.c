@@ -210,18 +210,20 @@ static int comment_pages(PdfOut *o, int want)
 static void row_borders(PdfOut *o, const Para *p, int k)
 {
     float top = p->ln[0].absy - p->ln[0].yoff - k * (PG.h + PAGE_GAP);
-    float left = PG.ml + p->ln[0].cx0, cw = col_width() / p->tbl;
+    float left = PG.ml + p->ln[0].cx0, wide = col_width();
+#define X(c) (left + cell_x(p, c, wide))
     const Para *next = p + 1 < D.p + D.n && p[1].tbl == p->tbl ? p + 1 : NULL;
     for (int i = 0; i < p->tbl; i++) {
         u32 rgb = cell_joined(p, i, 0) ? 0 : cell_fill(p, i);
-        if (rgb) pdfw_box(o, left + cw * i, top, cw * cell_across(p, i), p->rowh, rgb & 0xFFFFFF);
+        if (rgb) pdfw_box(o, X(i), top, X(i + cell_across(p, i)) - X(i), p->rowh, rgb & 0xFFFFFF);
     }
     for (int i = 0; i < p->tbl; i++) {
-        if (!cell_joined(p, i, 1)) pdfw_box(o, left + cw * i, top, cw, 0.8f, 0x6E6E6E);
-        if (!next || !cell_joined(next, i, 1)) pdfw_box(o, left + cw * i, top + p->rowh, cw, 0.8f, 0x6E6E6E);
+        if (!cell_joined(p, i, 1)) pdfw_box(o, X(i), top, X(i + 1) - X(i), 0.8f, 0x6E6E6E);
+        if (!next || !cell_joined(next, i, 1)) pdfw_box(o, X(i), top + p->rowh, X(i + 1) - X(i), 0.8f, 0x6E6E6E);
     }
     for (int i = 0; i <= p->tbl; i++)
-        if (!cell_joined(p, i, 0)) pdfw_box(o, left + cw * i, top, 0.8f, p->rowh, 0x6E6E6E);
+        if (!cell_joined(p, i, 0)) pdfw_box(o, X(i), top, 0.8f, p->rowh, 0x6E6E6E);
+#undef X
 }
 
 static void page_out(PdfOut *o, int k)

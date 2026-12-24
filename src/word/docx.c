@@ -312,6 +312,8 @@ typedef struct {
     int head_row;      /* this table row asked to be repeated */
     int span, vmerged; /* of the cell being read */
     int in_tcpr;
+    u16 grid[32];
+    int ngrid;
     u32 cellrgb;
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
@@ -634,6 +636,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (!strcmp(el, "w:tcPr")) s->in_tcpr = 1;
+    if (!strcmp(el, "w:tblGrid") && s->in_tbl == 1) s->ngrid = 0;
+    if (!strcmp(el, "w:gridCol") && s->in_tbl == 1 && s->ngrid < 32) {
+        const char *v = attr(a, "w:w");
+        int w = v ? atoi(v) : 0;
+        s->grid[s->ngrid++] = w < 0 ? 0 : w > 60000 ? 60000 : w;
+    }
     if (!strcmp(el, "w:shd") && s->in_tcpr && !s->in_ppr) {
         const char *f = attr(a, "w:fill");
         if (f && strlen(f) == 6 && strcmp(f, "auto")) s->cellrgb = (u32)strtoul(f, NULL, 16) | 0x1000000;
@@ -754,6 +762,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         if (s->in_tbl && s->row_new) {
             D.p[caret.p].joinl = D.p[caret.p].joinup = 0;
             memset(D.p[caret.p].fill, 0, sizeof D.p[caret.p].fill);
+            memset(D.p[caret.p].colw, 0, sizeof D.p[caret.p].colw);
             s->row_new = 0;
             s->cell_pars = 1;
         }
@@ -1052,6 +1061,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         if (s->in_tbl == 1 && s->cell_idx > 0) {
             D.p[caret.p].tbl = s->cell_idx > 63 ? 63 : s->cell_idx;
             D.p[caret.p].heads = s->head_row;
+            if (s->ngrid == D.p[caret.p].tbl) memcpy(D.p[caret.p].colw, s->grid, s->ngrid * sizeof s->grid[0]);
             D.p[caret.p].before = D.p[caret.p].after = 0;
             D.p[caret.p].dirty = 1;
         }
@@ -1698,7 +1708,7 @@ static int write_table(Buf *b, int first)
 {
     int cols = D.p[first].tbl, i = first;
     char t[96];
-    int wide = (int)((PG.w - PG.ml - PG.mr) * 20 / cols);
+    float across = (PG.w - PG.ml - PG.mr) * 20; /* the table's width, in twentieths of a point */
     buf_s(b, "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>");
     static const char *side[] = {"top", "left", "bottom", "right", "insideH", "insideV"};
     for (int k = 0; k < 6; k++) {
@@ -1707,7 +1717,8 @@ static int write_table(Buf *b, int first)
     }
     buf_s(b, "</w:tblBorders></w:tblPr><w:tblGrid>");
     for (int k = 0; k < cols; k++) {
-        snprintf(t, sizeof t, "<w:gridCol w:w=\"%d\"/>", wide);
+        snprintf(t, sizeof t, "<w:gridCol w:w=\"%d\"/>",
+                 (int)(cell_x(&D.p[first], k + 1, across) - cell_x(&D.p[first], k, across) + 0.5f));
         buf_s(b, t);
     }
     buf_s(b, "</w:tblGrid>");
@@ -1725,7 +1736,8 @@ static int write_table(Buf *b, int first)
                 continue;
             }
             int span = cell_across(p, k);
-            snprintf(t, sizeof t, "<w:tc><w:tcPr><w:tcW w:w=\"%d\" w:type=\"dxa\"/>", wide * span);
+            snprintf(t, sizeof t, "<w:tc><w:tcPr><w:tcW w:w=\"%d\" w:type=\"dxa\"/>",
+                     (int)(cell_x(p, k + span, across) - cell_x(p, k, across) + 0.5f));
             buf_s(b, t);
             if (span > 1) {
                 snprintf(t, sizeof t, "<w:gridSpan w:val=\"%d\"/>", span);
