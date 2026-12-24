@@ -613,7 +613,14 @@ typedef struct {
     int nxf;
     int in_fonts, in_fills, in_borders, in_xfs, in_font, in_fill, in_border, in_xf;
     int in_numfmts, in_cellxfs;
+    int in_dxfs, ndxf; /* the looks highlighting rules give */
 } Styles;
+
+/* their colours, with the top byte set where one is given; kept past the reading of the styles for the sheets */
+#define MAXDXF 64
+static struct {
+    u32 fill, ink;
+} file_dxf[MAXDXF];
 
 static u32 parse_rgb(const char *s)
 {
@@ -647,6 +654,20 @@ static void st_start(void *ud, const char *el, const char **a)
 {
     Styles *s = ud;
     const char *l = local(el);
+    if (!strcmp(l, "dxfs"))
+        s->in_dxfs = 1;
+    else if (s->in_dxfs && !strcmp(l, "dxf"))
+        s->ndxf++;
+    else if (s->in_dxfs && s->ndxf > 0 && s->ndxf <= MAXDXF && (!strcmp(l, "color") || !strcmp(l, "bgColor"))) {
+        const char *rgb = attr(a, "rgb");
+        if (rgb && strlen(rgb) >= 6) {
+            u32 v = parse_rgb(rgb) | 0x1000000;
+            if (l[0] == 'b')
+                file_dxf[s->ndxf - 1].fill = v;
+            else
+                file_dxf[s->ndxf - 1].ink = v;
+        }
+    }
     if (s->in_font || s->in_fill || s->in_border || s->own)
         xml_open(&s->rec, l, a);
     else if ((!strcmp(l, "font") && s->in_fonts) || (!strcmp(l, "fill") && s->in_fills) ||
@@ -751,6 +772,7 @@ static void st_end(void *ud, const char *el)
 {
     Styles *s = ud;
     const char *l = local(el);
+    if (!strcmp(l, "dxfs")) s->in_dxfs = 0;
     if (s->own && !strcmp(l, "xf")) {
         s->own = 0;
         if (s->nxf > 0 && s->nxf <= MAXXF && s->rec.n > 0 && s->rec.n < 600) /* the one just counted */
@@ -1087,6 +1109,12 @@ static void sx_start(void *ud, const char *el, const char **a)
                 x->sh->rules[x->sh->nrule++] = x->pend;
             }
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "expression")) {
+            const char *id = attr(a, "dxfId");
+            int d = id ? atoi(id) : -1;
+            x->pend.type = RULE_FORMULA;
+            x->pend.fill = d >= 0 && d < MAXDXF ? file_dxf[d].fill : 0;
+            x->pend.ink = d >= 0 && d < MAXDXF ? file_dxf[d].ink : 0;
         } else if (x->rule >= 0 && t && !strcmp(t, "cellIs")) {
             const char *op = attr(a, "operator");
             if (op && (!strcmp(op, "greaterThan") || !strcmp(op, "lessThan")))
@@ -1398,7 +1426,13 @@ static void sx_end(void *ud, const char *el)
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
         double v = strtod(txt, &end);
         /* a rule that compares with another cell or a formula is not one this can draw */
-        if (x->rule >= 0 && end != txt && !*end && x->sh->nrule < MAXRULES) {
+        if (x->rule >= 0 && x->pend.type == RULE_FORMULA) {
+            int kept = x->cf.n && x->cf.n < 400 ? rule_formula_keep(txt) : 0;
+            if (kept && x->sh->nrule < MAXRULES) {
+                x->pend.val = kept;
+                x->sh->rules[x->sh->nrule++] = x->pend;
+            }
+        } else if (x->rule >= 0 && end != txt && !*end && x->sh->nrule < MAXRULES) {
             x->pend.val = v;
             x->sh->rules[x->sh->nrule++] = x->pend;
         }
@@ -2023,6 +2057,7 @@ int xlsx_load(const char *path)
     }
     u8 *tx = zip_extract(z, zn, "xl/styles.xml", &n);
     if (tx) {
+        memset(file_dxf, 0, sizeof file_dxf);
         parse_xml(tx, n, st_start, st_end, NULL, st);
         free(tx);
         for (int i = 0; i < st->nxf && i < MAXXF; i++) {
@@ -2636,13 +2671,30 @@ int xlsx_save(const char *path)
         }
         buf_s(&stx, "</xf>");
     }
+    int looks = 3;
+    for (int si = 0; si < B.n; si++)
+        for (int k = 0; k < B.s[si]->nrule; k++)
+            looks += B.s[si]->rules[k].type == RULE_FORMULA;
+    buf_f(
+        &stx,
+        "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"%d\">",
+        looks);
     buf_s(
         &stx,
-        "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles><dxfs count=\"3\">"
         "<dxf><font><color rgb=\"FF9C0006\"/></font><fill><patternFill><bgColor rgb=\"FFFFC7CE\"/></patternFill></fill></dxf>"
         "<dxf><font><color rgb=\"FF006100\"/></font><fill><patternFill><bgColor rgb=\"FFC6EFCE\"/></patternFill></fill></dxf>"
-        "<dxf><font><color rgb=\"FF9C5700\"/></font><fill><patternFill><bgColor rgb=\"FFFFEB9C\"/></patternFill></fill></dxf>"
-        "</dxfs></styleSheet>");
+        "<dxf><font><color rgb=\"FF9C5700\"/></font><fill><patternFill><bgColor rgb=\"FFFFEB9C\"/></patternFill></fill></dxf>");
+    for (int si = 0; si < B.n; si++) /* in the order the sheets count them */
+        for (int k = 0; k < B.s[si]->nrule; k++) {
+            const Rule *q = &B.s[si]->rules[k];
+            if (q->type != RULE_FORMULA) continue;
+            buf_s(&stx, "<dxf>");
+            if (q->ink) buf_f(&stx, "<font><color rgb=\"FF%06X\"/></font>", q->ink & 0xFFFFFF);
+            if (q->fill)
+                buf_f(&stx, "<fill><patternFill><bgColor rgb=\"FF%06X\"/></patternFill></fill>", q->fill & 0xFFFFFF);
+            buf_s(&stx, "</dxf>");
+        }
+    buf_s(&stx, "</dxfs></styleSheet>");
 
     buf_s(
         &ct,
@@ -2863,6 +2915,19 @@ int xlsx_save(const char *path)
                 buf_f(&sx,
                       "<cfRule type=\"top10\" dxfId=\"%d\" priority=\"%d\" rank=\"%d\"%s/></conditionalFormatting>",
                       q->type == RULE_TOP, i + 1, (int)q->val, q->type == RULE_BOTTOM ? " bottom=\"1\"" : "");
+                continue;
+            }
+            if (q->type == RULE_FORMULA) {
+                int look = 3; /* after the three looks the built-in rules use */
+                for (int k = 0; k < si; k++)
+                    for (int j = 0; j < B.s[k]->nrule; j++)
+                        look += B.s[k]->rules[j].type == RULE_FORMULA;
+                for (int j = 0; j < i; j++)
+                    look += sh->rules[j].type == RULE_FORMULA;
+                const char *f = rule_formula((int)q->val);
+                buf_f(&sx, "<cfRule type=\"expression\" dxfId=\"%d\" priority=\"%d\"><formula>", look, i + 1);
+                buf_esc(&sx, f, strlen(f));
+                buf_s(&sx, "</formula></cfRule></conditionalFormatting>");
                 continue;
             }
             if (q->type == RULE_BLANK) {

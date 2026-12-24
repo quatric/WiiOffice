@@ -942,6 +942,8 @@ void val_text(const Val *v, u8 nf, char *out, int n)
 /* --------------------------------------------------------- formulas */
 static Sheet *working_sheet;
 static const Cell *working; /* the cell whose formula is being worked out, for ROW() and COLUMN() */
+static Cell rule_cell;      /* stands for it when the formula is a highlighting rule's, which has a place but no cell */
+static int rule_r, rule_c;
 typedef struct {
     const char *p;
     Sheet *sh;
@@ -3471,6 +3473,7 @@ static Val call_fn(const char *name, Val *a, int n)
             Rng g = rng_stack[(int)a[0].n];
             return vnum(!strcasecmp(name, "ROW") ? g.r1 + 1 : g.c1 + 1);
         }
+        if (!n && working == &rule_cell) return vnum(!strcasecmp(name, "ROW") ? rule_r + 1 : rule_c + 1);
         if (!n && working) /* cells move when rows do, so where this one is gets looked up */
             for (int r = 0; r < MAXR; r++)
                 for (int c = 0; c < MAXC; c++)
@@ -4479,6 +4482,14 @@ void adjust_for_insert(int sheet, int is_row, int at, int delta)
                     x->text = nt;
                 }
             }
+        for (int i = 0; i < sh->nrule; i++) {
+            if (sh->rules[i].type != RULE_FORMULA) continue;
+            InsCtx ctx = {sheet, sh, is_row, at, delta};
+            char *nt = rewrite_dup(rule_formula((int)sh->rules[i].val), ins_fn, &ctx);
+            int kept = nt ? rule_formula_keep(nt) : 0;
+            if (kept) sh->rules[i].val = kept;
+            free(nt);
+        }
     }
 }
 
@@ -5553,6 +5564,37 @@ static int num_order(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+#define MAXRULEF 100
+static char *rformulas[MAXRULEF];
+static int nrformulas;
+
+int rule_formula_keep(const char *f)
+{
+    for (int i = 0; i < nrformulas; i++)
+        if (!strcmp(rformulas[i], f)) return i + 1;
+    if (nrformulas >= MAXRULEF || !(rformulas[nrformulas] = strdup(f))) return 0;
+    return ++nrformulas;
+}
+
+const char *rule_formula(int id)
+{
+    return id > 0 && id <= nrformulas ? rformulas[id - 1] : "";
+}
+
+/* is the rule's formula true for the cell at (r, c)? Its references move as a copied formula's would */
+static int rule_true(Sheet *sh, const Rule *q, int r, int c)
+{
+    char *f = shift_formula(rule_formula((int)q->val), r - q->r1, c - q->c1);
+    if (!f) return 0;
+    const Cell *outer = working;
+    Sheet *outer_sheet = working_sheet;
+    working = &rule_cell, working_sheet = sh, rule_r = r, rule_c = c;
+    Val v = eval_formula(sh, f);
+    working = outer, working_sheet = outer_sheet;
+    free(f);
+    return (v.t == V_NUM || v.t == V_BOOL) && v.n != 0;
+}
+
 void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen)
 {
     memset(seen, 0, sizeof *seen);
@@ -5568,7 +5610,7 @@ void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen)
         qsort(seen->keys, seen->nkeys, sizeof *seen->keys, key_order);
         return;
     }
-    if (q->type == RULE_BLANK) return;
+    if (q->type == RULE_BLANK || q->type == RULE_FORMULA) return;
     double *all = q->type == RULE_TOP || q->type == RULE_BOTTOM ? malloc(size * sizeof *all) : NULL;
     for (int r = q->r1; r <= q->r2; r++)
         for (int c = q->c1; c <= q->c2; c++) {
@@ -5599,6 +5641,10 @@ int rule_paint(Sheet *sh, const Rule *q, const RuleSeen *seen, int r, int c, u32
         int twice = (at > seen->keys && at[-1] == k) || (at + 1 < seen->keys + seen->nkeys && at[1] == k);
         *rgb = twice ? red : green;
         return twice == (q->type == RULE_DUP) ? PAINT_FILL : PAINT_NONE;
+    }
+    if (q->type == RULE_FORMULA) {
+        *rgb = q->fill ? q->fill & 0xFFFFFF : amber;
+        return rule_true(sh, q, r, c) ? PAINT_FILL : PAINT_NONE;
     }
     Val v = cell_value(sh, r, c);
     if (q->type == RULE_BLANK) {
