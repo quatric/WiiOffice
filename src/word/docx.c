@@ -1545,8 +1545,11 @@ static int pic_is_png(int i)
     return doc_pics[i].n > 4 && doc_pics[i].data[0] == 0x89;
 }
 
+static int drawn_n; /* drawings written so far: each needs a number of its own, even two of one picture */
+
 static void write_pic(Buf *b, const Para *p)
 {
+    int own = ++drawn_n;
     char cut[120] = "";
     const int *cr = p->crop;
     if (cr[0] || cr[1] || cr[2] || cr[3])
@@ -1555,7 +1558,7 @@ static void write_pic(Buf *b, const Para *p)
     long cx = (long)(p->pw * 12700), cy = (long)(p->ph * 12700);
     snprintf(t, sizeof t,
              "<w:r><w:drawing><wp:inline><wp:extent cx=\"%ld\" cy=\"%ld\"/><wp:docPr id=\"%d\" name=\"Picture %d\"", cx,
-             cy, p->pic, p->pic);
+             cy, own, own);
     buf_s(b, t);
     const char *alt = doc_pics[p->pic - 1].alt;
     if (alt[0]) {
@@ -1573,7 +1576,7 @@ static void write_pic(Buf *b, const Para *p)
              "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>"
              "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
              "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-             p->pic, p->pic, p->pic, cut, cx, cy);
+             own, own, p->pic, cut, cx, cy);
     buf_s(b, t);
 }
 
@@ -1858,6 +1861,7 @@ int docx_save(const char *path)
     Buf doc = {0}, out = {0};
     notes_xml.n = 0, notes_xml.bad = 0;
     notes_n = 0;
+    drawn_n = 0;
     for (int end = 0; end < 2; end++) {
         const char *part = end ? "endnote" : "footnote";
         char m[520];
