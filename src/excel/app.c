@@ -3347,6 +3347,29 @@ static int fill_name_at(int l, const char *t)
     return -1;
 }
 
+/* "Item 3" or "Q1": where the number at the end of typed text starts, or -1 */
+static int tail_number(const char *t, long *out)
+{
+    int len = (int)strlen(t), i = len;
+    while (i && isdigit((u8)t[i - 1]))
+        i--;
+    if (!i || i == len || len - i > 9) return -1;
+    *out = atol(t + i);
+    return i;
+}
+
+/* a whole date in a cell formatted as one */
+static int fill_date(Sheet *sh, int r, int c, int *y, int *m, int *d)
+{
+    char t[40];
+    Cell *x = sh->cells[r][c];
+    if (!x || x->isf || x->type != V_NUM) return 0;
+    int nf = style_get(x->style).numfmt;
+    if (nf != NF_DATE && nf != NF_LONGDATE) return 0;
+    cell_input_text(sh, r, c, t, sizeof t);
+    return sscanf(t, "%d/%d/%d", m, d, y) == 3 && !strchr(t, ' ');
+}
+
 /* carry the source block on to cover rows r1..r2 and columns c1..c2: numbers keep their step, day and month names
    follow on, anything else repeats */
 static void fill_to(int r1, int r2, int c1, int c2)
@@ -3389,15 +3412,65 @@ static void fill_to(int r1, int r2, int c1, int c2)
             }
             if (ok) list = t;
         }
+        /* dates a whole number of months apart step by months; text ending in a number counts on */
+        int months = 0, mstep = 0, y0 = 0, m0 = 0, d0 = 0;
+        int counts = 0, stem = 0, width = 0; /* width: of a number written with leading zeros */
+        long num0 = 0, nstep = 1;
+        char head[200] = "";
+        for (int k = 0; k < n; k++) {
+            int r = down ? fill_r1 + k : fill_r1 + l, c = down ? fill_c1 + l : fill_c1 + k;
+            int y, m, d;
+            if (k == 0)
+                months = fill_date(sh, r, c, &y0, &m0, &d0);
+            else if (months && fill_date(sh, r, c, &y, &m, &d) && d == d0) {
+                int apart = (y - y0) * 12 + m - m0;
+                if (k == 1) mstep = apart;
+                months = apart == mstep * k && mstep;
+            } else
+                months = 0;
+            Cell *x = sh->cells[r][c];
+            long num;
+            int at = x && !x->isf && x->type == V_STR && x->text ? tail_number(x->text, &num) : -1;
+            if (k == 0) {
+                counts = at >= 0 && at < (int)sizeof head;
+                if (counts) width = x->text[at] == '0' ? (int)strlen(x->text + at) : 0;
+                if (counts) stem = at, num0 = num, snprintf(head, sizeof head, "%.*s", at, x->text);
+            } else if (counts) {
+                if (k == 1 && at >= 0) nstep = num - num0;
+                counts = at == stem && !strncmp(x->text, head, at) && num - num0 == nstep * k;
+            }
+        }
+        if (n == 1) months = 0; /* one date alone counts on a day at a time */
+        /* one date or time counts on by a day or an hour */
+        double lone = 0;
+        {
+            Cell *x = sh->cells[fill_r1 + (down ? 0 : l)][fill_c1 + (down ? l : 0)];
+            int nf = x ? style_get(x->style).numfmt : 0;
+            if (n == 1 && x && !x->isf && x->type == V_NUM && (nf == NF_DATE || nf == NF_LONGDATE || nf == NF_TIME)) {
+                lone = nf == NF_TIME || x->num < 1 ? 1.0 / 24 : 1;
+                v0 = x->num;
+            }
+        }
         for (int at = lo; at <= hi; at++) {
             if (at >= first && at <= last) continue;
             int from = first + ((at - first) % n + n) % n;
             int r = down ? at : fill_r1 + l, c = down ? fill_c1 + l : at;
             copy_cell(sh, down ? from : r, down ? c : from, r, c);
             u16 st = sh->cells[r][c] ? sh->cells[r][c]->style : 0;
-            char t[40];
-            if (series)
+            char t[240];
+            if (lone)
+                snprintf(t, sizeof t, "%.15g", v0 + lone * (at - first));
+            else if (months) {
+                int all = y0 * 12 + m0 - 1 + mstep * (at - first), y = all / 12, m = all % 12 + 1;
+                static const int length[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+                int leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+                int most = length[(m + 11) % 12] + (m == 2 && leap);
+                if (y < 1901 || y > 9999) continue;
+                snprintf(t, sizeof t, "%d/%d/%d", m, d0 < most ? d0 : most, y);
+            } else if (series)
                 snprintf(t, sizeof t, "%.15g", v0 + (v1 - v0) / (n - 1) * (at - first));
+            else if (counts && list < 0)
+                snprintf(t, sizeof t, "'%s%0*ld", head, width, labs(num0 + nstep * (at - first)));
             else if (list >= 0) {
                 int m = fill_lists[list].n, i = (int)(((at0 + (long)(n > 1 ? step : 1) * (at - first)) % m + m) % m);
                 int len = fill_lists[list].len ? fill_lists[list].len : (int)strlen(fill_lists[list].names[i]);
