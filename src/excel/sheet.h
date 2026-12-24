@@ -126,7 +126,13 @@ const char *rule_formula(int id);
 typedef struct {
     s16 r1, c1, r2, c2;
     char items[128];
+    u16 msg; /* 1 + what the file says about it; see list_msg_keep */
 } PickList;
+/* the prompt and error text of a data-entry rule, with the attributes that carry them, kept once each */
+int list_msg_keep(const char *attrs, const char *prompt, const char *error);
+const char *list_msg_attrs(int id);
+const char *list_msg_prompt(int id);
+const char *list_msg_error(int id);
 typedef struct {
     s16 r1, c1, r2, c2;
 } Merge;

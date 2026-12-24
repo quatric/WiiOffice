@@ -22,6 +22,11 @@ void ui_toast(const char *m)
     toast = m;
     toast_ttl = 180;
 }
+int ui_toast_up(void)
+{
+    return toast_ttl > 0;
+}
+
 const char *ui_toast_get(void)
 {
     if (toast_ttl > 0) {

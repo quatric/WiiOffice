@@ -1008,6 +1008,30 @@ static int spark_range(const Sheet *sh, const char *s, int out[4])
     return out[2] >= out[0] && out[3] >= out[1];
 }
 
+/* what a data-entry rule says to the person typing */
+static u16 msg_of(const char **a)
+{
+    static const char *const name[] = {"showInputMessage", "showErrorMessage", "errorStyle", "promptTitle",
+                                       "prompt",           "errorTitle",       "error"};
+    const char *prompt = attr(a, "prompt"), *error = attr(a, "error");
+    if (!prompt && !error) return 0;
+    Buf b = {0};
+    for (int i = 0; i < 7; i++) {
+        const char *v = attr(a, name[i]);
+        if (!v || strlen(v) > 260) continue;
+        buf_f(&b, " %s=\"", name[i]);
+        for (const char *c = v; *c; c++) /* a line break in an attribute has to be written as one */
+            if (*c == '\n')
+                buf_s(&b, "&#10;");
+            else
+                buf_esc(&b, c, 1);
+        buf_s(&b, "\"");
+    }
+    int id = b.b && !b.bad ? list_msg_keep((char *)b.b, prompt ? prompt : "", error ? error : "") : 0;
+    free(b.b);
+    return id;
+}
+
 static void sx_start(void *ud, const char *el, const char **a)
 {
     SX *x = ud;
@@ -1031,6 +1055,7 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *op = attr(a, "operator");
         x->limits = t && (!strcmp(t, "whole") || !strcmp(t, "decimal")) && (!op || !strcmp(op, "between"));
         if (!t || (strcmp(t, "list") && !x->limits) || !ref) return;
+        x->list.msg = msg_of(a);
         while (*ref && *ref != ':' && *ref != ' ' && n < 15)
             one[n++] = *ref++;
         one[n] = 0;
@@ -1043,7 +1068,7 @@ static void sx_start(void *ud, const char *el, const char **a)
         r2 = r1, c2 = c1;
         if (two[0] && ref_parse(two, &r2, &c2) != 0) return;
         if (r1 >= 0 && c1 >= 0 && r2 < MAXR && c2 < MAXC && r2 >= r1 && c2 >= c1)
-            x->list = (PickList){r1, c1, r2, c2, ""};
+            x->list = (PickList){r1, c1, r2, c2, "", x->list.msg};
     } else if ((!strcmp(l, "formula1") || (x->limits && !strcmp(l, "formula2"))) && x->list.r1 >= 0) {
         x->in_list = 1;
         buf_clear(&x->cf);
@@ -2984,17 +3009,18 @@ int xlsx_save(const char *path)
                 ref_str(l->r1, l->c1, p1);
                 ref_str(l->r2, l->c2, p2);
                 double lo, hi;
+                const char *said = list_msg_attrs(l->msg);
                 if (list_limits(l, &lo, &hi)) {
-                    buf_f(&sx,
-                          "<dataValidation type=\"%s\" operator=\"between\" allowBlank=\"1\" showErrorMessage=\"1\" "
-                          "sqref=\"%s:%s\"><formula1>%.15g</formula1><formula2>%.15g</formula2></dataValidation>",
-                          lo == floor(lo) && hi == floor(hi) ? "whole" : "decimal", p1, p2, lo, hi);
+                    buf_f(&sx, "<dataValidation type=\"%s\" operator=\"between\" allowBlank=\"1\"",
+                          lo == floor(lo) && hi == floor(hi) ? "whole" : "decimal");
+                    buf_s(&sx, said[0] ? said : " showErrorMessage=\"1\"");
+                    buf_f(&sx, " sqref=\"%s:%s\"><formula1>%.15g</formula1><formula2>%.15g</formula2></dataValidation>",
+                          p1, p2, lo, hi);
                     continue;
                 }
-                buf_f(&sx,
-                      "<dataValidation type=\"list\" allowBlank=\"1\" showInputMessage=\"1\" showErrorMessage=\"1\" "
-                      "sqref=\"%s:%s\"><formula1>",
-                      p1, p2);
+                buf_s(&sx, "<dataValidation type=\"list\" allowBlank=\"1\"");
+                buf_s(&sx, said[0] ? said : " showInputMessage=\"1\" showErrorMessage=\"1\"");
+                buf_f(&sx, " sqref=\"%s:%s\"><formula1>", p1, p2);
                 if (l->items[0] == '=')
                     buf_esc(&sx, l->items + 1, strlen(l->items + 1));
                 else {

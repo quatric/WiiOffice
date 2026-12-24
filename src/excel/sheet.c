@@ -5459,6 +5459,39 @@ void names_sheets_swapped(int i, int j)
 }
 
 /* --------------------------------------------------------- drop-down lists */
+#define MAXMSG 64
+static struct {
+    char *attrs, *prompt, *error;
+} msgs[MAXMSG];
+static int nmsgs;
+
+int list_msg_keep(const char *attrs, const char *prompt, const char *error)
+{
+    for (int i = 0; i < nmsgs; i++)
+        if (!strcmp(msgs[i].attrs, attrs)) return i + 1;
+    if (nmsgs >= MAXMSG) return 0;
+    msgs[nmsgs].attrs = strdup(attrs);
+    msgs[nmsgs].prompt = strdup(prompt);
+    msgs[nmsgs].error = strdup(error);
+    if (!msgs[nmsgs].attrs || !msgs[nmsgs].prompt || !msgs[nmsgs].error) return 0;
+    return ++nmsgs;
+}
+
+const char *list_msg_attrs(int id)
+{
+    return id > 0 && id <= nmsgs ? msgs[id - 1].attrs : "";
+}
+
+const char *list_msg_prompt(int id)
+{
+    return id > 0 && id <= nmsgs ? msgs[id - 1].prompt : "";
+}
+
+const char *list_msg_error(int id)
+{
+    return id > 0 && id <= nmsgs ? msgs[id - 1].error : "";
+}
+
 const PickList *list_at(const Sheet *sh, int r, int c)
 {
     for (int i = sh->nlists - 1; i >= 0; i--) {

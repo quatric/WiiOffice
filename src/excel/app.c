@@ -1910,9 +1910,11 @@ static void merge_cells(void);
 /* drop-down lists: making one, and picking from it */
 static void refused(const PickList *l)
 {
-    static char msg[64];
+    static char msg[96];
     double lo, hi;
-    if (list_limits(l, &lo, &hi))
+    if (list_msg_error(l->msg)[0]) /* the file's own words */
+        snprintf(msg, sizeof msg, "%.90s", list_msg_error(l->msg));
+    else if (list_limits(l, &lo, &hi))
         snprintf(msg, sizeof msg, "This cell takes a %s from %g to %g.",
                  lo == floor(lo) && hi == floor(hi) ? "whole number" : "number", lo, hi);
     else
@@ -6868,7 +6870,14 @@ static void status_draw(void)
     gfx_text(0, 11, editing ? (edit_enter ? "Enter" : "Edit") : "Ready", 8, y + 14, C_WHITE);
     int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax();
     const Link *to = link_at(ar, ac);
-    if (to && r1 == r2 && c1 == c2 && !nextra) { /* where the current cell's link goes */
+    const PickList *asks = r1 == r2 && c1 == c2 && !nextra ? list_at(SH(), ar, ac) : NULL;
+    const char *prompt = asks ? list_msg_prompt(asks->msg) : "";
+    if (prompt[0] && !to && !ui_toast_up()) { /* what the file says to type here */
+        snprintf(t, sizeof t, "%.70s", prompt);
+        for (char *c = t; *c; c++)
+            if (*c == '\n') *c = ' ';
+        gfx_text(0, 11, t, 60, y + 14, C_WHITE);
+    } else if (to && r1 == r2 && c1 == c2 && !nextra) { /* where the current cell's link goes */
         snprintf(t, sizeof t, "%.56s", to->url);
         gfx_text(0, 11, t, 60, y + 14, C_WHITE);
     }

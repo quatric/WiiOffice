@@ -87,6 +87,7 @@ int ui_key(input_key_event *ev);
 
 /* toast */
 void ui_toast(const char *m);
+int ui_toast_up(void); /* whether a message is showing */
 const char *ui_toast_get(void);
 
 /* files */
