@@ -722,7 +722,7 @@ static void autorecover(void)
     if (ok) ui_toast("AutoRecover copy saved.");
 }
 
-static char pics_list[12][64];
+static char pics_list[100][64];
 static int npics;
 
 /* a picture file's bytes and size, or NULL when it cannot be used */
@@ -2491,7 +2491,7 @@ static void type_in(const char *t)
     deck_modified = 1;
 }
 
-static char outline_names[12][64]; /* the .txt files offered as outlines */
+static char outline_names[100][64]; /* the .txt files offered as outlines */
 
 /* slides from a text file, after the current one: each line at the margin starts a slide with that title, the
    indented lines under it become its bullets */
@@ -2889,12 +2889,14 @@ static void do_cmd(int cmd, int arg)
         DIR *d = opendir(DOC_DIR);
         int n = 0;
         struct dirent *e;
-        while (d && n < 12 && (e = readdir(d))) {
+        while (d && n < 100 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
             if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".pptx")))
                 snprintf(outline_names[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
+        qsort(outline_names, n, 64,
+              (int (*)(const void *, const void *))strcasecmp); /* by name, not as the card has them */
         if (!n) {
             ui_toast("Put .txt outlines or .pptx files in the /WiiPoint folder.");
             break;
@@ -2905,7 +2907,7 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_OUTLINE:
-        if (arg >= 0 && arg < 12) {
+        if (arg >= 0 && arg < 100) {
             const char *dot = strrchr(outline_names[arg], '.');
             if (dot && !strcasecmp(dot, ".pptx"))
                 reuse_slides(outline_names[arg]);
@@ -3136,7 +3138,7 @@ static void do_cmd(int cmd, int arg)
         ui_toast("Transition applied to every slide.");
         break;
     case CMD_PICMENU:
-        npics = ui_scan(DOC_DIR, ".png", ".jpg", pics_list, 12);
+        npics = ui_scan(DOC_DIR, ".png", ".jpg", pics_list, 100);
         if (!npics) {
             ui_toast("Put .png or .jpg pictures in the /WiiPoint folder.");
             break;

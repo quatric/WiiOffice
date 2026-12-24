@@ -213,18 +213,19 @@ typedef struct {
     u32 sw;
     int face;
 } PItem;
-static PItem pitems[20];
-static int pn;
+#define POPUP_ROWS 20 /* a longer menu is shown a page at a time */
+static PItem pitems[320];
+static int pn, ppage;
 static float ppx, ppy;
 void ui_popup_open(float x, float y)
 {
     ppx = x;
     ppy = y;
-    pn = 0;
+    pn = ppage = 0;
 }
 void ui_popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 {
-    if (pn >= 20) return;
+    if (pn >= 320) return;
     snprintf(pitems[pn].label, sizeof pitems[pn].label, "%s", l);
     pitems[pn].cmd = cmd;
     pitems[pn].arg = arg;
@@ -234,7 +235,7 @@ void ui_popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 }
 void ui_popup_close(void)
 {
-    pn = 0;
+    pn = ppage = 0;
 }
 int ui_popup_active(void)
 {
@@ -244,8 +245,10 @@ int ui_popup_active(void)
 static void popup_draw(void)
 {
     if (!pn) return;
-    int rh = 20;
-    float h = pn * rh + 4, w = 90;
+    int rh = 20, paged = pn > POPUP_ROWS;
+    int from = paged ? ppage * (POPUP_ROWS - 1) : 0;
+    int rows = !paged ? pn : pn - from < POPUP_ROWS - 1 ? pn - from : POPUP_ROWS - 1;
+    float h = (rows + paged) * rh + 4, w = 90;
     for (int i = 0; i < pn; i++) {
         float t = gfx_text_w(pitems[i].face, 12, pitems[i].label) + 40;
         if (t > w) w = t;
@@ -256,8 +259,8 @@ static void popup_draw(void)
     gfx_rect(ppx, ppy, w, h, C_WHITE);
     gfx_frame(ppx, ppy, w, h, RGB(171, 171, 171));
     int hit = -1;
-    for (int i = 0; i < pn; i++) {
-        float y = ppy + 2 + i * rh;
+    for (int i = from; i < from + rows; i++) {
+        float y = ppy + 2 + (i - from) * rh;
         if (ui_hover(ppx + 1, y, w - 2, rh)) {
             gfx_rect(ppx + 1, y, w - 2, rh, ui_theme.light);
             if (ui.click_raw) hit = i;
@@ -269,7 +272,19 @@ static void popup_draw(void)
         }
         gfx_text(pitems[i].face, 12, pitems[i].label, ppx + (sw ? 24 : 8), y + 14, C_TEXT);
     }
-    if (ui.click_raw) {
+    int more = 0;
+    if (paged) { /* the last row turns to the next page */
+        float y = ppy + 2 + rows * rh;
+        if (ui_hover(ppx + 1, y, w - 2, rh)) {
+            gfx_rect(ppx + 1, y, w - 2, rh, ui_theme.light);
+            more = ui.click_raw;
+        }
+        gfx_text(0, 12, "More...", ppx + 8, y + 14, C_TEXT);
+    }
+    if (more) {
+        ui_consume();
+        ppage = from + rows < pn ? ppage + 1 : 0;
+    } else if (ui.click_raw) {
         ui_consume();
         if (hit >= 0) {
             int c = pitems[hit].cmd, a = pitems[hit].arg;
@@ -512,5 +527,6 @@ int ui_scan(const char *dir, const char *e1, const char *e2, char names[][64], i
         snprintf(names[n++], 64, "%s", e->d_name);
     }
     closedir(d);
+    qsort(names, n, 64, (int (*)(const void *, const void *))strcasecmp); /* by name, not as the card has them */
     return n;
 }

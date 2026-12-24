@@ -2323,9 +2323,8 @@ static void on_osk_rule(const char *s)
 }
 
 /* AutoFilter: the first filled cell of the column is its heading */
-#define FILTER_PAGE 18 /* what a menu has room for, beside "(Show all)" and "More values..." */
 static char filter_vals[300][40];
-static int filter_col, filter_head, filter_page;
+static int filter_col, filter_head;
 
 static void filter_menu(void)
 {
@@ -2351,10 +2350,8 @@ static void filter_menu(void)
         snprintf(filter_vals[n], sizeof filter_vals[0], "%s", t);
         n++;
     }
-    if (filter_page >= n) filter_page = 0;
-    for (int k = filter_page; k < n && k < filter_page + FILTER_PAGE; k++)
+    for (int k = 0; k < n; k++)
         ui_popup_add(filter_vals[k], CMD_FILTER, k, 0xFFFFFFFF, 0);
-    if (n > FILTER_PAGE) ui_popup_add("More values...", CMD_FILTER, -2, 0xFFFFFFFF, 0);
 }
 
 /* puts the choice where saving the workbook will find it */
@@ -3657,12 +3654,12 @@ static void do_autosum(int which)
 }
 
 /* a picture from the documents folder, put at the active cell and no larger than a third of the screen or so */
-static char pic_names[12][64];
+static char pic_names[100][64];
 static void insert_picture(int which)
 {
     Sheet *sh = SH();
     char path[300];
-    if (which < 0 || which >= 12) return;
+    if (which < 0 || which >= 100) return;
     if (sh->nchart >= MAXCHARTS) {
         ui_toast("This sheet has all the charts and pictures it can hold.");
         return;
@@ -3706,12 +3703,13 @@ static void picture_menu(void)
     DIR *d = opendir(DOC_DIR);
     int n = 0;
     struct dirent *e;
-    while (d && n < 12 && (e = readdir(d))) {
+    while (d && n < 100 && (e = readdir(d))) {
         const char *dot = strrchr(e->d_name, '.');
         if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg")))
             snprintf(pic_names[n++], 64, "%s", e->d_name);
     }
     if (d) closedir(d);
+    qsort(pic_names, n, 64, (int (*)(const void *, const void *))strcasecmp); /* by name, not as the card has them */
     int picked = sel_chart >= 0 && sel_chart < SH()->nchart && SH()->charts[sel_chart].type == CHART_PICTURE;
     if (!n && !picked) {
         ui_toast("Put .png or .jpg pictures in the /WiiExcel folder.");
@@ -3857,7 +3855,7 @@ static const char *func_names[] = {"SUM",         "AVERAGE",   "COUNT",   "MAX",
                                    "NUMBERVALUE", "HYPERLINK", "TODAY",   "IFERROR"};
 
 
-static char csv_names[12][64]; /* the .csv files offered for importing */
+static char csv_names[100][64]; /* the .csv files offered for importing */
 /* what follows the copied cells: formulas that read them, or only the widths of their columns */
 static void paste_from(int widths)
 {
@@ -4393,11 +4391,13 @@ static void do_cmd(int cmd, int arg)
         DIR *d = opendir(DOC_DIR);
         int n = 0;
         struct dirent *e;
-        while (d && n < 12 && (e = readdir(d))) {
+        while (d && n < 100 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
             if (e->d_name[0] != '.' && dot && !strcasecmp(dot, ".csv")) snprintf(csv_names[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
+        qsort(csv_names, n, 64,
+              (int (*)(const void *, const void *))strcasecmp); /* by name, not as the card has them */
         if (!n) {
             ui_toast("Put .csv files in the /WiiExcel folder.");
             break;
@@ -4409,7 +4409,7 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_CSVFILE: {
         char p[300];
-        if (arg < 0 || arg >= 12) break;
+        if (arg < 0 || arg >= 100) break;
         snprintf(p, sizeof p, DOC_DIR "/%s", csv_names[arg]);
         ckpt();
         if (csv_import(p, SH(), ar, ac) < 0) ui_toast("Could not read that file.");
@@ -4549,7 +4549,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         ui_popup_add("Name the selection...", CMD_NAMEDEF, 0, 0xFFFFFFFF, 0);
         if (name_of_selection() >= 0) ui_popup_add("Delete this name", CMD_NAMEDEL, 0, 0xFFFFFFFF, 0);
-        for (int i = 0; i < B.nnames && i < 12; i++)
+        for (int i = 0; i < B.nnames && i < 100; i++)
             ui_popup_add(B.names[i].name, CMD_NAMEGO, i, 0xFFFFFFFF, 0);
         break;
     case CMD_NAMEGO:
@@ -4844,15 +4844,9 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_FILTERMENU:
-        filter_page = 0;
         filter_menu();
         break;
     case CMD_FILTER:
-        if (arg == -2) { /* the next screenful, round to the first after the last */
-            filter_page += FILTER_PAGE;
-            filter_menu();
-            break;
-        }
         filter_apply(arg);
         break;
     case CMD_SHEETMOVE:

@@ -280,16 +280,17 @@ typedef struct {
     u32 sw;
     int face;
 } PItem;
-static PItem pitems[20];
-static int pn, px_, py_, pw_;
+#define POPUP_ROWS 20 /* a longer menu is shown a page at a time */
+static PItem pitems[128];
+static int pn, ppage, px_, py_, pw_;
 
 static void popup_close(void)
 {
-    pn = 0;
+    pn = ppage = 0;
 }
 static void popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 {
-    if (pn >= 20) return;
+    if (pn >= 128) return;
     snprintf(pitems[pn].label, sizeof pitems[pn].label, "%s", l);
     pitems[pn].cmd = cmd;
     pitems[pn].arg = arg;
@@ -303,7 +304,10 @@ static void do_cmd(int cmd, int arg);
 static void popup_draw(void)
 {
     if (!pn) return;
-    int rh = 20, h = pn * rh + 4;
+    int rh = 20, paged = pn > POPUP_ROWS;
+    int from = paged ? ppage * (POPUP_ROWS - 1) : 0;
+    int rows = !paged ? pn : pn - from < POPUP_ROWS - 1 ? pn - from : POPUP_ROWS - 1;
+    int h = (rows + paged) * rh + 4;
     float w = 0;
     for (int i = 0; i < pn; i++) {
         float t = gfx_text_w(pitems[i].face, 12, pitems[i].label) + 40;
@@ -316,8 +320,8 @@ static void popup_draw(void)
     gfx_rect(px_, py_, pw_, h, C_WHITE);
     gfx_frame(px_, py_, pw_, h, RGB(171, 171, 171));
     int hit = -1;
-    for (int i = 0; i < pn; i++) {
-        float y = py_ + 2 + i * rh;
+    for (int i = from; i < from + rows; i++) {
+        float y = py_ + 2 + (i - from) * rh;
         int hv = hover(px_ + 1, y, pw_ - 2, rh);
         if (hv) {
             gfx_rect(px_ + 1, y, pw_ - 2, rh, C_HOVER);
@@ -329,7 +333,19 @@ static void popup_draw(void)
         }
         gfx_text(pitems[i].face, 12, pitems[i].label, px_ + (pitems[i].sw != 0xFFFFFFFF ? 24 : 8), y + 14, C_TEXT);
     }
-    if (click_raw) {
+    int more = 0;
+    if (paged) { /* the last row turns to the next page */
+        float y = py_ + 2 + rows * rh;
+        if (hover(px_ + 1, y, pw_ - 2, rh)) {
+            gfx_rect(px_ + 1, y, pw_ - 2, rh, C_HOVER);
+            more = click_raw;
+        }
+        gfx_text(0, 12, "More...", px_ + 8, y + 14, C_TEXT);
+    }
+    if (more) {
+        click_raw = 0;
+        ppage = from + rows < pn ? ppage + 1 : 0;
+    } else if (click_raw) {
         click_raw = 0;
         if (hit >= 0) {
             int c = pitems[hit].cmd, a = pitems[hit].arg;
@@ -505,7 +521,7 @@ static void autorecover(void)
 }
 
 static int autocorrect = 1;
-static char pics_list[12][64];
+static char pics_list[100][64];
 
 static void add_picture(int i)
 {
@@ -988,8 +1004,8 @@ static void show_word_count(void)
     readability(modal.score, sizeof modal.score);
 }
 
-static char text_list[12][64]; /* the .txt files offered for inserting */
-static int link_at;            /* the link being edited */
+static char text_list[100][64]; /* the .txt files offered for inserting */
+static int link_at;             /* the link being edited */
 
 /* what was typed for a link: a new address for the one the caret is in, or a link on the selection; with nothing
    selected the address itself goes in as the link */
@@ -1418,16 +1434,18 @@ static void do_cmd(int cmd, int arg)
         DIR *d = opendir(DOC_DIR);
         int n = 0;
         struct dirent *e;
-        while (d && n < 12 && (e = readdir(d))) {
+        while (d && n < 100 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
             if (e->d_name[0] != '.' && dot &&
                 (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".docx") || !strcasecmp(dot, ".csv")))
                 snprintf(text_list[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
+        qsort(text_list, n, 64,
+              (int (*)(const void *, const void *))strcasecmp); /* by name, not as the card has them */
         popup_close();
         for (int i = 0; i < n; i++) {
-            static char label[12][80];
+            static char label[100][80];
             snprintf(label[i], sizeof label[i], "%s%s", !strcasecmp(ext_of(text_list[i]), ".csv") ? "Mail merge: " : "",
                      text_list[i]);
             popup_add(label[i], CMD_TXTFILE, i, 0xFFFFFFFF, 0);
@@ -1437,7 +1455,7 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_TXTFILE: { /* the file's words, typed in at the caret */
         char p[300];
-        if (arg < 0 || arg >= 12) break;
+        if (arg < 0 || arg >= 100) break;
         snprintf(p, sizeof p, DOC_DIR "/%s", text_list[arg]);
         if (!strcasecmp(ext_of(p), ".docx")) {
             ck(0);
@@ -1569,12 +1587,14 @@ static void do_cmd(int cmd, int arg)
         DIR *d = opendir(DOC_DIR);
         int n = 0;
         struct dirent *e;
-        while (d && n < 12 && (e = readdir(d))) {
+        while (d && n < 100 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
             if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg")))
                 snprintf(pics_list[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
+        qsort(pics_list, n, 64,
+              (int (*)(const void *, const void *))strcasecmp); /* by name, not as the card has them */
         popup_close();
         if (D.p[caret.p].pic) {
             popup_add("Bigger", CMD_PICSIZE, 1, 0xFFFFFFFF, 0);
