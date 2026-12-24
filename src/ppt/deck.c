@@ -1264,7 +1264,12 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     if (!o->np) return;
     TLayout L;
     obj_layout(o, &L);
-    gfx_clip((int)x, (int)y, (int)w + 1, (int)h + 1);
+    /* the words of a turned shape turn with it, except while they are being typed in */
+    int spin = o->rot && !edit && o->type != OB_TABLE && o->type != OB_PIC;
+    if (spin)
+        gfx_spin(x + w / 2, y + h / 2, o->rot / 60000.0f);
+    else
+        gfx_clip((int)x, (int)y, (int)w + 1, (int)h + 1);
     int thumb = flags & R_THUMB;
     for (int i = 0; i < L.n; i++) {
         TLine *l = &L.ln[i];
@@ -1325,6 +1330,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         if (obj_caret_pos(o, cp, ci, &cx, &cy, &ch) && (gfx_w() > 0))
             gfx_rect(x + cx * k, y + cy * k, 1.5f, ch * k, RGB(0, 0, 0));
     }
+    if (spin) gfx_spin(0, 0, 0);
     gfx_unclip();
 }
 

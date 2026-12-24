@@ -42,6 +42,8 @@ void gfx_glyph_wide(int face, int px, u32 cp, float x, float baseline, u32 color
 float gfx_text(int face, int px, const char *s, float x, float baseline, u32 color);
 float gfx_text_w(int face, int px, const char *s);
 /* text whose baseline starts at x,y and climbs at deg degrees anticlockwise */
+/* glyphs and rectangles drawn after this are turned deg degrees clockwise about cx,cy; 0 stops it. Screen only */
+void gfx_spin(float cx, float cy, float deg);
 void gfx_text_turned(int face, int px, const char *s, float x, float y, float deg, u32 color);
 u32 gfx_utf8_next(const char **p);
 #endif

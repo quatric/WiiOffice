@@ -140,6 +140,23 @@ static GCell *gc_get(int face, int px, u32 cp)
     return gc_get(face, px, cp);
 }
 
+static float spin_deg, spin_c = 1, spin_s, spin_x, spin_y;
+
+void gfx_spin(float cx, float cy, float deg)
+{
+    spin_deg = deg;
+    spin_x = cx, spin_y = cy;
+    spin_c = cosf(deg * 0.017453293f), spin_s = sinf(deg * 0.017453293f);
+}
+
+/* where a point goes under the spin */
+static void spun(float x, float y, float *ox, float *oy)
+{
+    float dx = x - spin_x, dy = y - spin_y;
+    *ox = spin_x + dx * spin_c - dy * spin_s;
+    *oy = spin_y + dx * spin_s + dy * spin_c;
+}
+
 float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color)
 {
     if (to_pdf) {
@@ -149,7 +166,14 @@ float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color)
     if (px < 2) px = 2;
     if (px > 250) px = 250;
     GCell *c = gc_get(face, px, cp);
-    if (c->tex) GRRLIB_DrawImg(x + c->left, baseline - c->top, c->tex, 0, 1, 1, color);
+    if (c->tex && spin_deg != 0) { /* each letter turns about its own middle, which is carried round the centre */
+        float hw = c->tex->w / 2.0f, hh = c->tex->h / 2.0f, mx, my;
+        c->tex->handlex = c->tex->handley = 0;
+        c->tex->offsetx = c->tex->offsety = 0;
+        spun(x + c->left + hw, baseline - c->top + hh, &mx, &my);
+        GRRLIB_DrawImg(mx - hw, my - hh, c->tex, spin_deg, 1, 1, color);
+    } else if (c->tex)
+        GRRLIB_DrawImg(x + c->left, baseline - c->top, c->tex, 0, 1, 1, color);
     return c->adv;
 }
 
@@ -235,6 +259,17 @@ void gfx_rect(float x, float y, float w, float h, u32 c)
 {
     if (to_pdf) {
         pdfw_rect(to_pdf, x, y, w, h, c);
+        return;
+    }
+    if (spin_deg != 0) {
+        const float at[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+        guVector v[4];
+        for (int i = 0; i < 4; i++) {
+            spun(at[i][0], at[i][1], &v[i].x, &v[i].y);
+            v[i].z = 0;
+        }
+        u32 cols[4] = {c, c, c, c};
+        GRRLIB_NGoneFilled(v, cols, 4);
         return;
     }
     GRRLIB_Rectangle(x, y, w, h, c, true);
