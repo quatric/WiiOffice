@@ -792,9 +792,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
         return;
     }
     if (!p->raw_depth && p->in_spPr && !p->in_ln && !p->in_tcpr && !p->in_rPr && o &&
-        (!strcmp(el, "gradFill") || !strcmp(el, "pattFill") || !strcmp(el, "custGeom"))) {
+        (!strcmp(el, "gradFill") || !strcmp(el, "pattFill") || !strcmp(el, "custGeom") || !strcmp(el, "effectLst") ||
+         !strcmp(el, "sp3d") || !strcmp(el, "scene3d"))) {
         p->raw.n = 0, p->raw.bad = 0;
-        p->raw_coloured = !strcmp(el, "custGeom"); /* a filling's first colour stands for it */
+        p->raw_coloured = strcmp(el, "gradFill") && strcmp(el, "pattFill"); /* a filling's first colour stands for it */
         raw_tag(&p->raw, el, a);
         p->raw_depth = 1;
         return;
@@ -802,6 +803,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
     if (p->raw_depth) {
         raw_tag(&p->raw, el, a);
         p->raw_depth++;
+        if (o && !strcmp(el, "outerShdw")) o->shadow = 1; /* the one effect that is drawn here */
         if (o && !p->raw_coloured && (!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr"))) {
             o->fill = o->clearfill = parse_clr(el, a), o->clear = 0;
             p->raw_coloured = 1;
@@ -1204,7 +1206,14 @@ static void sl_end(void *ud, const char *el0)
         if (!--p->raw_depth && o && !p->raw.bad && p->raw.n > 0 && p->raw.n < 8000) {
             if (!strcmp(el, "custGeom"))
                 o->geom = keep_xml((char *)p->raw.b), o->geom_for = o->type;
-            else
+            else if (!strcmp(el, "effectLst")) /* a list of one plain shadow is the app's own to write */
+                o->effects = keep_xml((char *)p->raw.b);
+            else if (!strcmp(el, "sp3d") || !strcmp(el, "scene3d")) { /* the two go side by side, scene first */
+                char both[1200];
+                snprintf(both, sizeof both, "%s%s", o->depth && o->depth <= nkept ? kept_xml[o->depth - 1] : "",
+                         (char *)p->raw.b);
+                if (strlen(both) < sizeof both - 1) o->depth = keep_xml(both);
+            } else
                 o->paint = keep_xml((char *)p->raw.b), o->paint_for = o->fill;
         }
         return;
@@ -1276,6 +1285,7 @@ static void sl_end(void *ud, const char *el0)
         } else {
             if (!p->in_geom && p->geom[0]) o->geom = keep_xml(p->geom); /* a drawn outline was kept already */
             o->geom_for = o->type;
+            o->effects_shadow = o->shadow;
             if (p->ends[0]) o->ends = keep_xml(p->ends), o->ends_for = o->type, p->ends[0] = 0;
             if (p->body[0] || p->fit[0]) { /* two parts, split at a mark neither can hold */
                 char both[400];
@@ -2308,11 +2318,14 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         put_dash(b, o);
         buf_s(b, "</a:ln>");
     }
-    if (o->shadow)
+    if (o->effects && o->effects <= nkept && o->shadow == o->effects_shadow)
+        buf_s(b, kept_xml[o->effects - 1]);
+    else if (o->shadow)
         buf_s(
             b,
             "<a:effectLst><a:outerShdw blurRad=\"40000\" dist=\"63500\" dir=\"2700000\" algn=\"tl\" rotWithShape=\"0\">"
             "<a:srgbClr val=\"000000\"><a:alpha val=\"40000\"/></a:srgbClr></a:outerShdw></a:effectLst>");
+    if (o->depth && o->depth <= nkept) buf_s(b, kept_xml[o->depth - 1]);
     buf_s(b, "</p:spPr>");
     put_text(b, o);
     buf_s(b, "</p:sp>");
