@@ -5907,3 +5907,20 @@ void spark_plot(Sheet *sh, const Spark *s, float x, float y, float w, float h, c
         px = nx, py = ny, joined = 1;
     }
 }
+
+int sheet_preview(Sheet *sh, int r, int c, const char *formula, char *out, int n)
+{
+    const Cell *outer = working;
+    Sheet *outer_sheet = working_sheet;
+    working = &rule_cell, working_sheet = sh, rule_r = r, rule_c = c;
+    Val v = eval_formula(sh, formula);
+    working = outer, working_sheet = outer_sheet;
+    if (v.t == V_ERR) return 0;
+    if (v.t == V_NUM)
+        snprintf(out, n, "%.15g", v.n);
+    else if (v.t == V_BOOL)
+        snprintf(out, n, "%s", v.n != 0 ? "TRUE" : "FALSE");
+    else
+        snprintf(out, n, "%s", v.s);
+    return 1;
+}

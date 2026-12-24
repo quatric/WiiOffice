@@ -277,6 +277,8 @@ typedef struct {
     char s[256];
 } Val;
 Val cell_value(Sheet *sh, int r, int c);
+/* what a formula (without its =) would give if typed at r, c; 0 if that is an error */
+int sheet_preview(Sheet *sh, int r, int c, const char *formula, char *out, int n);
 /* whether working the formula out builds a list, which Excel only does in a formula marked as an array one */
 int formula_makes_lists(Sheet *sh, const char *f);
 /* lays the list a cell's formula makes into it and the cells below and right, each as INDEX of that formula.

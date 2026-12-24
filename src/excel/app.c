@@ -886,6 +886,7 @@ static const HelpRow help_rows[] = {
     {"Shift+F3", "Insert a function"},
     {"F7", "Spelling"},
     {"F9", "Recalculate"},
+    {"F9 in a formula", "Turn it into its result"},
     {"Ctrl+Backspace", "Show the active cell"},
     {"Ctrl+F3", "Named ranges"},
     {"Ctrl+Shift+F3", "Names from headings"},
@@ -7582,6 +7583,15 @@ static void edit_key(const input_key_event *ev)
 {
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     int n = strlen(ebuf);
+    if (ev->code == 0x42 && ebuf[0] == '=') { /* F9: the formula becomes what it gives; Esc brings the old cell back */
+        char got[256];
+        if (sheet_preview(SH(), ar, ac, ebuf + 1, got, sizeof got)) {
+            snprintf(ebuf, sizeof ebuf, "%s", got);
+            ecur = strlen(ebuf);
+        } else
+            ui_toast("That formula has an error in it, so it has no value yet.");
+        return;
+    }
     if (ev->code == 0x3D && ebuf[0] == '=') { /* F4: A1 -> $A$1 -> A1 */
         int e = ecur, s = ecur;
         while (s > 0 && ((ebuf[s - 1] >= '0' && ebuf[s - 1] <= '9') || ebuf[s - 1] == '$' ||
