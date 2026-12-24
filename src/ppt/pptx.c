@@ -1117,6 +1117,23 @@ static char *read_notes(const char *sx, long n)
 
 int pptx_keep_urls; /* slides are being added to a deck whose links must stay */
 
+/* the Latin typeface of one of the theme's two fonts, "" when it is the one we would write anyway */
+static void theme_face(const char *theme, const char *set, char *out)
+{
+    out[0] = 0;
+    const char *at = theme ? strstr(theme, set) : NULL;
+    at = at ? strstr(at, "<a:latin") : NULL;
+    const char *v = at ? strstr(at, "typeface=\"") : NULL;
+    if (!v || v > strchr(at, '>')) return;
+    v += 10;
+    const char *q = strchr(v, '"');
+    /* kept as written, so it goes back without being escaped again */
+    if (!q || q == v || q - v >= 48 || memchr(v, '<', q - v)) return;
+    memcpy(out, v, q - v);
+    out[q - v] = 0;
+    if (!strcmp(out, "Calibri")) out[0] = 0;
+}
+
 int pptx_load(const char *path)
 {
     long zn;
@@ -1172,6 +1189,8 @@ int pptx_load(const char *path)
             size_t k = strlen(THEMES[i].name);
             if (!strncmp(at + 7, THEMES[i].name, k) && at[7 + k] == '"') DK.theme = i;
         }
+        theme_face((const char *)th, "<a:majorFont", DK.headfont);
+        theme_face((const char *)th, "<a:minorFont", DK.bodyfont);
         free(th);
     }
     DK.w = info.w > 0 ? info.w : 960;
@@ -1379,6 +1398,12 @@ static void put_xfrm(Buf *b, const Obj *o)
           (long)(h * EMU));
 }
 
+/* ordinary text in a deck with theme typefaces of its own names none, so that it takes the theme's */
+static void put_face(Buf *b, const SPara *p)
+{
+    if (p->font || !(DK.headfont[0] || DK.bodyfont[0])) buf_f(b, "<a:latin typeface=\"%s\"/>", font_name(p->font));
+}
+
 static void put_para(Buf *b, const SPara *p)
 {
     buf_f(b, "<a:p><a:pPr algn=\"%s\"",
@@ -1414,7 +1439,8 @@ static void put_para(Buf *b, const SPara *p)
     if (!len) {
         buf_f(b, "<a:endParaRPr %s>", attrs);
         put_fill(b, p->color);
-        buf_f(b, "<a:latin typeface=\"%s\"/></a:endParaRPr></a:p>", font_name(p->font));
+        put_face(b, p);
+        buf_s(b, "</a:endParaRPr></a:p>");
         return;
     }
     int st = 0;
@@ -1423,7 +1449,8 @@ static void put_para(Buf *b, const SPara *p)
             if (k > st || k == len) {
                 buf_f(b, "<a:r><a:rPr %s>", attrs);
                 put_fill(b, p->color);
-                buf_f(b, "<a:latin typeface=\"%s\"/></a:rPr><a:t>", font_name(p->font));
+                put_face(b, p);
+                buf_s(b, "</a:rPr><a:t>");
                 buf_esc(b, s + st, k - st);
                 buf_s(b, "</a:t></a:r>");
             }
@@ -1622,9 +1649,11 @@ static void put_theme(Buf *b)
     buf_s(
         b,
         "<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink><a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink></a:clrScheme>");
-    buf_s(
-        b,
-        "<a:fontScheme name=\"Office\"><a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>");
+    buf_s(b, "<a:fontScheme name=\"Office\"><a:majorFont><a:latin typeface=\"");
+    buf_s(b, DK.headfont[0] ? DK.headfont : "Calibri");
+    buf_s(b, "\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"");
+    buf_s(b, DK.bodyfont[0] ? DK.bodyfont : "Calibri");
+    buf_s(b, "\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme>");
     buf_s(
         b,
         "<a:fmtScheme name=\"Office\"><a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst>"

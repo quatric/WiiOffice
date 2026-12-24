@@ -96,9 +96,10 @@ typedef struct {
     int n, cap;
     float w, h;
     int theme;
-    int numbers; /* slide numbers in the corner */
-    int date;    /* today's date along the foot */
-    int loop;    /* the show starts again after the last slide, until Esc */
+    char headfont[48], bodyfont[48]; /* the theme typefaces the file came with; empty for our Calibri */
+    int numbers;                     /* slide numbers in the corner */
+    int date;                        /* today's date along the foot */
+    int loop;                        /* the show starts again after the last slide, until Esc */
     char footer[256];
 } Deck;
 extern Deck DK;
