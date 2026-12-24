@@ -2972,8 +2972,10 @@ static struct {
     int nr, nc, valid;
     Cell *c;
     int r0, c0, cut;
-    const Sheet *from; /* where cut cells were taken from */
-    int book;          /* and in which workbook: a new one can put a sheet at the same address */
+    const Sheet *from;       /* where cut cells were taken from */
+    int book;                /* and in which workbook: a new one can put a sheet at the same address */
+    Spark sparks[MAXSPARKS]; /* the sparklines that were in the copied cells */
+    int nsparks;
 } clip;
 static void clip_free(void)
 {
@@ -3108,6 +3110,10 @@ static void do_copy(int cut)
             d->vs = NULL;
             d->gen = 0;
         }
+    clip.nsparks = 0;
+    for (int i = 0; i < sh->nsparks; i++)
+        if (sh->sparks[i].r >= r1 && sh->sparks[i].r <= r2 && sh->sparks[i].c >= c1 && sh->sparks[i].c <= c2)
+            clip.sparks[clip.nsparks++] = sh->sparks[i];
     clip.r0 = r1;
     clip.c0 = c1;
     clip.valid = 1;
@@ -3212,6 +3218,7 @@ static int paste_as_move(void)
     return 1;
 }
 
+static void spark_copy(Sheet *sh, Spark s, int r, int c);
 static int skip_blanks; /* set while pasting so that empty copied cells leave theirs alone */
 static void do_paste(void)
 {
@@ -3250,6 +3257,13 @@ static void do_paste(void)
                 if (s->text && !d->text) d->type = V_EMPTY;
             }
         }
+    int down = ar - clip.r0, across = ac - clip.c0;
+    if (!skip_blanks) spark_remove(sh, ar, ac, ar + clip.nr - 1, ac + clip.nc - 1);
+    for (int i = 0; i < clip.nsparks; i++) {
+        int r = clip.sparks[i].r + down, c = clip.sparks[i].c + across;
+        if (r < MAXR && c < MAXC) spark_copy(sh, clip.sparks[i], r, c);
+    }
+    sheet_extent(sh);
     sr = ar + clip.nr - 1;
     if (sr >= MAXR) sr = MAXR - 1;
     sc = ac + clip.nc - 1;
@@ -3288,8 +3302,23 @@ static void paste_transposed(void)
 }
 
 /* what one cell holds, copied to another; formulas move their references along */
+/* a copied sparkline at (r, c) charts the cells the same way off from it as before */
+static void spark_copy(Sheet *sh, Spark s, int r, int c)
+{
+    int dr = r - s.r, dc = c - s.c;
+    if (s.r1 + dr < 0 || s.r2 + dr >= MAXR || s.c1 + dc < 0 || s.c2 + dc >= MAXC) return;
+    spark_add(sh, r, c, s.r1 + dr, s.c1 + dc, s.r2 + dr, s.c2 + dc, s.type);
+}
+
 static void copy_cell(Sheet *sh, int fr, int fc, int r, int c)
 {
+    const Spark *from = spark_at(sh, fr, fc);
+    if (from) {
+        Spark kept = *from; /* removing the old one below may move it */
+        spark_remove(sh, r, c, r, c);
+        spark_copy(sh, kept, r, c);
+    } else
+        spark_remove(sh, r, c, r, c);
     Cell *s = sheet_cell(sh, fr, fc, 0);
     if (!s) {
         sheet_clear_cell(sh, r, c);
@@ -6464,24 +6493,15 @@ static void draw_grid(void)
     if (!row_shown(r2)) sy2 = row_shown(r1) ? cell_sy(r2) : gy0 - 4000;
     if (!col_shown(c2)) sx2 = col_shown(c1) ? cell_sx(c2) : gx0 - 4000;
     if ((r1 != r2 || c1 != c2) && !merge_at(ar, ac)) { /* a merged block is one cell */
-        gfx_rect(sx1, sy1, sx2 - sx1, sy2 - sy1, COL(33, 115, 70, 36));
-        if (row_shown(ar) && col_shown(ac)) {
-            float ax = cell_sx(ac), ay = cell_sy(ar);
-            gfx_rect(ax, ay, cw(ac), rh(ar), C_WHITE);
-            Cell *act = sheet_cell(sh, ar, ac, 0);
-            if (act && !editing) {
-                char t[128];
-                Val v = cell_value(sh, ar, ac);
-                val_text(&v, style_nf(style_get(act->style)), t, sizeof t);
-                CStyle st = style_get(act->style);
-                int num = v.t == V_NUM;
-                float tw = gfx_text_w(0, fpx, t);
-                gfx_clip(ax, ay, cw(ac), rh(ar));
-                gfx_text(FACE(0, st.flags & S_B, st.flags & S_I), fpx, t, num ? ax + cw(ac) - 3 - tw : ax + 3,
-                         ay + rh(ar) - (rh(ar) - fpx * 0.72f) / 2 - 1, RGB(0, 0, 0));
-                gfx_clip(gx0, gy0, gw, gh);
-            }
-        }
+        u32 tint = COL(33, 115, 70, 36);
+        if (row_shown(ar) && col_shown(ac)) { /* around the active cell, which keeps its own looks */
+            float ax = cell_sx(ac), ay = cell_sy(ar), bx = ax + cw(ac), by = ay + rh(ar);
+            if (ay > sy1) gfx_rect(sx1, sy1, sx2 - sx1, ay - sy1, tint);
+            if (sy2 > by) gfx_rect(sx1, by, sx2 - sx1, sy2 - by, tint);
+            if (ax > sx1) gfx_rect(sx1, ay, ax - sx1, by - ay, tint);
+            if (sx2 > bx) gfx_rect(bx, ay, sx2 - bx, by - ay, tint);
+        } else
+            gfx_rect(sx1, sy1, sx2 - sx1, sy2 - sy1, tint);
     }
     if (show_trace) draw_trace(sh);
     if (sel_chart < 0) {
