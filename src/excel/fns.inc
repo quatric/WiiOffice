@@ -1972,7 +1972,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         }
         RET(vnum(!numbers ? 0 : IS("DMAX") ? mx : mn));
     }
-    if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("PERCENTRANK.EXC") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
+    if (IS("QUARTILE") || IS("TRIMMEAN") || IS("PERCENTRANK") || IS("PERCENTRANK.INC") || IS("PERCENTRANK.EXC") || IS("DEVSQ") || IS("SKEW") || IS("KURT")) {
         WANT(1);
         Nums l = nums_of(a, 0, IS("DEVSQ") || IS("SKEW") || IS("KURT") ? n : 1);
         double k = IS("DEVSQ") || IS("SKEW") || IS("KURT") ? 0 : ARG(1);
@@ -1992,7 +1992,7 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
                     sum += l.v[i];
                 v = vnum(sum / (l.n - 2 * cut));
             }
-        } else if (IS("PERCENTRANK") || IS("PERCENTRANK.EXC")) {
+        } else if (IS("PERCENTRANK") || IS("PERCENTRANK.INC") || IS("PERCENTRANK.EXC")) {
             int exc = IS("PERCENTRANK.EXC"); /* ranks 1..n over n + 1, never 0 or 1 */
             v = verr("#N/A");
             for (int i = 0; n > 1 && l.n > 1 && i < l.n; i++) {
