@@ -270,7 +270,15 @@ static int parse_time(const char *s, double *out)
         if (sscanf(s + used, ":%2d%n", &sec, &more) != 1) return 0;
         used += more;
     }
-    if (s[used] || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 59) return 0;
+    const char *rest = s + used;
+    while (*rest == ' ')
+        rest++;
+    if (!strcasecmp(rest, "am") || !strcasecmp(rest, "pm")) { /* the twelve-hour clock */
+        if (h < 1 || h > 12) return 0;
+        h = h % 12 + ((*rest | 32) == 'p' ? 12 : 0);
+    } else if (s[used])
+        return 0;
+    if (h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 59) return 0;
     *out = (h * 3600 + m * 60 + sec) / 86400.0;
     return 1;
 }
@@ -3941,8 +3949,9 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
         int nf = style_get(x->style).numfmt;
         double secs = x->num * 86400;
         /* a time of day, alone or after a date, to the whole second */
-        if ((nf == NF_TIME || nf == NF_DATE || nf == NF_LONGDATE) && x->num != floor(x->num) && x->num >= 0 &&
-            x->num < 2958466 && (x->num < 1 || x->num >= 367) && fabs(secs - floor(secs + 0.5)) < 0.001) {
+        if ((nf == NF_TIME || nf == NF_DATE || nf == NF_LONGDATE) &&
+            (x->num != floor(x->num) || (nf == NF_TIME && x->num == 0)) && x->num >= 0 && x->num < 2958466 &&
+            (x->num < 1 || x->num >= 367) && fabs(secs - floor(secs + 0.5)) < 0.001) {
             long t = (long)fmod(floor(secs + 0.5), 86400);
             char when[16];
             int len = snprintf(when, sizeof when, "%ld:%02ld", t / 3600, t / 60 % 60);
@@ -3967,7 +3976,7 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
         const char *t = x->text ? x->text : "";
         double d;
         int pct;
-        if (parse_number(t, &d, &pct) || parse_date(t, &d) || parse_datetime(t, &d) || t[0] == '=')
+        if (parse_number(t, &d, &pct) || parse_time(t, &d) || parse_date(t, &d) || parse_datetime(t, &d) || t[0] == '=')
             snprintf(out, n, "'%s", t);
         else
             snprintf(out, n, "%s", t);
