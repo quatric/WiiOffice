@@ -7,6 +7,7 @@
 #include <expat.h>
 #include "zipio.h"
 #include "deck.h"
+#include "gfx.h"
 #include "follow.h"
 
 #define EMU     12700.0f
@@ -353,6 +354,49 @@ static void run_start(P *p, const char *el, const char **a)
         buf_s(&p->runs, "\"");
     }
     buf_s(&p->runs, ">");
+}
+
+/* the character to draw for a bullet; those of the symbol typefaces are turned into what they look like */
+static u16 bullet_mark(const char *c, const char *frame)
+{
+    if (!c || !*c) return 0;
+    const char *q = c;
+    u32 cp = gfx_utf8_next(&q);
+    if (strstr(frame, "Wingdings") || strstr(frame, "Symbol") || (cp >= 0xF000 && cp < 0xF100)) {
+        switch (cp & 0xFF) {
+        case 'l':
+            return 0x25CF;
+        case 'n':
+        case 0xA7:
+            return 0x25AA;
+        case 'q':
+            return 0x25A1;
+        case 'u':
+            return 0x25C6;
+        case 0xD8:
+            return 0x00BB; /* the typefaces here have no arrowhead or tick: the nearest they do */
+        case 0xFC:
+            return 0x221A;
+        default:
+            return 0;
+        }
+    }
+    return cp > 32 && cp < 0x10000 && cp != 0x2022 ? cp : 0;
+}
+
+static u8 numbering_of(const char *t)
+{
+    if (!t) return 0;
+    int kind = !strncmp(t, "alphaLc", 7)   ? NUM_ALPHA_LC
+               : !strncmp(t, "alphaUc", 7) ? NUM_ALPHA_UC
+               : !strncmp(t, "romanLc", 7) ? NUM_ROMAN_LC
+               : !strncmp(t, "romanUc", 7) ? NUM_ROMAN_UC
+                                           : NUM_ARABIC;
+    int mark = strstr(t, "ParenBoth") ? NUM_BOTH
+               : strstr(t, "ParenR")  ? NUM_PAREN
+               : strstr(t, "Plain")   ? NUM_PLAIN
+                                      : NUM_PERIOD;
+    return kind | mark << 3;
 }
 
 /* collects the parts of pPr that are kept */
@@ -857,10 +901,12 @@ static void sl_start(void *ud, const char *el0, const char **a)
         if (s) s->bullet = 0;
     } else if (!strcmp(el, "buChar") && p->in_pPr) {
         SPara *s = cur_para(p);
-        if (s) s->bullet = 1;
+        if (s) s->bullet = 1, s->mark = bullet_mark(attr(a, "char"), p->frame.n ? (const char *)p->frame.b : "");
     } else if (!strcmp(el, "buAutoNum") && p->in_pPr) {
         SPara *s = cur_para(p);
-        if (s) s->bullet = 2;
+        const char *kind = attr(a, "type"), *start = attr(a, "startAt");
+        int from = start ? atoi(start) : 0;
+        if (s) s->bullet = 2, s->numbering = numbering_of(kind), s->from = from > 1 && from < 32768 ? from : 0;
     } else if (!strcmp(el, "r") && p->in_p)
         p->in_r = 1;
     else if ((!strcmp(el, "rPr") || !strcmp(el, "endParaRPr")) && p->in_p) {

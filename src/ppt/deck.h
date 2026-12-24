@@ -33,6 +33,9 @@ enum { F_B = 1, F_I = 2, F_U = 4, F_S = 8 };
 enum { VA_TOP, VA_MID, VA_BOT };
 enum { TR_NONE, TR_FADE, TR_PUSH, TR_WIPE, TR_COVER, TR_ZOOM, TR_SPLIT, TR_BLINDS };
 
+enum { NUM_ARABIC, NUM_ALPHA_LC, NUM_ALPHA_UC, NUM_ROMAN_LC, NUM_ROMAN_UC };
+enum { NUM_PERIOD, NUM_PAREN, NUM_BOTH, NUM_PLAIN };
+
 typedef struct {
     char *s;
     u8 flags, align, font, bullet;
@@ -41,9 +44,11 @@ typedef struct {
     u16 face;  /* 1 + the typeface the file named, where font is only the nearest of ours */
     u16 size2;
     u32 color;
-    u8 level;  /* how deep in the list, 0 to 8 */
-    u16 frame; /* 1 + the list and spacing settings the file gave it; see pptx.c */
-} SPara;       /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
+    u8 level;       /* how deep in the list, 0 to 8 */
+    u16 frame;      /* 1 + the list and spacing settings the file gave it; see pptx.c */
+    u16 mark, from; /* the bullet character, 0 for a dot; the number a list starts at, 0 for one */
+    u8 numbering;   /* NUM_ kind in the low three bits, NUM_ punctuation above */
+} SPara;            /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
 
 typedef struct {
     int type, ph;

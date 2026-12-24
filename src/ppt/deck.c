@@ -6,6 +6,7 @@
 #include "spell.h"
 #include "image.h"
 #include "gfx.h"
+#include "pdfw.h"
 
 Deck DK;
 int deck_modified, deck_dropped;
@@ -30,6 +31,28 @@ u32 theme_color(u32 c, int is_fill)
     if (c == COLOR_ACCENT) return t->accent[0];
     (void)is_fill;
     return c & 0xFFFFFF;
+}
+
+static void number_label(int n, int style, char *out, int size)
+{
+    int kind = style & 7, mark = style >> 3;
+    char body[12];
+    if ((kind == NUM_ALPHA_LC || kind == NUM_ALPHA_UC) && n <= 26 * 8) { /* z, then aa, bb */
+        int len = (n - 1) / 26 + 1;
+        memset(body, (kind == NUM_ALPHA_UC ? 'A' : 'a') + (n - 1) % 26, len);
+        body[len] = 0;
+    } else if ((kind == NUM_ROMAN_LC || kind == NUM_ROMAN_UC) && n < 100) {
+        static const char *const tens[10] = {"", "x", "xx", "xxx", "xl", "l", "lx", "lxx", "lxxx", "xc"};
+        static const char *const ones[10] = {"", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"};
+        snprintf(body, sizeof body, "%s%s", tens[n / 10], ones[n % 10]);
+        for (char *c = body; kind == NUM_ROMAN_UC && *c; c++)
+            *c -= 'a' - 'A';
+    } else
+        snprintf(body, sizeof body, "%d", n);
+    snprintf(out, size, "%s%s%s", mark == NUM_BOTH ? "(" : "", body,
+             mark == NUM_PERIOD  ? "."
+             : mark == NUM_PLAIN ? ""
+                                 : ")");
 }
 
 float font_adv(int face, u32 cp, float pt)
@@ -1333,13 +1356,15 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             float bx = x + (INSET + (p->align == AL_L ? 0 : l->x - INSET - BULLET_IND * L.scale)) * k;
             (void)bx;
             float at = x + (l->x - BULLET_IND * L.scale * 0.8f) * k;
-            if (p->bullet == 2) { /* numbered: one more than the run of numbered lines above */
-                int no = 1;
-                for (int q = l->para - 1;
-                     q >= 0 && (o->p[q].level > p->level || (o->p[q].level == p->level && o->p[q].bullet == 2)); q--)
-                    no += o->p[q].level == p->level; /* deeper lines do not take a number from this list */
-                char num[8];
-                snprintf(num, sizeof num, "%d.", no);
+            if (p->bullet == 2) { /* numbered: on from the first of the run of numbered lines above */
+                int no = 0, first = l->para;
+                for (int q = l->para - 1; q >= 0; q--) {
+                    if (o->p[q].level > p->level) continue; /* deeper lines do not take a number from this list */
+                    if (o->p[q].level < p->level || o->p[q].bullet != 2 || o->p[q].numbering != p->numbering) break;
+                    no++, first = q;
+                }
+                char num[16];
+                number_label(no + (o->p[first].from ? o->p[first].from : 1), p->numbering, num, sizeof num);
                 float wide = 0;
                 for (const char *c = num; *c; c++)
                     wide += font_adv(face, (u8)*c, pt) * k;
@@ -1348,8 +1373,14 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                     gfx_glyph(face, (int)(px + 0.5f), (u8)*c, (float)(int)(at + 0.5f), base, col);
                     at += font_adv(face, (u8)*c, pt) * k;
                 }
-            } else
-                gfx_glyph(face, (int)(px + 0.5f), 0x2022, at, base, col);
+            } else {
+                u32 mark = p->mark;
+                int missing = mark && (!gfx_has(face, mark) || (gfx_pdf() && pdfw_western(mark) == '?'));
+                if (missing && mark == 0x25AA) /* a square needs no typeface */
+                    gfx_rect(at, base - px * 0.45f, px * 0.28f, px * 0.28f, col);
+                else
+                    gfx_glyph(face, (int)(px + 0.5f), mark && !missing ? mark : 0x2022, at, base, col);
+            }
         }
         int nr;
         const SRun *rr = deck_runs(p, &nr);

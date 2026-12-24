@@ -39,6 +39,12 @@ static float adv_raw(int face, u32 cp)
     return (float)f->glyph->metrics.horiAdvance / (float)f->units_per_EM;
 }
 
+int gfx_has(int face, u32 cp)
+{
+    if (face < 0 || face >= NFACES) face = 0;
+    return faces[face] && FT_Get_Char_Index(faces[face], cp);
+}
+
 float gfx_adv_em(int face, u32 cp)
 {
     if (face < 0 || face >= NFACES) face = 0;

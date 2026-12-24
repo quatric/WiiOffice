@@ -31,6 +31,7 @@ void gfx_pointer(int *x, int *y); /* screen pointer position to canvas position 
 
 /* Layout-side metrics: advance in em units, independent of zoom */
 float gfx_adv_em(int face, u32 cp);
+int gfx_has(int face, u32 cp); /* whether the typeface draws this character */
 float gfx_ascent_em(int face);
 float gfx_descent_em(int face);
 
