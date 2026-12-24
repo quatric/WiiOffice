@@ -319,7 +319,7 @@ typedef struct {
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
     u8 link; /* the hyperlink being read */
-    int style, align, list, pbbefore, pbdr, hr;
+    int style, align, list, pbbefore, pbdr, hr, keep;
     u32 shade;
     int depth_skip;     /* inside w:instrText / drawing etc. */
     const char *numxml; /* word/numbering.xml, for bullet vs. numbered lists */
@@ -771,6 +771,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->align = AL_LEFT;
         s->list = 0;
         s->pbbefore = 0;
+        s->keep = 0;
         s->pbdr = s->hr = 0;
         s->shade = 0;
         s->base = fmt_default();
@@ -845,6 +846,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:framePr")) {
             const char *d = attr(a, "w:dropCap");
             s->dropped = d && strcmp(d, "none");
+        } else if (!strcmp(el, "w:keepNext") || !strcmp(el, "w:keepLines")) {
+            const char *v = attr(a, "w:val");
+            if (!v || (strcmp(v, "0") && strcmp(v, "false") && strcmp(v, "off")))
+                s->keep |= el[6] == 'N' ? KEEP_NEXT : KEEP_LINES;
         } else if (!strcmp(el, "w:pageBreakBefore"))
             s->pbbefore = 1;
         else if (!strcmp(el, "w:pBdr"))
@@ -1087,6 +1092,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->align = s->align;
         p->list = s->list;
         p->pagebreak = s->pbbefore;
+        p->keep = s->keep;
         p->hr = s->hr;
         p->shade = s->shade;
         return;
@@ -1215,7 +1221,8 @@ static void make_room(void)
     caret.p += after;
     Para *p = &D.p[caret.p];
     p->style = ST_NORMAL;
-    p->align = p->list = p->pagebreak = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->note = 0;
+    p->align = p->list = p->pagebreak = p->keep = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->note =
+        0;
     p->before = 0;
     p->after = 8;
     caret.i = 0;
@@ -1542,6 +1549,8 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         snprintf(t, sizeof t, "<w:pStyle w:val=\"%s\"/>", style_ids[p->style]);
         buf_s(b, t);
     }
+    if (p->keep & KEEP_NEXT && !framing) buf_s(b, "<w:keepNext/>");
+    if (p->keep & KEEP_LINES && !framing) buf_s(b, "<w:keepLines/>");
     if (framing)
         buf_s(b, "<w:keepNext/><w:framePr w:dropCap=\"drop\" w:lines=\"3\" w:wrap=\"around\" w:vAnchor=\"text\""
                  " w:hAnchor=\"text\"/>");

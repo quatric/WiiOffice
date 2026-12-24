@@ -746,6 +746,11 @@ void ed_foot_set(int id, const char *text)
     doc_modified = 1;
 }
 
+static int keeps_next(const Para *p)
+{
+    return (p->style >= ST_H1 && p->style <= ST_H3) || p->keep & KEEP_NEXT;
+}
+
 /* what a heading needs under it on the same page: any headings after it, then two lines of what they head */
 static float heading_keeps(int pi)
 {
@@ -754,10 +759,10 @@ static float heading_keeps(int pi)
         Para *p = &D.p[i];
         if (i > pi && (p->pagebreak || p->tbl)) return i == pi + 1 ? 0 : need;
         if (p->dirty || !p->nln) para_break(p);
-        int head = p->style >= ST_H1 && p->style <= ST_H3;
+        int head = keeps_next(p);
         if (i > pi) need += p->before;
         /* text of three lines or fewer cannot be split, so all of it has to follow */
-        for (int li = 0; li < p->nln && (head || li < 2 || p->nln <= 3); li++)
+        for (int li = 0; li < p->nln && (head || li < 2 || p->nln <= 3 || p->keep & KEEP_LINES); li++)
             need += p->ln[li].h;
         if (!head) return need;
         need += p->after;
@@ -826,7 +831,13 @@ void doc_layout(void)
         /* a drop cap and the three lines beside it stay together, even when the paragraph is shorter */
         float tall = drop_size(p) ? 3 * drop_line(p) : 0, used = 0;
         if (tall && y > 0 && y + tall > contentH + 0.01f) NEXT_COLUMN();
-        if (y > 0 && p->style >= ST_H1 && p->style <= ST_H3) {
+        if (y > 0 && p->keep & KEEP_LINES) {
+            float all = 0;
+            for (int li = 0; li < p->nln; li++)
+                all += p->ln[li].h;
+            if (all <= contentH && y + all > contentH + 0.01f) NEXT_COLUMN();
+        }
+        if (y > 0 && keeps_next(p)) {
             float need = heading_keeps(pi);
             if (need <= contentH && y + need > contentH + 0.01f) NEXT_COLUMN();
         }
@@ -1937,6 +1948,15 @@ int ed_first_line(int on)
     return 1;
 }
 
+void ed_keep(int which)
+{
+    int from = caret.p < anchor.p ? caret.p : anchor.p, to = caret.p < anchor.p ? anchor.p : caret.p;
+    int on = !(D.p[caret.p].keep & which);
+    for (int i = from; i <= to && i < D.n; i++)
+        D.p[i].keep = on ? D.p[i].keep | which : D.p[i].keep & ~which;
+    doc_modified = 1;
+}
+
 void ed_shade(u32 rgb)
 {
     Pos a = caret, b = anchor;
@@ -2930,7 +2950,7 @@ int ed_insert_cover(const char *date)
         Para *p = &D.p[i];
         p->style = ST_NORMAL;
         p->before = p->after = 0;
-        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = 0;
+        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = p->keep = 0;
     }
     D.p[n - spare].pagebreak = 1;
     D.p[n - spare].dirty = 1;
@@ -2987,7 +3007,7 @@ int ed_insert_caption(const char *words)
     if (!doc_ins_para(++at)) return 0;
     Para *p = &D.p[at];
     p->style = ST_NORMAL;
-    p->list = p->tbl = p->pic = p->pagebreak = p->indent = 0;
+    p->list = p->tbl = p->pic = p->pagebreak = p->indent = p->keep = 0;
     p->align = D.p[at - 1].pic ? D.p[at - 1].align : AL_LEFT;
     const char *kind = table ? "Table" : "Figure";
     char line[NOTELEN];

@@ -33,6 +33,7 @@ static inline float fmt_pt(Fmt f)
     return f.size2 / 2.0f * (f.flags & (F_SUP | F_SUB) ? 0.62f : 1.0f);
 }
 enum { ST_NORMAL, ST_TITLE, ST_H1, ST_H2, ST_H3, ST_COUNT };
+enum { KEEP_NEXT = 1, KEEP_LINES = 2 };
 enum { AL_LEFT, AL_CENTER, AL_RIGHT, AL_JUSTIFY };
 
 typedef struct {
@@ -56,7 +57,8 @@ typedef struct {
     u16 *f;
     int len, cap;
     u8 align, style, list, pagebreak;
-    u8 pic; /* 1 + picture number when the paragraph is a picture */
+    u8 keep; /* KEEP_NEXT, KEEP_LINES: not to be parted at a page break */
+    u8 pic;  /* 1 + picture number when the paragraph is a picture */
     float pw, ph;
     int crop[4]; /* what is cut off the picture: left, top, right, bottom, in 100000ths */
     u8 spread;   /* line spacing in tenths; 0 is single */
@@ -290,6 +292,7 @@ u8 fill_add(u32 rgb);                              /* the number for a cell colo
 u32 cell_fill(const Para *p, int col);             /* 0xRRGGBB with the top byte set, or 0 */
 float cell_x(const Para *p, int col, float total); /* where a column starts, in a table that wide */
 int ed_column_width(int wider);                    /* the caret's column, taking from or giving to the one beside it */
+void ed_keep(int which);        /* turns KEEP_NEXT or KEEP_LINES on or off for the paragraphs selected */
 float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
 float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
 int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */

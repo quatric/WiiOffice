@@ -179,6 +179,8 @@ enum {
     CMD_PAGESIZE,
     CMD_ORIENT,
     CMD_COLUMNS,
+    CMD_KEEPMENU,
+    CMD_KEEP,
     CMD_ZOOM,
     CMD_FIT,
     CMD_TYPE,
@@ -1721,6 +1723,18 @@ static void do_cmd(int cmd, int arg)
     case CMD_PICTURE:
         add_picture(arg);
         break;
+    case CMD_KEEPMENU: {
+        int k = D.p[caret.p].keep;
+        popup_close();
+        popup_add(k & KEEP_NEXT ? "Keep with next: on" : "Keep with next: off", CMD_KEEP, KEEP_NEXT, 0xFFFFFFFF, 0);
+        popup_add(k & KEEP_LINES ? "Keep lines together: on" : "Keep lines together: off", CMD_KEEP, KEEP_LINES,
+                  0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_KEEP:
+        ck(0);
+        ed_keep(arg);
+        break;
     case CMD_TABMENU: {
         static const char *const how[4] = {"Right, at the margin", "Right, with dots", "Centre, in the middle",
                                            "Clear tab stops"};
@@ -2108,11 +2122,16 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (btn(x, y, 56, 25, "Two", 0, 11, PG.two, 1)) do_cmd(CMD_COLUMNS, 0);
-        if (btn(x, y + 27, 56, 25, "Tabs v", 0, 11, D.p[caret.p].tabs != 0, 1)) {
+        if (btn(x, y, 56, 18, "Two", 0, 10, PG.two, 1)) do_cmd(CMD_COLUMNS, 0);
+        if (btn(x, y + 19, 56, 18, "Tabs v", 0, 10, D.p[caret.p].tabs != 0, 1)) {
             px_ = x;
-            py_ = y + 52;
+            py_ = y + 38;
             do_cmd(CMD_TABMENU, 0);
+        }
+        if (btn(x, y + 38, 56, 18, "Keep v", 0, 10, D.p[caret.p].keep != 0, 1)) {
+            px_ = x;
+            py_ = y + 56;
+            do_cmd(CMD_KEEPMENU, 0);
         }
         x += 60;
         group_label(x0, x - x0, "Columns");
