@@ -269,13 +269,19 @@ static void math_part(P *p, const char *el, int opening)
 
 /* ------------------------------------------------ runs as they came */
 /* A paragraph has one look here, but in the file a word in it may have its own. The runs are remembered as they
- * are, and go back out as long as nothing about the paragraph has been changed */
+ * are, and go back out as long as the paragraph's own format has not been changed. Once its words have been, the
+ * runs follow them: what is still there keeps its format, and what is typed takes that of the letter before it */
 #define MAXRICH 1500
+#define MAXRUNS 40
 static struct {
-    u32 sig;
-    char *xml;
-    SRun *runs; /* the same, read for drawing when first asked for */
-    int nruns;  /* -1 once it has turned out there is nothing to show */
+    u32 look;          /* the paragraph's format as read */
+    char *plain, *xml; /* its words and runs as read */
+    SRun *runs;        /* the same, read for drawing when first asked for */
+    int nruns;         /* -1 once it has turned out there is nothing to show */
+    u32 now;           /* the words the two below were worked out for */
+    SRun *now_runs;
+    char *now_xml;
+    int nnow;
 } rich[MAXRICH];
 static int nrich;
 
@@ -286,10 +292,9 @@ static u32 mix(u32 h, const void *p, size_t n)
     return h;
 }
 
-static u32 para_sig(const SPara *s)
+static u32 para_look(const SPara *s)
 {
-    u32 h = mix(2166136261u, s->s, strlen(s->s));
-    h = mix(h, &s->flags, sizeof s->flags);
+    u32 h = mix(2166136261u, &s->flags, sizeof s->flags);
     h = mix(h, &s->font, sizeof s->font);
     h = mix(h, &s->size2, sizeof s->size2);
     return mix(h, &s->color, sizeof s->color);
@@ -297,8 +302,14 @@ static u32 para_sig(const SPara *s)
 
 static void rich_clear(void)
 {
-    while (nrich)
-        --nrich, free(rich[nrich].xml), free(rich[nrich].runs);
+    while (nrich) {
+        --nrich;
+        free(rich[nrich].plain);
+        free(rich[nrich].xml);
+        free(rich[nrich].runs);
+        free(rich[nrich].now_runs);
+        free(rich[nrich].now_xml);
+    }
 }
 
 static void run_start(P *p, const char *el, const char **a)
@@ -408,21 +419,144 @@ static int read_runs(const char *xml, int len, u32 color, SRun *out, int max)
     return at == len ? n : 0;
 }
 
-const SRun *deck_runs(const SPara *s, int *n)
+/* the runs as read, 0 when they cannot be made out */
+static int rich_read(int i, u32 color)
 {
-    *n = 0;
-    if (!s->rich || s->rich > nrich || !s->s || rich[s->rich - 1].sig != para_sig(s)) return NULL;
-    int i = s->rich - 1;
     if (!rich[i].nruns) {
-        SRun got[40];
-        int k = read_runs(rich[i].xml, (int)strlen(s->s), s->color, got, 40);
+        SRun got[MAXRUNS];
+        int k = read_runs(rich[i].xml, (int)strlen(rich[i].plain), color, got, MAXRUNS);
         rich[i].runs = k ? malloc(k * sizeof *got) : NULL;
         if (rich[i].runs) memcpy(rich[i].runs, got, k * sizeof *got);
         rich[i].nruns = rich[i].runs ? k : -1;
     }
-    if (rich[i].nruns < 0) return NULL;
-    *n = rich[i].nruns;
-    return rich[i].runs;
+    return rich[i].nruns > 0 ? rich[i].nruns : 0;
+}
+
+/* for each byte of the words as they are now, the byte of the words as read that it still is, or -1 */
+static int *matched(const char *was, int nw, const char *now, int nn)
+{
+    int *map = malloc((nn + 1) * sizeof *map), head = 0, tail = 0;
+    if (!map) return NULL;
+    while (head < nw && head < nn && was[head] == now[head])
+        head++;
+    while (tail < nw - head && tail < nn - head && was[nw - 1 - tail] == now[nn - 1 - tail])
+        tail++;
+    for (int i = 0; i < nn; i++)
+        map[i] = i < head ? i : i >= nn - tail ? i + nw - nn : -1;
+    int a = nw - head - tail, b = nn - head - tail, same = head + tail;
+    if (a > 0 && b > 0) { /* the longest run of letters the changed parts still share, in order */
+        u16 *t = (long)a * b <= 400000 ? calloc((size_t)(a + 1) * (b + 1), sizeof *t) : NULL;
+        if (!t) {
+            free(map);
+            return NULL;
+        }
+#define T(i, j) t[(i) * (b + 1) + (j)]
+        for (int i = a - 1; i >= 0; i--)
+            for (int j = b - 1; j >= 0; j--)
+                T(i, j) = was[head + i] == now[head + j] ? T(i + 1, j + 1) + 1
+                          : T(i + 1, j) > T(i, j + 1)    ? T(i + 1, j)
+                                                         : T(i, j + 1);
+        for (int i = 0, j = 0; i < a && j < b;) {
+            if (was[head + i] == now[head + j])
+                map[head + j] = head + i, same++, i++, j++;
+            else if (T(i + 1, j) >= T(i, j + 1))
+                i++;
+            else
+                j++;
+        }
+#undef T
+        free(t);
+    }
+    if (same * 2 < nw) { /* more new than old: it is another paragraph now */
+        free(map);
+        return NULL;
+    }
+    return map;
+}
+
+/* work out the runs of an edited paragraph, keeping the answer until its words change again */
+static void rich_follow(int i, const char *now, u32 color)
+{
+    int nn = (int)strlen(now), nw = (int)strlen(rich[i].plain), nr = rich_read(i, color);
+    u32 key = mix(2166136261u, now, nn) | 1;
+    if (rich[i].now == key) return;
+    rich[i].now = key;
+    free(rich[i].now_runs);
+    free(rich[i].now_xml);
+    rich[i].now_runs = NULL, rich[i].now_xml = NULL, rich[i].nnow = 0;
+    if (!nr || !nn || strstr(rich[i].xml, "<a:fld")) return; /* a field's words are not ours to change */
+    /* where each run's opening is in the XML, up to and counting its <a:t> */
+    const char *open[MAXRUNS];
+    int len[MAXRUNS], k = 0;
+    for (const char *p = rich[i].xml; k < nr && (p = strstr(p, "<a:r")) != NULL; p++) {
+        if (p[4] != '>' && p[4] != ' ') continue; /* <a:rPr */
+        const char *t = strstr(p, "<a:t>");
+        if (!t) return;
+        open[k] = p;
+        len[k++] = (int)(t + 5 - p);
+    }
+    int *map = k == nr ? matched(rich[i].plain, nw, now, nn) : NULL;
+    if (!map) return;
+    SRun out[MAXRUNS];
+    Buf x = {0};
+    int n = 0, src = 0;
+    for (int at = 0, start = 0; at <= nn; at++) {
+        int mine = src;
+        if (at < nn && now[at] != '\n' && ((u8)now[at] & 0xC0) != 0x80 && map[at] >= 0)
+            for (int r = 0; r < nr; r++)
+                if (map[at] >= rich[i].runs[r].start && map[at] < rich[i].runs[r].start + rich[i].runs[r].len) mine = r;
+        int brk = at == nn || now[at] == '\n';
+        if (at > start && (brk || mine != src)) { /* a stretch in one format has ended */
+            if (n >= MAXRUNS) {
+                n = 0;
+                break;
+            }
+            out[n] = rich[i].runs[src];
+            out[n].start = start;
+            out[n].len = at - start;
+            n++;
+            buf_put(&x, open[src], len[src]);
+            buf_esc(&x, now + start, at - start);
+            buf_s(&x, "</a:t></a:r>");
+            start = at;
+        }
+        src = mine;
+        if (at < nn && now[at] == '\n') {
+            buf_s(&x, "<a:br></a:br>");
+            start = at + 1;
+        }
+    }
+    free(map);
+    if (n && x.b) {
+        rich[i].now_runs = malloc(n * sizeof *out);
+        if (rich[i].now_runs) {
+            memcpy(rich[i].now_runs, out, n * sizeof *out);
+            rich[i].now_xml = (char *)x.b;
+            rich[i].nnow = n;
+            return;
+        }
+    }
+    free(x.b);
+}
+
+/* the entry of a paragraph whose format is still the one read, -1 if it has none */
+static int rich_of(const SPara *s)
+{
+    return s->rich && s->rich <= nrich && s->s && rich[s->rich - 1].look == para_look(s) ? s->rich - 1 : -1;
+}
+
+const SRun *deck_runs(const SPara *s, int *n)
+{
+    *n = 0;
+    int i = rich_of(s);
+    if (i < 0) return NULL;
+    if (!strcmp(rich[i].plain, s->s)) {
+        *n = rich_read(i, s->color);
+        return *n ? rich[i].runs : NULL;
+    }
+    rich_follow(i, s->s, s->color);
+    *n = rich[i].nnow;
+    return rich[i].now_runs;
 }
 
 /* at the end of a paragraph: keep its runs if they say the same words it ended up with */
@@ -430,12 +564,16 @@ static void run_keep(P *p, SPara *s)
 {
     if (!s || !s->s || p->bad_run || !p->styled || nrich >= MAXRICH || p->runs.n <= 0 || p->runs.n > 4000) return;
     if (strcmp(s->s, p->words.b ? (char *)p->words.b : "")) return;
-    char *x = strdup((char *)p->runs.b);
-    if (!x) return;
+    char *x = strdup((char *)p->runs.b), *was = strdup(s->s);
+    if (!x || !was) {
+        free(x);
+        free(was);
+        return;
+    }
+    memset(&rich[nrich], 0, sizeof rich[nrich]);
     rich[nrich].xml = x;
-    rich[nrich].runs = NULL;
-    rich[nrich].nruns = 0;
-    rich[nrich].sig = para_sig(s);
+    rich[nrich].plain = was;
+    rich[nrich].look = para_look(s);
     s->rich = ++nrich;
 }
 
@@ -1525,8 +1663,16 @@ static void put_para(Buf *b, const SPara *p)
         buf_f(b, " marL=\"0\" indent=\"0\">%s<a:buNone/></a:pPr>", gap);
     const char *s = p->s;
     int len = strlen(s);
-    if (p->rich && p->rich <= nrich && rich[p->rich - 1].sig == para_sig(p)) {
-        buf_s(b, rich[p->rich - 1].xml);
+    int kept = rich_of(p);
+    const char *runs = NULL;
+    if (kept >= 0 && !strcmp(rich[kept].plain, p->s))
+        runs = rich[kept].xml;
+    else if (kept >= 0) {
+        rich_follow(kept, p->s, p->color);
+        runs = rich[kept].now_xml;
+    }
+    if (runs) {
+        buf_s(b, runs);
         buf_s(b, "</a:p>");
         return;
     }
