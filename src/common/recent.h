@@ -11,7 +11,7 @@ int pref_off(const char *dir, const char *name);
 void pref_set_off(const char *dir, const char *name, int off);
 /* a screenful on (dir 1) or back (-1), for a pointer that cannot scroll the list */
 void recent_page(int dir, int n, int *sel);
-/* 1 when Enter picks the selected file */
-int recent_key(int code, int n, int *sel);
+/* 1 when Enter picks the selected file; a letter or digit jumps to the next name that starts with it */
+int recent_key(int code, int ch, char names[][64], int n, int *sel);
 
 #endif

@@ -4623,7 +4623,10 @@ static void handle_key(const input_key_event *ev)
     }
     if (backstage) {
         if (ev->code == 0x29) backstage = 0;
-        if (bs_page == 1 && recent_key(ev->code, fcount, &fsel)) request(A_OPEN, fsel);
+        if (bs_page == 1 &&
+            recent_key(ev->code, ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI) ? 0 : (u8)ev->ch, flist,
+                       fcount, &fsel))
+            request(A_OPEN, fsel);
         return;
     }
     if (ui_popup_active()) {

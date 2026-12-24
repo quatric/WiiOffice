@@ -1,5 +1,6 @@
 #include "recent.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -77,9 +78,17 @@ void recent_page(int dir, int n, int *sel)
     *sel = top + RECENT_ROWS - 1 < n ? top + RECENT_ROWS - 1 : n - 1;
 }
 
-int recent_key(int code, int n, int *sel)
+int recent_key(int code, int ch, char names[][64], int n, int *sel)
 {
     if (n <= 0) return 0;
+    if (isalnum(ch))
+        for (int i = 1; i <= n; i++) { /* from the one after, round to the one we are on */
+            int at = (*sel + i) % n;
+            if (tolower((unsigned char)names[at][0]) == tolower(ch)) {
+                *sel = at;
+                break;
+            }
+        }
     if (code == 0x51) (*sel)++;     /* down */
     if (code == 0x52) (*sel)--;     /* up */
     if (code == 0x4A) *sel = 0;     /* home */
