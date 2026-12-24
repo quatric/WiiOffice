@@ -204,7 +204,7 @@ int mark_find(const char *name, int len)
     for (int i = 0; i < D.n; i++)
         for (const char *m = mark_names(D.p[i].mark); *m;) {
             int n = (int)strcspn(m, " ");
-            if (n == len && !strncmp(m, name, n)) return i;
+            if ((int)strcspn(m, " ~") == len && !strncmp(m, name, len)) return i;
             m += n + (m[n] == ' ');
         }
     return -1;
@@ -3278,7 +3278,7 @@ static int ref_name(int heading, char *name, int size)
 {
     const char *have = mark_names(D.p[heading].mark);
     if (have[0]) {
-        snprintf(name, size, "%.*s", (int)strcspn(have, " "), have);
+        snprintf(name, size, "%.*s", (int)strcspn(have, " ~"), have);
         return 1;
     }
     int n = 1;

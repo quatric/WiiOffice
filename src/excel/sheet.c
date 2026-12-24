@@ -5688,6 +5688,17 @@ static int icon_for(const char *set, double v, const RuleSeen *seen, u32 *rgb, f
     return PAINT_ICON;
 }
 
+int icons_alone(const Sheet *sh, int r, int c)
+{
+    for (int i = 0; i < sh->nrule; i++) {
+        const Rule *q = &sh->rules[i];
+        if (q->type != RULE_ICONS || r < q->r1 || r > q->r2 || c < q->c1 || c > q->c2) continue;
+        const char *bar = strchr(rule_formula((int)q->val), '|');
+        if (bar && bar[1] && bar[2] == '|' && bar[3] == '0') return 1;
+    }
+    return 0;
+}
+
 void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen)
 {
     memset(seen, 0, sizeof *seen);

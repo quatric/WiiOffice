@@ -346,6 +346,7 @@ enum { PAINT_NONE, PAINT_FILL, PAINT_BAR, PAINT_ICON };
 /* for PAINT_ICON, part is the shape; this gives it as boxes (x, y, wide, high) within a square of this size */
 enum { ICON_DOT, ICON_UP, ICON_SIDE, ICON_DOWN };
 int icon_boxes(int shape, float size, float box[8][4]);
+int icons_alone(const Sheet *sh, int r, int c); /* an icon set there stands in place of the number */
 void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen);
 int rule_paint(Sheet *sh, const Rule *q, const RuleSeen *seen, int r, int c, u32 *rgb, float *part);
 void rule_done(RuleSeen *seen);

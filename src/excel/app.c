@@ -6468,6 +6468,7 @@ static void draw_grid(void)
                 Val v = cell_value(sh, r, c);
                 val_text(&v, style_nf(st), t, sizeof t);
                 if (sh->no_zero && v.t == V_NUM && v.n == 0) t[0] = 0;
+                if (v.t == V_NUM && icons_alone(sh, r, c)) t[0] = 0;
                 if (show_formulas && cell->isf) {
                     cell_input_text(sh, r, c, t, sizeof t);
                     v.t = V_STR;
@@ -6572,6 +6573,7 @@ static void draw_grid(void)
         Val v = cell_value(sh, m->r1, m->c1);
         val_text(&v, style_nf(st), t, sizeof t);
         if (sh->no_zero && v.t == V_NUM && v.n == 0 && !show_formulas) t[0] = 0;
+        if (v.t == V_NUM && !show_formulas && icons_alone(sh, m->r1, m->c1)) t[0] = 0;
         const int spx = cell_px(&st, fpx);
         int face = FACE(0, st.flags & S_B, st.flags & S_I);
         float tw = gfx_text_w(face, spx, t);

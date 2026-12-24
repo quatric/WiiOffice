@@ -859,9 +859,18 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     if (!strcmp(el, "w:bookmarkStart")) {
         const char *name = attr(a, "w:name");
         size_t have = strlen(s->mark);
-        if (name && name[0] && strcmp(name, "_GoBack") && !strpbrk(name, " <>&\"") &&
-            have + strlen(name) + 2 < sizeof s->mark)
+        int cell = 0; /* a table row is one paragraph here, so which cell it was in has to be noted */
+        if (s->in_tbl && caret.p >= 0 && caret.p < D.n)
+            for (int k = 0; k < caret.i && k < D.p[caret.p].len; k++)
+                cell += D.p[caret.p].t[k] == '\t';
+        if (name && name[0] && strcmp(name, "_GoBack") && !strpbrk(name, " ~<>&\"") &&
+            have + strlen(name) + 6 < sizeof s->mark) {
             snprintf(s->mark + have, sizeof s->mark - have, "%s%s", have ? " " : "", name);
+            if (cell > 0 && cell < 100) {
+                have = strlen(s->mark);
+                snprintf(s->mark + have, sizeof s->mark - have, "~%d", cell);
+            }
+        }
     }
     if (!strcmp(el, "w:fldSimple")) field_set(s, field_keep(attr(a, "w:instr")));
     if (!strcmp(el, "w:instrText")) s->in_instr = 1;
@@ -2045,18 +2054,24 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(b, t);
     }
     buf_s(b, "</w:pPr>");
-    int marked = p->mark && !from && p->mark < sizeof mark_done && !mark_done[p->mark];
+    int cell = 0;
+    for (int k = 0; p->tbl && k < from && k < p->len; k++)
+        cell += p->t[k] == '\t';
+    static int skip_row; /* a copy of a row already written: its names are spoken for */
+    int marked = p->mark && (p->tbl || !from) && p->mark < sizeof mark_done;
+    if (marked && !cell) skip_row = mark_done[p->mark], mark_done[p->mark] = 1;
+    marked = marked && !skip_row;
     int mark_from = mark_ids;
-    if (marked) {
-        mark_done[p->mark] = 1;
+    if (marked)
         for (const char *m = mark_names(p->mark); *m;) {
-            int n = (int)strcspn(m, " ");
-            char t[260];
-            snprintf(t, sizeof t, "<w:bookmarkStart w:id=\"%d\" w:name=\"%.*s\"/>", mark_ids++, n, m);
-            buf_s(b, t);
+            int n = (int)strcspn(m, " "), len = (int)strcspn(m, " ~");
+            if ((len < n ? atoi(m + len + 1) : 0) == cell) {
+                char t[260];
+                snprintf(t, sizeof t, "<w:bookmarkStart w:id=\"%d\" w:name=\"%.*s\"/>", mark_ids++, len, m);
+                buf_s(b, t);
+            }
             m += n + (m[n] == ' ');
         }
-    }
     int note = p->note && !from ? ++notes_n : 0;
     if (note) {
         char m[160];
