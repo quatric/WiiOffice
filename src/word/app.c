@@ -465,6 +465,9 @@ static void scan_files(void)
 
 /* ------------------------------------------------------------- OSK */
 static osk_keyboard *osk;
+void ui_osk_key(osk_input *in, const input_key_event *ev); /* common/ui.c */
+static input_key_event oskq[16];                           /* keys pressed while the on-screen keyboard is up */
+static int oskn;
 static int osk_purpose; /* 1 insert, 2 save-as name */
 static void osk_open(int purpose, const char *title, const char *initial, unsigned flags)
 {
@@ -480,6 +483,7 @@ static void osk_open(int purpose, const char *title, const char *initial, unsign
     cfg.flags = flags | OSK_FLAG_GX_READY | OSK_FLAG_PREDICT_OFF | (gfx_w() > 640 ? OSK_FLAG_WIDESCREEN : 0);
     cfg.screen_width = gfx_w();
     cfg.screen_height = gfx_h();
+    oskn = 0;
     osk = OSK_Create(&cfg);
     osk_purpose = purpose;
 }
@@ -3035,6 +3039,7 @@ static void handle_key(const input_key_event *ev)
         return;
     }
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
+    if (osk && oskn < 16) oskq[oskn++] = *ev;
     if (osk) return;
     if (help_open) {
         if (ev->code == 0x4F && help_page + 1 < help_pages(NHELP))
@@ -3738,7 +3743,7 @@ int main(int argc, char **argv)
 
         /* keyboard */
         input_key_event ev;
-        while (!osk && INPUT_KeyPop(&ev)) {
+        while (INPUT_KeyPop(&ev)) {
             handle_key(&ev);
             rep_ev = ev;
             rep_on = 1;
@@ -3834,6 +3839,9 @@ int main(int argc, char **argv)
         if (osk) {
             osk_input in;
             OSK_ReadInputWii(&in);
+            for (int i = 0; i < oskn; i++)
+                ui_osk_key(&in, &oskq[i]);
+            oskn = 0;
             osk_status st = OSK_Update(osk, &in);
             gfx_unclip_screen();
             OSK_Draw(osk);

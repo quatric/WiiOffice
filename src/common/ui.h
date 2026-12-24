@@ -2,6 +2,7 @@
 #define UI_H
 #include <gccore.h>
 #include <input_wii.h>
+#include <wiiosk.h>
 #include "gfx.h"
 
 #define TITLE_H  22
@@ -71,6 +72,8 @@ void ui_modal_key(int code, int ch);
 /* on-screen keyboard: done(text) is called when the user confirms */
 void ui_osk(const char *title, const char *initial, unsigned flags, int maxc, void (*done)(const char *text));
 int ui_osk_active(void);
+/* what a key on a USB keyboard does in an on-screen keyboard: add it to that frame's input */
+void ui_osk_key(osk_input *in, const input_key_event *ev);
 void ui_osk_cancel(void);
 
 /* backstage: returns clicked menu index, -2 for back, -1 for nothing */

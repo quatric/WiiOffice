@@ -81,7 +81,7 @@ void ui_begin(void)
     kq_n = 0;
     kq_pos = 0;
     if (ui_osk_active()) rep_on = 0;
-    while (!ui_osk_active() && INPUT_KeyPop(&ev)) {
+    while (INPUT_KeyPop(&ev)) {
         if (kq_n < 16) keyq[kq_n++] = ev;
         rep_ev = ev;
         rep_on = 1;
@@ -100,6 +100,7 @@ void ui_begin(void)
 
 int ui_key(input_key_event *ev)
 {
+    if (ui_osk_active()) return 0; /* the keys are for the box being typed in, see osk_run */
     if (kq_pos >= kq_n) {
         kq_pos = 0;
         kq_n = 0;
@@ -407,11 +408,49 @@ void ui_osk_cancel(void)
     }
 }
 
+void ui_osk_key(osk_input *in, const input_key_event *ev)
+{
+    u32 cp = 0;
+    switch (ev->code) {
+    case 0x28: /* Enter: a new line, or OK */
+    case 0x58:
+        cp = '\n';
+        break;
+    case 0x29:
+        in->down |= OSK_BTN_CANCEL;
+        break;
+    case 0x2A:
+        in->down |= OSK_BTN_BACKSPACE;
+        break;
+    case 0x4C:
+        in->down |= OSK_BTN_DELETE;
+        break;
+    case 0x50:
+        in->down |= OSK_BTN_CARET_LEFT;
+        break;
+    case 0x4F:
+        in->down |= OSK_BTN_CARET_RIGHT;
+        break;
+    case 0x4A:
+        in->down |= OSK_BTN_CARET_HOME;
+        break;
+    case 0x4D:
+        in->down |= OSK_BTN_CARET_END;
+        break;
+    default:
+        if ((u8)ev->ch >= 32 && ev->ch != 127 && !(ev->mods & (INPUT_MOD_CTRL | INPUT_MOD_ALT | INPUT_MOD_GUI)))
+            cp = (u8)ev->ch;
+    }
+    if (cp && in->text_count < OSK_INPUT_MAX_TEXT) in->text[in->text_count++] = cp;
+}
+
 static void osk_run(void)
 {
     if (!osk) return;
     osk_input in;
     OSK_ReadInputWii(&in);
+    while (kq_pos < kq_n)
+        ui_osk_key(&in, &keyq[kq_pos++]);
     osk_status st = OSK_Update(osk, &in);
     gfx_unclip_screen();
     OSK_Draw(osk);
