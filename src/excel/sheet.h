@@ -204,6 +204,7 @@ CStyle style_get(u16 id);
 int code_add(const char *code, int nearest); /* what goes in CStyle.code; 0 when there is no room */
 const char *code_text(int code);             /* the format as written, or NULL */
 int code_count(void);
+int code_shows(const char *code);    /* whether numbers can be shown the way it asks */
 static inline int style_nf(CStyle s) /* what to show a number with */
 {
     return s.code ? NF_OWN + s.code - 1 : s.numfmt;

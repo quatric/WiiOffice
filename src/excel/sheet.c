@@ -597,6 +597,13 @@ static int own_format(double v, const char *code, char *out, int n)
     return 1;
 }
 
+int code_shows(const char *code)
+{
+    char o[128];
+    return strlen(code) < 64 && strpbrk(code, "0#") && own_format(1234.5, code, o, sizeof o) &&
+           own_format(-1234.5, code, o, sizeof o) && own_format(0, code, o, sizeof o);
+}
+
 static void fmt_num(double v, int nf, char *out, int n)
 {
     if (nf >= NF_OWN) {

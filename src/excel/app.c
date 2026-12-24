@@ -72,6 +72,7 @@ enum {
     CMD_WRAP,
     CMD_INDENT,
     CMD_NUMFMT,
+    CMD_OWNFMT,
     CMD_NUMMENU,
     CMD_DEC,
     CMD_CUT,
@@ -917,6 +918,7 @@ static void go_to(const char *s)
 }
 
 /* the name box: go somewhere, or give the selection a new name */
+static void on_osk_format(const char *s);
 static void on_osk_namebox(const char *s)
 {
     if (!*s || go_to_text(s)) return;
@@ -2944,6 +2946,11 @@ static void st_numfmt(CStyle *s, int a)
     s->numfmt = a;
     s->code = 0;
 }
+
+static void st_ownfmt(CStyle *s, int a)
+{
+    s->code = a;
+}
 static void st_dec(CStyle *s, int a)
 {
     static const int more[NF_COUNT] = {NF_2DEC,     NF_2DEC,     NF_THOUSANDS2, NF_PERCENT2,   NF_CURRENCY,
@@ -3925,6 +3932,19 @@ static void next_scale(Sheet *sh)
     sh->pscale = i < 4 ? round[i + 1] : 0;
 }
 
+static void on_osk_format(const char *s)
+{
+    if (!*s) return;
+    int id = code_shows(s) ? code_add(s, strchr(s, '%') ? NF_PERCENT2 : NF_2DEC) : 0;
+    if (!id) {
+        ui_toast("That format cannot be shown here. Use 0 and # with signs or quoted words.");
+        return;
+    }
+    apply_style(st_ownfmt, id, 0);
+    widen_for_numbers(cmin(), cmax());
+}
+
+
 static void do_cmd(int cmd, int arg)
 {
     switch (cmd) {
@@ -3974,6 +3994,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_INDENT:
         apply_style(st_indent, arg, 0);
         break;
+    case CMD_OWNFMT: {
+        const Cell *x = sheet_cell(SH(), ar, ac, 0);
+        const char *was = x ? code_text(style_get(x->style).code) : NULL;
+        ui_osk("Number format, e.g. 0.000 or #,##0\" kg\"", was ? was : "#,##0.00", 0, 63, on_osk_format);
+        break;
+    }
     case CMD_NUMFMT:
         apply_style(st_numfmt, arg, 0);
         widen_for_numbers(cmin(), cmax());
@@ -3997,6 +4023,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < NF_COUNT; i++)
             ui_popup_add(nf_names[i], CMD_NUMFMT, i, 0xFFFFFFFF, 0);
+        ui_popup_add("Custom format...", CMD_OWNFMT, 0, 0xFFFFFFFF, 0);
         break;
     case CMD_CUT:
         if (picked_object()) {
