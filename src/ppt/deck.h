@@ -38,6 +38,7 @@ typedef struct {
     u8 flags, align, font, bullet;
     u8 spread; /* line spacing in tenths; 0 is single */
     u16 rich;  /* 1 + the runs it had in the file, which saving puts back while it is unchanged */
+    u16 face;  /* 1 + the typeface the file named, where font is only the nearest of ours */
     u16 size2;
     u32 color;
 } SPara; /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
@@ -127,6 +128,9 @@ void slide_del_obj(Slide *s, int i);
 void slide_to_front(Slide *s, int i);
 void slide_to_back(Slide *s, int i);
 SPara *obj_add_para(Obj *o, const char *text);
+/* typeface names for SPara.face: 0 for none or when the table is full; names last for the whole run */
+int deck_face(const char *name);
+const char *deck_face_name(int face);
 void obj_set_text(Obj *o, const char *text); /* replaces text; keeps first paragraph format */
 char *obj_get_text(Obj *o);                  /* malloc'd, '\n' separated */
 u32 theme_color(u32 c, int is_fill);         /* resolve AUTO/ACCENT */

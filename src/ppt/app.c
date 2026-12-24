@@ -1023,6 +1023,7 @@ static struct {
     u8 dash;
     u16 size2;
     u8 valign, flags, align, font;
+    u16 face;
 } look;
 
 static void look_copy(void)
@@ -1042,6 +1043,7 @@ static void look_copy(void)
     look.size2 = 0;
     if (o->np) {
         look.flags = o->p[0].flags, look.align = o->p[0].align, look.font = o->p[0].font;
+        look.face = o->p[0].face;
         look.size2 = o->p[0].size2, look.color = o->p[0].color;
     }
     ui_toast("Formatting copied.");
@@ -1065,6 +1067,7 @@ static void look_paste(void)
     o->valign = look.valign;
     for (int i = 0; look.size2 && i < o->np; i++) {
         o->p[i].flags = look.flags, o->p[i].align = look.align, o->p[i].font = look.font;
+        o->p[i].face = look.face;
         o->p[i].size2 = look.size2, o->p[i].color = look.color;
     }
     deck_modified = 1;
@@ -1933,6 +1936,7 @@ static void clear_formatting(void)
             if (edit_obj >= 0 && i != ep) continue;
             p->flags = plain.flags;
             p->font = plain.font;
+            p->face = plain.face;
             p->color = plain.color;
             p->size2 = plain.size2;
             p->spread = plain.spread;
@@ -1945,6 +1949,7 @@ static void clear_formatting(void)
 static void f_font(SPara *p, int a)
 {
     p->font = a;
+    p->face = a ? 0 : deck_face("Calibri"); /* named, so that a theme typeface does not take over */
 }
 static void f_color(SPara *p, int a)
 {
@@ -2119,6 +2124,7 @@ static void brush_paint(Obj *o)
             p->size2 = brush_text.size2;
             p->color = brush_text.color;
             p->font = brush_text.font;
+            p->face = brush_text.face;
             p->align = brush_text.align;
         }
         o->valign = brush.valign;

@@ -630,7 +630,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
         }
     } else if (!strcmp(el, "latin") && (p->in_rPr || p->in_end)) {
         SPara *s = cur_para(p);
-        if (s && !p->p_has_text) s->font = font_map(attr(a, "typeface"));
+        if (s && !p->p_has_text) {
+            s->font = font_map(attr(a, "typeface"));
+            s->face = deck_face(attr(a, "typeface"));
+        }
     } else if (!strcmp(el, "t") && p->in_p)
         p->in_t = 1;
     else if (!strcmp(el, "br") && p->in_p) {
@@ -1401,7 +1404,13 @@ static void put_xfrm(Buf *b, const Obj *o)
 /* ordinary text in a deck with theme typefaces of its own names none, so that it takes the theme's */
 static void put_face(Buf *b, const SPara *p)
 {
-    if (p->font || !(DK.headfont[0] || DK.bodyfont[0])) buf_f(b, "<a:latin typeface=\"%s\"/>", font_name(p->font));
+    const char *name = deck_face_name(p->face);
+    if (name && font_map(name) != p->font) name = NULL; /* another font has been chosen since */
+    if (!name && !p->font && (DK.headfont[0] || DK.bodyfont[0])) return;
+    if (!name) name = font_name(p->font);
+    buf_s(b, "<a:latin typeface=\"");
+    buf_esc(b, name, strlen(name));
+    buf_s(b, "\"/>");
 }
 
 static void put_para(Buf *b, const SPara *p)

@@ -238,6 +238,25 @@ void fmt_default_para(SPara *p, int ph)
     }
 }
 
+#define MAXFACE 200
+static char faces[MAXFACE][48];
+static int nfaces;
+
+int deck_face(const char *name)
+{
+    if (!name || !name[0] || strlen(name) >= sizeof faces[0]) return 0;
+    for (int i = 0; i < nfaces; i++)
+        if (!strcmp(name, faces[i])) return i + 1;
+    if (nfaces >= MAXFACE) return 0;
+    snprintf(faces[nfaces], sizeof faces[0], "%s", name);
+    return ++nfaces;
+}
+
+const char *deck_face_name(int face)
+{
+    return face > 0 && face <= nfaces ? faces[face - 1] : NULL;
+}
+
 SPara *obj_add_para(Obj *o, const char *text)
 {
     if (o->np + 1 > o->pcap) {
