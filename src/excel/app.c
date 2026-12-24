@@ -4984,6 +4984,7 @@ static void do_cmd(int cmd, int arg)
             if (SH()->split) top_row = LR, left_col = LC;
             FR = FC = 0;
             SH()->split = 0, SH()->lead_r = SH()->lead_c = 0;
+            want_visible = 1; /* back to the cell being worked on, wherever its pane had got to */
         } else if ((ar > top_row && ar - top_row < 40) || (ac > left_col && ac - left_col < 20)) {
             /* above and left of the active cell become the other panes, so nothing moves as it is split */
             SH()->split = 1;
@@ -4997,6 +4998,7 @@ static void do_cmd(int cmd, int arg)
         if (FR || FC) {
             FR = FC = 0;
             SH()->split = 0, SH()->lead_r = SH()->lead_c = 0;
+            want_visible = 1; /* back to the cell being worked on, wherever its pane had got to */
         } else if ((ar || ac) && ar < 12 && ac < 8) {
             FR = ar;
             FC = ac;
