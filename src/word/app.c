@@ -3654,6 +3654,26 @@ static void line_at(float x, float y, Pos *from, Pos *to)
 static int margin_drag;            /* lines are being picked from the left margin */
 static Pos margin_from, margin_to; /* the line first pressed on */
 
+/* where in its line the tick box under the pointer is, p being the place the pointer is nearest; -1 for none */
+static int box_under(Pos p)
+{
+    float x = (mx - page_left()) / zoom, y = (my - view_y() - 10 + scroll_y) / zoom;
+    for (int i = p.i; i >= p.i - 1; i--) {
+        if (i < 0 || i >= D.p[p.p].len) continue;
+        u32 c = D.p[p.p].t[i];
+        if (c != 0x2610 && c != 0x2611 && c != 0x2612) continue;
+        /* near enough to it that a little either side would come down on its two sides */
+        Pos left = view_to_pos(x - 8, y), right = view_to_pos(x + 8, y);
+        if (left.p != p.p || right.p != p.p || left.i > i || right.i <= i) continue;
+        Pos was = caret;
+        caret = (Pos){p.p, i};
+        int box = ed_box_at_caret();
+        caret = was;
+        if (box) return i;
+    }
+    return -1;
+}
+
 static void click_in_doc(void)
 {
     static int last_click_frame = -100;
@@ -3752,6 +3772,11 @@ static void click_in_doc(void)
             Pos s = word_bounds(p, &e);
             anchor = s;
             caret = e;
+            dragging = 0;
+        } else if (clicks == 1 && !painting && !(INPUT_KeyModifiers() & INPUT_MOD_SHIFT) && box_under(p) >= 0) {
+            caret = anchor = (Pos){p.p, box_under(p)}; /* a click on a tick box turns it */
+            ck(0);
+            ed_box_tick();
             dragging = 0;
         } else {
             caret = p;
