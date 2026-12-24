@@ -296,6 +296,19 @@ static int parse_date(const char *s, double *out)
     return 1;
 }
 
+/* a date, a space and a time of day */
+static int parse_datetime(const char *s, double *out)
+{
+    const char *sp = strchr(s, ' ');
+    char day[16];
+    double d, t;
+    if (!sp || sp - s >= (int)sizeof day) return 0;
+    snprintf(day, sizeof day, "%.*s", (int)(sp - s), s);
+    if (!parse_date(day, &d) || !parse_time(sp + 1, &t)) return 0;
+    *out = d + t;
+    return 1;
+}
+
 static int parse_number(const char *s, double *out, int *pct)
 {
     char *e;
@@ -405,6 +418,16 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
             x->style = style_intern(s);
         }
         if (sh->colw[c] < 84) sh->colw[c] = 84; /* wide enough to read it */
+    } else if (parse_datetime(txt, &v)) {
+        x->type = V_NUM;
+        x->num = v;
+        if (!style_get(x->style).numfmt) {
+            CStyle s = style_get(x->style);
+            s.numfmt = NF_DATE;
+            s.code = code_add("m/d/yyyy h:mm", NF_DATE);
+            x->style = style_intern(s);
+        }
+        if (sh->colw[c] < 112) sh->colw[c] = 112;
     } else if (txt[0] != '\'' && parse_number(txt, &v, &pct)) {
         x->type = V_NUM;
         x->num = v;
@@ -3916,7 +3939,23 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
         snprintf(out, n, "=%s", x->text);
     else if (x->type == V_NUM) {
         int nf = style_get(x->style).numfmt;
-        if ((nf == NF_DATE || nf == NF_LONGDATE) && x->num == floor(x->num) && x->num >= 367 && x->num < 2958466) {
+        double secs = x->num * 86400;
+        /* a time of day, alone or after a date, to the whole second */
+        if ((nf == NF_TIME || nf == NF_DATE || nf == NF_LONGDATE) && x->num != floor(x->num) && x->num >= 0 &&
+            x->num < 2958466 && (x->num < 1 || x->num >= 367) && fabs(secs - floor(secs + 0.5)) < 0.001) {
+            long t = (long)fmod(floor(secs + 0.5), 86400);
+            char when[16];
+            int len = snprintf(when, sizeof when, "%ld:%02ld", t / 3600, t / 60 % 60);
+            if (t % 60) snprintf(when + len, sizeof when - len, ":%02ld", t % 60);
+            if (x->num < 1)
+                snprintf(out, n, "%s", when);
+            else {
+                int y, m, d;
+                serial_to_ymd(floor(x->num), &y, &m, &d);
+                snprintf(out, n, "%d/%d/%d %s", m, d, y, when);
+            }
+        } else if ((nf == NF_DATE || nf == NF_LONGDATE) && x->num == floor(x->num) && x->num >= 367 &&
+                   x->num < 2958466) {
             int y, m, d;
             serial_to_ymd(x->num, &y, &m, &d);
             snprintf(out, n, "%d/%d/%d", m, d, y); /* shown, and typed back, as a date */
@@ -3928,7 +3967,7 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
         const char *t = x->text ? x->text : "";
         double d;
         int pct;
-        if (parse_number(t, &d, &pct) || parse_date(t, &d) || t[0] == '=')
+        if (parse_number(t, &d, &pct) || parse_date(t, &d) || parse_datetime(t, &d) || t[0] == '=')
             snprintf(out, n, "'%s", t);
         else
             snprintf(out, n, "%s", t);
