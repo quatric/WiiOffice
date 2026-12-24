@@ -820,6 +820,9 @@ static int find_in(const Para *p, int from, const u32 *s, int n)
                (find_case ? plain(p->t[i + k]) == plain(s[k]) : lower(plain(p->t[i + k])) == lower(plain(s[k]))))
             k++;
         if (k < n) continue;
+        for (k = 0; k < n && !(fmt_of(p->f[i + k]).rev >> 8); k++)
+            ;
+        if (k < n) continue; /* struck out: no longer part of the text */
         if (find_whole && ((i > 0 && word_char(p->t[i - 1])) || (i + n < p->len && word_char(p->t[i + n])))) continue;
         return i;
     }
@@ -886,7 +889,7 @@ static void replace_all(const char *with)
     int n = find_cps(find_s, s, 64), rn = find_cps(with, r, 64), count = 0;
     if (!n) return;
     for (int pi = 0; pi < D.n; pi++) {
-        for (int at = 0, i; (i = find_in(&D.p[pi], at, s, n)) >= 0; at = i + rn) {
+        for (int at = 0, i; (i = find_in(&D.p[pi], at, s, n)) >= 0; at = caret.i) {
             if (!count) ck(0);
             Fmt f = fmt_of(D.p[pi].f[i]);
             anchor = (Pos){pi, i};
