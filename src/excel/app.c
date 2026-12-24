@@ -84,6 +84,7 @@ enum {
     CMD_SAVE,
     CMD_PDF,
     CMD_CALC,
+    CMD_ITERATE,
     CMD_SPELL,
     CMD_AUTOCORR,
     CMD_SPELLPICK,
@@ -4253,6 +4254,12 @@ static void do_cmd(int cmd, int arg)
             ui_toast("Could not save it; it is accepted until you quit.");
         spell_from(spelling.r, spelling.c, spelling.end);
         break;
+    case CMD_ITERATE:                    /* lets formulas refer round to themselves, saved with the workbook */
+        B.iterate = B.iterate ? 0 : 100; /* a setting of the file, which Undo leaves alone */
+        book_touch();
+        ui_toast(B.iterate ? "Circular formulas now work, up to 100 rounds."
+                           : "Circular formulas show an error again.");
+        break;
     case CMD_CALC: /* works everything out again, for RAND, TODAY and NOW */
         sheet_gen++;
         ui_toast("Recalculated.");
@@ -5550,7 +5557,8 @@ static void ribbon_draw(void)
         }
         if (ui_btn(x + 138, y, 56, 24, "Spill Out", 0, 11, 0, 1)) do_cmd(CMD_SPILL, 0);
         if (ui_btn(x + 138, y + 28, 56, 24, "Trace", 0, 11, show_trace, 1)) do_cmd(CMD_TRACE, 0);
-        x += 198;
+        if (ui_btn(x + 198, y, 52, 24, "Iterate", 0, 11, B.iterate != 0, 1)) do_cmd(CMD_ITERATE, 0);
+        x += 254;
         ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
         x0 = x;
