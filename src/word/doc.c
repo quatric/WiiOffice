@@ -1086,6 +1086,14 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
 {
     Para *a = &D.p[pi], *b = &D.p[pi + 1];
     if (!para_reserve(a, a->len + b->len + 1)) return 0;
+    if (!a->len && !a->pic && !a->tbl && !b->tbl) { /* only an empty line goes: the one below keeps its looks */
+        para_copy_props(a, b);
+        a->pagebreak |= b->pagebreak;
+        a->hr = b->hr;
+        a->shade = b->shade;
+        a->drop = b->drop;
+        a->heads = 0;
+    }
     memcpy(a->t + a->len, b->t, b->len * 4);
     memcpy(a->f + a->len, b->f, b->len * 2);
     a->len += b->len;
@@ -1150,6 +1158,17 @@ static int raw_delete_range(Pos a, Pos b)
     Para *pa = &D.p[a.p], *pb = &D.p[b.p];
     int rest = pb->len - b.i;
     if (!para_reserve(pa, a.i + rest + 1)) return 0;
+    if (!a.i && !b.i && !pa->tbl && !pb->tbl) { /* whole lines went: the one left keeps its looks */
+        para_copy_props(pa, pb);
+        pa->pagebreak |= pb->pagebreak;
+        pa->hr = pb->hr;
+        pa->shade = pb->shade;
+        pa->drop = pb->drop;
+        pa->pic = pb->pic, pa->pw = pb->pw, pa->ph = pb->ph;
+        memcpy(pa->crop, pb->crop, sizeof pa->crop);
+        pa->note = pb->note;
+        pa->heads = 0;
+    }
     pa->len = a.i;
     if (rest > 0) {
         memcpy(pa->t + a.i, pb->t + b.i, rest * 4);
