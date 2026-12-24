@@ -108,6 +108,8 @@ enum {
     CMD_HIDESLIDE,
     CMD_ANIM,
     CMD_ALIGNMENU,
+    CMD_PICKMENU,
+    CMD_PICKOBJ,
     CMD_PLACE,
     CMD_CENTERH,
     CMD_CENTERV,
@@ -1304,6 +1306,28 @@ static int text_capable(const Obj *o)
 
 /* text picked out with Shift: from `mark` to the caret, within one line of the box */
 static int mark = -1, mark_para, mark_obj;
+
+/* what an object is called in the list: its kind, and the words on it */
+static void object_label(const Obj *o, char *out, size_t n)
+{
+    static const char *const kind[] = {"Text box",    "Rectangle", "Rounded box", "Oval",        "Triangle",
+                                       "Line",        "Arrow",     "Picture",     "Diamond",     "Pentagon",
+                                       "Hexagon",     "Star",      "Table",       "Block arrow", "Chevron",
+                                       "Slanted box", "Callout",   "Cross",       "Heart"};
+    const char *what = o->type <= OB_HEART ? kind[o->type] : "Object";
+    if (o->ph == PH_TITLE) what = "Title";
+    if (o->ph == PH_SUBTITLE) what = "Subtitle";
+    if (o->ph == PH_BODY) what = "Body";
+    const char *s = "";
+    for (int i = 0; i < o->np && !*s; i++)
+        s = o->p[i].s;
+    int len = 0;
+    while (s[len] && s[len] != '\n' && len < 18)
+        len++;
+    while (len && (s[len] & 0xC0) == 0x80) /* not through the middle of a letter */
+        len--;
+    snprintf(out, n, len ? "%s: %.*s%s" : "%s", what, len, s, s[len] && s[len] != '\n' ? "..." : "");
+}
 
 static void stop_edit(void)
 {
@@ -3170,18 +3194,37 @@ static void do_cmd(int cmd, int arg)
     case CMD_ALIGNMENU: {
         static const char *where[6] = {"Left edge", "Centre across", "Right edge", "Top", "Centre down", "Bottom"};
         ui_popup_open(px_, py_);
-        for (int i = 0; i < 6; i++)
-            ui_popup_add(where[i], CMD_PLACE, i, 0xFFFFFFFF, 0);
-        if (grouped()) {
-            ui_popup_add("Space out across", CMD_PLACE, 6, 0xFFFFFFFF, 0);
-            ui_popup_add("Space out down", CMD_PLACE, 7, 0xFFFFFFFF, 0);
-            ui_popup_add("Same width", CMD_PLACE, 8, 0xFFFFFFFF, 0);
-            ui_popup_add("Same height", CMD_PLACE, 9, 0xFFFFFFFF, 0);
-            ui_popup_add("Group", CMD_GROUP, 0, 0xFFFFFFFF, 0);
-            ui_popup_add("Ungroup", CMD_UNGROUP, 0, 0xFFFFFFFF, 0);
+        if (sel >= 0 && sel < CS()->n) {
+            for (int i = 0; i < 6; i++)
+                ui_popup_add(where[i], CMD_PLACE, i, 0xFFFFFFFF, 0);
+            if (grouped()) {
+                ui_popup_add("Space out across", CMD_PLACE, 6, 0xFFFFFFFF, 0);
+                ui_popup_add("Space out down", CMD_PLACE, 7, 0xFFFFFFFF, 0);
+                ui_popup_add("Same width", CMD_PLACE, 8, 0xFFFFFFFF, 0);
+                ui_popup_add("Same height", CMD_PLACE, 9, 0xFFFFFFFF, 0);
+                ui_popup_add("Group", CMD_GROUP, 0, 0xFFFFFFFF, 0);
+                ui_popup_add("Ungroup", CMD_UNGROUP, 0, 0xFFFFFFFF, 0);
+            }
         }
+        ui_popup_add("Pick an object...", CMD_PICKMENU, 0, 0xFFFFFFFF, 0);
         break;
     }
+    case CMD_PICKMENU: /* the slide's objects, the one in front first: the way to one that is covered */
+        ui_popup_open(px_, py_);
+        for (int i = CS()->n - 1; i >= 0 && i >= CS()->n - 19; i--) {
+            char label[48];
+            object_label(&CS()->o[i], label, sizeof label);
+            ui_popup_add(label, CMD_PICKOBJ, i, 0xFFFFFFFF, 0);
+        }
+        break;
+    case CMD_PICKOBJ:
+        if (arg >= 0 && arg < CS()->n) {
+            stop_edit();
+            group_clear();
+            sel = arg;
+            group_expand();
+        }
+        break;
     case CMD_PLACE:
         if (o) {
             ckpt();
@@ -3630,7 +3673,7 @@ static void ribbon_draw(void)
         if (ui_btn(x + 68, y + 28, 46, 24, "Del", 0, 10, 0, so != NULL)) do_cmd(CMD_DELOBJ, 0);
         if (ui_btn(x + 116, y + 19, 50, 18, "Flip H", 0, 10, so && so->flip & 1, so != NULL)) do_cmd(CMD_FLIP, 1);
         if (ui_btn(x + 116, y + 38, 50, 18, "Flip V", 0, 10, so && so->flip & 2, so != NULL)) do_cmd(CMD_FLIP, 2);
-        if (ui_btn(x + 116, y, 50, 18, "Align v", 0, 10, 0, so != NULL)) {
+        if (ui_btn(x + 116, y, 50, 18, "Align v", 0, 10, 0, DK.n && CS()->n)) {
             px_ = x + 80;
             py_ = y + 52;
             do_cmd(CMD_ALIGNMENU, 0);
