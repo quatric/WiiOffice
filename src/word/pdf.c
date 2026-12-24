@@ -29,6 +29,36 @@ static int face_no(Fmt f)
     return (f.font & 1) * 4 + (f.flags & F_B ? 1 : 0) + (f.flags & F_I ? 2 : 0);
 }
 
+/* a run of words with its effects: bits for outline, shadow, emboss and imprint, as on screen */
+static void words_out(PdfOut *o, const u8 *run, int n, int face, float pt, float x, float y, u32 ink, float wide,
+                      int effects)
+{
+    const float d = 0.6f;
+    o->widen = wide;
+    if (effects & (4 | 8)) {
+        float up = effects & 4 ? -d : d;
+        pdfw_words(o, run, n, face, pt, x + up, y + up, 0xC8C8C8);
+        pdfw_words(o, run, n, face, pt, x - up, y - up, 0x606060);
+        ink = 0xFFFFFF;
+    } else {
+        if (effects & 2) pdfw_words(o, run, n, face, pt, x + d, y + d, 0xA0A0A0);
+        if (effects & 1) {
+            for (int k = 0; k < 4; k++)
+                pdfw_words(o, run, n, face, pt,
+                           x + (k == 0   ? -d
+                                : k == 1 ? d
+                                         : 0),
+                           y + (k == 2   ? -d
+                                : k == 3 ? d
+                                         : 0),
+                           ink);
+            ink = 0xFFFFFF;
+        }
+    }
+    pdfw_words(o, run, n, face, pt, x, y, ink);
+    o->widen = 0;
+}
+
 static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
 {
     const Ln *l = &p->ln[li];
@@ -41,6 +71,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
     u8 run[256];
     int n = 0, face = 0;
     float pt = 0, rx = 0, ry = 0, runw = 1;
+    int runfx = 0;
     u32 ink = 0;
     for (int i = l->start; i < l->end; i++) {
         u32 cp = p->t[i];
@@ -53,13 +84,13 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         float adv = cp == '\n' ? 0 : line_x_at(p, l, i + 1) - x;
         u32 col = f.link ? 0x0563C1 : f.color & 0xFFFFFF;
         int gap = cp == ' ' || cp == '\t' || cp == '\n' || cp == 0xA0;
-        if (n && (gap || f.scale || f.track || tracked || n >= (int)sizeof run || face_no(f) != face || size != pt ||
-                  by != ry || col != ink)) {
-            o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
+        if (n && (gap || f.effects != runfx || f.scale || f.track || tracked || n >= (int)sizeof run ||
+                  face_no(f) != face || size != pt || by != ry || col != ink)) {
+            words_out(o, run, n, face, pt, rx, ry, ink, runw, runfx);
             n = 0;
         }
         if (f.flags & F_HIDDEN) { /* its room stays, its words do not go out */
-            if (n) o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
+            if (n) words_out(o, run, n, face, pt, rx, ry, ink, runw, runfx);
             n = 0;
             continue;
         }
@@ -93,7 +124,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             float natural = (ch >= 'A' && ch <= 'Z' ? wide[ch - 'A'] : 778) / 1000.0f * size;
             float squeeze = adv > 4 ? (adv - 3) / natural * 100 : 100;
             char op[24];
-            o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
+            words_out(o, run, n, face, pt, rx, ry, ink, runw, runfx);
             n = 0;
             pdfw_add(o, op, snprintf(op, sizeof op, "%.1f Tz\n", squeeze < 100 ? squeeze : 100));
             pdfw_words(o, &ch, 1, face_no(f), size, x, by, col);
@@ -101,10 +132,10 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             continue;
         }
         if (!n) face = face_no(f), pt = size, rx = x, ry = by, ink = col;
-        if (!n) runw = fmt_widen(f);
+        if (!n) runw = fmt_widen(f), runfx = f.effects;
         run[n++] = pdfw_western(shown_char(cp, f));
     }
-    o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
+    words_out(o, run, n, face, pt, rx, ry, ink, runw, runfx);
     for (int i = l->start, j; i < l->end; i = j) { /* one area for each stretch of a link */
         int id = fmt_of(p->f[i]).link;
         for (j = i + 1; j < l->end && fmt_of(p->f[j]).link == id; j++) {
