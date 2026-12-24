@@ -2128,7 +2128,7 @@ static void ribbon_draw(void)
             py_ = y + 38;
             do_cmd(CMD_TABMENU, 0);
         }
-        if (btn(x, y + 38, 56, 18, "Keep v", 0, 10, D.p[caret.p].keep != 0, 1)) {
+        if (btn(x, y + 38, 56, 18, "Keep v", 0, 10, (D.p[caret.p].keep & (KEEP_NEXT | KEEP_LINES)) != 0, 1)) {
             px_ = x;
             py_ = y + 56;
             do_cmd(CMD_KEEPMENU, 0);

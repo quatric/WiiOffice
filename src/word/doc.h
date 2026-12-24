@@ -33,7 +33,7 @@ static inline float fmt_pt(Fmt f)
     return f.size2 / 2.0f * (f.flags & (F_SUP | F_SUB) ? 0.62f : 1.0f);
 }
 enum { ST_NORMAL, ST_TITLE, ST_H1, ST_H2, ST_H3, ST_COUNT };
-enum { KEEP_NEXT = 1, KEEP_LINES = 2 };
+enum { KEEP_NEXT = 1, KEEP_LINES = 2, KEEP_TIGHT = 4 }; /* tight: no space between it and its own kind */
 enum { AL_LEFT, AL_CENTER, AL_RIGHT, AL_JUSTIFY };
 
 typedef struct {

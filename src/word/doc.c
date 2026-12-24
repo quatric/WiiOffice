@@ -746,6 +746,13 @@ void ed_foot_set(int id, const char *text)
     doc_modified = 1;
 }
 
+/* whether two neighbouring paragraphs close up: the same kind, and the one asking for it */
+static int closes_up(int asks, int other)
+{
+    return other >= 0 && other < D.n && D.p[asks].keep & KEEP_TIGHT && D.p[asks].style == D.p[other].style &&
+           D.p[asks].list == D.p[other].list;
+}
+
 static int keeps_next(const Para *p)
 {
     return (p->style >= ST_H1 && p->style <= ST_H3) || p->keep & KEEP_NEXT;
@@ -827,7 +834,7 @@ void doc_layout(void)
             y += p->rowh;
             continue;
         }
-        if (y > 0) y += p->before;
+        if (y > 0 && !closes_up(pi, pi - 1)) y += p->before;
         /* a drop cap and the three lines beside it stay together, even when the paragraph is shorter */
         float tall = drop_size(p) ? 3 * drop_line(p) : 0, used = 0;
         if (tall && y > 0 && y + tall > contentH + 0.01f) NEXT_COLUMN();
@@ -858,7 +865,7 @@ void doc_layout(void)
             used += l->h;
         }
         if (used < tall) y += tall - used;
-        y += p->after;
+        if (!closes_up(pi, pi + 1)) y += p->after;
     }
     doc_pages = page + 1;
     doc_height = doc_pages * (PG.h + PAGE_GAP);

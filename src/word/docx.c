@@ -320,6 +320,7 @@ typedef struct {
     Fmt base, rf;
     u8 link; /* the hyperlink being read */
     int style, align, list, pbbefore, pbdr, hr, keep;
+    int sp_before, sp_after; /* the paragraph's own, in twentieths of a point; -1 is what the style says */
     u32 shade;
     int depth_skip;     /* inside w:instrText / drawing etc. */
     const char *numxml; /* word/numbering.xml, for bullet vs. numbered lists */
@@ -772,6 +773,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->list = 0;
         s->pbbefore = 0;
         s->keep = 0;
+        s->sp_before = s->sp_after = -1;
         s->pbdr = s->hr = 0;
         s->shade = 0;
         s->base = fmt_default();
@@ -828,9 +830,15 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 D.p[caret.p].first = 2;
                 if (D.p[caret.p].indent) D.p[caret.p].indent--;
             }
-        } else if (!strcmp(el, "w:spacing") && attr(a, "w:line")) {
-            int tenths = (whole(attr(a, "w:line")) + 12) / 24;
+        } else if (!strcmp(el, "w:spacing")) {
+            const char *b = attr(a, "w:before"), *f = attr(a, "w:after"), *line = attr(a, "w:line");
+            if (b && whole(b) >= 0 && whole(b) <= 31680) s->sp_before = whole(b);
+            if (f && whole(f) >= 0 && whole(f) <= 31680) s->sp_after = whole(f);
+            int tenths = line ? (whole(line) + 12) / 24 : 0;
             if (tenths > 11 && tenths <= 40) D.p[caret.p].spread = tenths;
+        } else if (!strcmp(el, "w:contextualSpacing")) {
+            const char *v = attr(a, "w:val");
+            if (!v || (strcmp(v, "0") && strcmp(v, "false") && strcmp(v, "off"))) s->keep |= KEEP_TIGHT;
         } else if (!strcmp(el, "w:ilvl")) {
             const char *v = attr(a, "w:val");
             int lvl = v ? whole(v) : 0;
@@ -1093,6 +1101,8 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->list = s->list;
         p->pagebreak = s->pbbefore;
         p->keep = s->keep;
+        if (s->sp_before >= 0) p->before = s->sp_before / 20.0f; /* over what the style just gave it */
+        if (s->sp_after >= 0) p->after = s->sp_after / 20.0f;
         p->hr = s->hr;
         p->shade = s->shade;
         return;
@@ -1583,6 +1593,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         buf_s(b, "</w:tabs>");
     }
+    if (p->keep & KEEP_TIGHT) buf_s(b, "<w:contextualSpacing/>");
     snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);
     if (p->spread) {
