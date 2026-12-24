@@ -189,6 +189,8 @@ typedef struct {
     u16 pscale;                    /* printed size as a percentage, 0 being full size; unused while fit is on */
     u8 rlevel[MAXR], clevel[MAXC]; /* how deeply a row or column is grouped, 0 to 7 */
     u8 paper;                      /* a file's paper number: 1 Letter, 5 Legal, 8 A3, 9 or 0 A4 */
+    char psextra[192];             /* page setup the app has no use for, written back as it was */
+    u8 vcentred;                   /* printed in the middle of the page from top to bottom; kept for the file */
     Merge afilter[1];              /* the range a file puts filter arrows on */
     int nafilter;
     char protect[512]; /* how a file protects the sheet, written back as it was; not enforced here */

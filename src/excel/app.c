@@ -2213,6 +2213,7 @@ static void duplicate_sheet(void)
     memcpy(to->rlevel, from->rlevel, sizeof to->rlevel);
     memcpy(to->clevel, from->clevel, sizeof to->clevel);
     to->paper = from->paper;
+    memcpy(to->psextra, from->psextra, sizeof to->psextra), to->vcentred = from->vcentred;
     to->afilter[0] = from->afilter[0], to->nafilter = from->nafilter;
     memcpy(to->protect, from->protect, sizeof to->protect);
     to->no_grid = from->no_grid, to->no_head = from->no_head, to->no_zero = from->no_zero;
@@ -4767,7 +4768,7 @@ static void do_cmd(int cmd, int arg)
         if (arg == 16) { /* A4, Letter, Legal, A3 */
             ckpt();
             u8 *pa = &SH()->paper;
-            *pa = *pa == 1 ? 5 : *pa == 5 ? 8 : *pa == 8 ? 0 : 1;
+            *pa = *pa == 1 ? 5 : *pa == 5 ? 8 : *pa == 8 ? 9 : 1;
             book_touch();
             ui_toast(paper_name(*pa));
             break;

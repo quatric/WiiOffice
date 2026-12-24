@@ -1266,16 +1266,32 @@ static void sx_start(void *ud, const char *el, const char **a)
         x->sh->head_print = heads && (heads[0] == '1' || heads[0] == 't');
         const char *mid = attr(a, "horizontalCentered");
         x->sh->centred = mid && (mid[0] == '1' || mid[0] == 't');
+        const char *down = attr(a, "verticalCentered");
+        x->sh->vcentred = down && (down[0] == '1' || down[0] == 't');
     } else if (!strcmp(l, "pageSetup")) {
         const char *notes = attr(a, "cellComments");
         x->sh->note_print = notes && !strcmp(notes, "atEnd");
         const char *way = attr(a, "orientation"), *size = attr(a, "paperSize");
         int paper = size ? atoi(size) : 0;
-        x->sh->paper = paper == 1 || paper == 5 || paper == 8 ? (u8)paper : 0;
+        x->sh->paper = paper == 1 || paper == 5 || paper == 8 || paper == 9 ? (u8)paper : 0;
         const char *by = attr(a, "scale");
         int pct = by ? atoi(by) : 0;
         x->sh->pscale = pct >= 10 && pct <= 400 && pct != 100 ? pct : 0;
         x->sh->turned = !way ? 0 : !strcmp(way, "portrait") ? 1 : !strcmp(way, "landscape") ? 2 : 0;
+        static const char *const other[] = {"fitToWidth",         "fitToHeight", "pageOrder",
+                                            "blackAndWhite",      "draft",       "firstPageNumber",
+                                            "useFirstPageNumber", "errors",      "copies"};
+        char *out = x->sh->psextra;
+        out[0] = 0;
+        for (int i = 0; i < 10; i++) {
+            const char *name = i < 9 ? other[i] : "cellComments", *v = attr(a, name);
+            size_t have = strlen(out);
+            if (i == 9 && (!v || strcmp(v, "asDisplayed"))) continue;
+            if (!v || strlen(v) > 16 || strpbrk(v, "<>&\"") ||
+                have + strlen(name) + strlen(v) + 5 >= sizeof x->sh->psextra)
+                continue;
+            snprintf(out + have, sizeof x->sh->psextra - have, " %s=\"%s\"", name, v);
+        }
     } else if (!strcmp(l, "pageSetUpPr")) {
         const char *fit = attr(a, "fitToPage");
         x->sh->fit = fit && (fit[0] == '1' || fit[0] == 't');
@@ -3132,9 +3148,10 @@ int xlsx_save(const char *path)
             }
             buf_s(&sx, "</hyperlinks>");
         }
-        if (sh->grid_print || sh->head_print || sh->centred) {
+        if (sh->grid_print || sh->head_print || sh->centred || sh->vcentred) {
             buf_s(&sx, "<printOptions");
             if (sh->centred) buf_s(&sx, " horizontalCentered=\"1\"");
+            if (sh->vcentred) buf_s(&sx, " verticalCentered=\"1\"");
             if (sh->head_print) buf_s(&sx, " headings=\"1\"");
             if (sh->grid_print) buf_s(&sx, " gridLines=\"1\"");
             buf_s(&sx, "/>");
@@ -3144,13 +3161,14 @@ int xlsx_save(const char *path)
         buf_f(&sx, "<pageMargins left=\"%g\" right=\"%g\" top=\"%g\" bottom=\"%g\" header=\"%g\" footer=\"%g\"/>",
               own ? mg[0] : 0.7, own ? mg[1] : 0.7, own ? mg[2] : 0.75, own ? mg[3] : 0.75, sh->hf[0] ? sh->hf[0] : 0.3,
               sh->hf[1] ? sh->hf[1] : 0.3);
-        if (sh->turned || sh->fit || sh->note_print || sh->paper || sh->pscale) {
+        if (sh->turned || sh->fit || sh->note_print || sh->paper || sh->pscale || sh->psextra[0]) {
             buf_s(&sx, "<pageSetup");
             if (sh->paper) buf_f(&sx, " paperSize=\"%d\"", sh->paper);
             if (sh->pscale) buf_f(&sx, " scale=\"%d\"", sh->pscale);
-            if (sh->note_print) buf_s(&sx, " cellComments=\"atEnd\"");
+            if (sh->note_print && !strstr(sh->psextra, "cellComments")) buf_s(&sx, " cellComments=\"atEnd\"");
             if (sh->turned) buf_f(&sx, " orientation=\"%s\"", sh->turned == 1 ? "portrait" : "landscape");
-            if (sh->fit) buf_s(&sx, " fitToWidth=\"1\" fitToHeight=\"0\"");
+            buf_s(&sx, sh->psextra);
+            if (sh->fit && !strstr(sh->psextra, "fitTo")) buf_s(&sx, " fitToWidth=\"1\" fitToHeight=\"0\"");
             buf_s(&sx, "/>");
         }
         if (sh->head[0] || sh->foot[0]) {

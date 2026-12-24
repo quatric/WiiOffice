@@ -5210,6 +5210,8 @@ typedef struct {
     Merge afilter[1];
     int nafilter;
     char protect[512];
+    char psextra[192];
+    u8 vcentred;
     char fcrit[1024];
     u8 hidden, no_grid, no_head, no_zero, frozen_r, frozen_c;
     Note notes[MAXNOTES];
@@ -5274,6 +5276,7 @@ BookSnap *book_snap(void)
         memcpy(d->rlevel, sh->rlevel, sizeof d->rlevel);
         memcpy(d->clevel, sh->clevel, sizeof d->clevel);
         d->paper = sh->paper;
+        memcpy(d->psextra, sh->psextra, sizeof d->psextra), d->vcentred = sh->vcentred;
         d->afilter[0] = sh->afilter[0], d->nafilter = sh->nafilter;
         memcpy(d->protect, sh->protect, sizeof d->protect);
         d->hidden = sh->hidden, d->no_grid = sh->no_grid, d->no_head = sh->no_head, d->no_zero = sh->no_zero;
@@ -5354,6 +5357,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->rlevel, d->rlevel, sizeof sh->rlevel);
         memcpy(sh->clevel, d->clevel, sizeof sh->clevel);
         sh->paper = d->paper;
+        memcpy(sh->psextra, d->psextra, sizeof sh->psextra), sh->vcentred = d->vcentred;
         sh->afilter[0] = d->afilter[0], sh->nafilter = d->nafilter;
         memcpy(sh->protect, d->protect, sizeof sh->protect);
         sh->hidden = d->hidden, sh->no_grid = d->no_grid, sh->no_head = d->no_head, sh->no_zero = d->no_zero;
