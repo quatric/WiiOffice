@@ -289,10 +289,12 @@ typedef struct {
 #define POPUP_ROWS 20 /* a longer menu is shown a page at a time */
 static PItem pitems[128];
 static int pn, ppage, px_, py_, pw_;
+static int psel = -1; /* the row of the menu the arrow keys are on */
 
 static void popup_close(void)
 {
     pn = ppage = 0;
+    psel = -1;
 }
 static void popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 {
@@ -329,10 +331,8 @@ static void popup_draw(void)
     for (int i = from; i < from + rows; i++) {
         float y = py_ + 2 + (i - from) * rh;
         int hv = hover(px_ + 1, y, pw_ - 2, rh);
-        if (hv) {
-            gfx_rect(px_ + 1, y, pw_ - 2, rh, C_HOVER);
-            if (click_raw) hit = i;
-        }
+        if (hv || i == psel) gfx_rect(px_ + 1, y, pw_ - 2, rh, C_HOVER);
+        if (hv && click_raw) hit = i;
         if (pitems[i].sw != 0xFFFFFFFF) {
             gfx_rect(px_ + 6, y + 4, 12, 12, (pitems[i].sw << 8) | 255);
             gfx_frame(px_ + 6, y + 4, 12, 12, RGB(120, 120, 120));
@@ -351,6 +351,7 @@ static void popup_draw(void)
     if (more) {
         click_raw = 0;
         ppage = from + rows < pn ? ppage + 1 : 0;
+        psel = -1;
     } else if (click_raw) {
         click_raw = 0;
         if (hit >= 0) {
@@ -3112,6 +3113,17 @@ static void handle_key(const input_key_event *ev)
     /* A dropdown (font size, colours...) hangs over the first lines of the page; typing must dismiss it
      * instead of leaving it covering the text the keys are editing. */
     if (pn) {
+        if (ev->code == 0x51 || ev->code == 0x52) {
+            psel = psel < 0 ? (ev->code == 0x51 ? 0 : pn - 1) : (psel + (ev->code == 0x51 ? 1 : pn - 1)) % pn;
+            if (pn > POPUP_ROWS) ppage = psel / (POPUP_ROWS - 1);
+            return;
+        }
+        if ((ev->code == 0x28 || ev->code == 0x58) && psel >= 0 && psel < pn) {
+            int c = pitems[psel].cmd, v = pitems[psel].arg;
+            popup_close();
+            do_cmd(c, v);
+            return;
+        }
         popup_close();
         if (ev->code == 0x29) return;
     }

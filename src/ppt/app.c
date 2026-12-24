@@ -4626,7 +4626,7 @@ static void handle_key(const input_key_event *ev)
         return;
     }
     if (ui_popup_active()) {
-        if (ev->code == 0x29) ui_popup_close();
+        ui_popup_key(ev->code);
         return;
     }
     if (painting && ev->code == 0x29) {

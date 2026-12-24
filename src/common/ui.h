@@ -59,6 +59,7 @@ void ui_popup_open(float x, float y);
 void ui_popup_add(const char *label, int cmd, int arg, u32 swatch, int face); /* swatch 0xFFFFFFFF = none */
 void ui_popup_close(void);
 int ui_popup_active(void);
+void ui_popup_key(int code); /* arrows move through the menu, Enter picks, Esc closes it */
 
 /* modal with up to 3 buttons; done(result) */
 void ui_modal(const char *title, const char *text, const char *b1, const char *b2, const char *b3,

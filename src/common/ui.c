@@ -218,12 +218,14 @@ typedef struct {
 #define POPUP_ROWS 20 /* a longer menu is shown a page at a time */
 static PItem pitems[320];
 static int pn, ppage;
+static int psel = -1; /* the row the arrow keys are on */
 static float ppx, ppy;
 void ui_popup_open(float x, float y)
 {
     ppx = x;
     ppy = y;
     pn = ppage = 0;
+    psel = -1;
 }
 void ui_popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 {
@@ -238,10 +240,26 @@ void ui_popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 void ui_popup_close(void)
 {
     pn = ppage = 0;
+    psel = -1;
 }
 int ui_popup_active(void)
 {
     return pn > 0;
+}
+
+void ui_popup_key(int code)
+{
+    if (!pn) return;
+    if (code == 0x29) {
+        ui_popup_close();
+    } else if (code == 0x51 || code == 0x52) {
+        psel = psel < 0 ? (code == 0x51 ? 0 : pn - 1) : (psel + (code == 0x51 ? 1 : pn - 1)) % pn;
+        if (pn > POPUP_ROWS) ppage = psel / (POPUP_ROWS - 1);
+    } else if ((code == 0x28 || code == 0x58) && psel >= 0 && psel < pn) {
+        int c = pitems[psel].cmd, a = pitems[psel].arg;
+        ui_popup_close();
+        if (handler) handler(c, a);
+    }
 }
 
 static void popup_draw(void)
@@ -263,10 +281,9 @@ static void popup_draw(void)
     int hit = -1;
     for (int i = from; i < from + rows; i++) {
         float y = ppy + 2 + (i - from) * rh;
-        if (ui_hover(ppx + 1, y, w - 2, rh)) {
-            gfx_rect(ppx + 1, y, w - 2, rh, ui_theme.light);
-            if (ui.click_raw) hit = i;
-        }
+        int over = ui_hover(ppx + 1, y, w - 2, rh);
+        if (over || i == psel) gfx_rect(ppx + 1, y, w - 2, rh, ui_theme.light);
+        if (over && ui.click_raw) hit = i;
         int sw = pitems[i].sw != 0xFFFFFFFF;
         if (sw) {
             gfx_rect(ppx + 6, y + 4, 12, 12, (pitems[i].sw << 8) | 255);
@@ -286,11 +303,13 @@ static void popup_draw(void)
     if (more) {
         ui_consume();
         ppage = from + rows < pn ? ppage + 1 : 0;
+        psel = -1;
     } else if (ui.click_raw) {
         ui_consume();
         if (hit >= 0) {
             int c = pitems[hit].cmd, a = pitems[hit].arg;
             pn = 0;
+            psel = -1;
             if (handler) handler(c, a);
         } else
             pn = 0;
