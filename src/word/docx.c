@@ -362,6 +362,8 @@ typedef struct {
     /* equations, which are laid out here as one line of ordinary characters */
     int math_at[8], math_depth;
     Buf sect; /* and a section break within the text */
+    Buf sdt;  /* what a fill-in box within a line says about itself */
+    int sdt_depth, sdt_ready, sdt_on, in_line;
     int sect_depth, sect_done;
     struct {
         int para;
@@ -859,6 +861,55 @@ static void sect_tag(Buf *b, const char *el, const char **a)
     buf_s(b, ">");
 }
 
+/* Fill-in boxes and tick boxes. Their words are ordinary ones here; what makes them a box is kept beside */
+#define MAXSDT 64
+static char *sdts[MAXSDT];
+static int nsdts;
+
+static int sdt_keep(const char *xml)
+{
+    char id[16];
+    int k = 0;
+    while (k < nsdts && strcmp(sdts[k], xml))
+        k++;
+    if (k == nsdts) {
+        if (nsdts >= MAXSDT || nfields >= MAXFIELD || !(sdts[nsdts] = strdup(xml))) return 0;
+        nsdts++;
+    }
+    snprintf(id, sizeof id, "\002%d", k);
+    for (int f = 0; f < nfields; f++)
+        if (!strcmp(fields[f], id)) return f + 1;
+    if (nfields >= MAXFIELD) return 0;
+    strcpy(fields[nfields], id);
+    return ++nfields;
+}
+
+/* the start and end of what a field's number stands for around its runs */
+static void open_field(Buf *b, int field)
+{
+    if (fields[field - 1][0] == 2) {
+        int k = atoi(fields[field - 1] + 1);
+        buf_s(b, k >= 0 && k < nsdts ? sdts[k] : "<w:sdt><w:sdtPr></w:sdtPr>");
+        buf_s(b, "<w:sdtContent>");
+    } else {
+        buf_s(b, "<w:fldSimple w:instr=\"");
+        buf_esc(b, fields[field - 1], strlen(fields[field - 1]));
+        buf_s(b, "\">");
+    }
+}
+
+static void close_field(Buf *b, int field)
+{
+    buf_s(b, field > 0 && field <= nfields && fields[field - 1][0] == 2 ? "</w:sdtContent></w:sdt>" : "</w:fldSimple>");
+}
+
+/* parts of a box's description that would mislead once the words around them are not as Word left them */
+static int sdt_wants(const char *el)
+{
+    return (!strncmp(el, "w:", 2) || !strncmp(el, "w14:", 4)) && strcmp(el, "w:showingPlcHdr") &&
+           strcmp(el, "w:dataBinding");
+}
+
 static void omml_tag(RS *s, const char *el, const char **a)
 {
     if (strncmp(el, "m:", 2) && strncmp(el, "w:", 2)) return; /* other spaces are not declared in what is written */
@@ -922,6 +973,35 @@ static void field_set(RS *s, int id)
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (s->sdt_depth) {
+        if (sdt_wants(el)) {
+            buf_s(&s->sdt, "<");
+            buf_s(&s->sdt, el);
+            for (int k = 0; a[k]; k += 2) {
+                if (strncmp(a[k], "w:", 2) && strncmp(a[k], "w14:", 4)) continue;
+                buf_s(&s->sdt, " ");
+                buf_s(&s->sdt, a[k]);
+                buf_s(&s->sdt, "=\"");
+                buf_esc(&s->sdt, a[k + 1], strlen(a[k + 1]));
+                buf_s(&s->sdt, "\"");
+            }
+            buf_s(&s->sdt, ">");
+        }
+        s->sdt_depth++;
+        return;
+    }
+    if (s->in_body && !strcmp(el, "w:p")) s->in_line = 1;
+    if (s->in_body && s->in_line && !strcmp(el, "w:sdtPr")) {
+        s->sdt.n = 0, s->sdt.bad = 0;
+        buf_s(&s->sdt, "<w:sdt><w:sdtPr>");
+        s->sdt_depth = 1;
+        return;
+    }
+    if (s->sdt_ready && !strcmp(el, "w:sdtContent")) {
+        s->sdt_ready = 0;
+        int id = s->sdt.bad || s->sdt.n > 4000 ? 0 : sdt_keep((char *)s->sdt.b);
+        if (id) field_set(s, id), s->sdt_on = 1;
+    }
     if (s->sect_depth) {
         if (sect_wants(el)) sect_tag(&s->sect, el, a);
         s->sect_depth++;
@@ -1460,6 +1540,22 @@ static void XMLCALL on_end(void *ud, const char *el)
 {
     RS *s = ud;
     int closing = 0;
+    if (s->sdt_depth) {
+        if (!--s->sdt_depth) {
+            buf_s(&s->sdt, "</w:sdtPr>");
+            s->sdt_ready = 1;
+        } else if (sdt_wants(el)) {
+            buf_s(&s->sdt, "</");
+            buf_s(&s->sdt, el);
+            buf_s(&s->sdt, ">");
+        }
+        return;
+    }
+    if (!strcmp(el, "w:p")) s->in_line = 0;
+    if (s->sdt_on && !strcmp(el, "w:sdtContent")) {
+        s->sdt_on = 0;
+        field_set(s, 0);
+    }
     if (s->sect_depth) {
         if (sect_wants(el)) {
             buf_s(&s->sect, "</");
@@ -1791,6 +1887,7 @@ int docx_load(const char *path)
     free(s.text.b);
     free(s.omml.b);
     free(s.sect.b);
+    free(s.sdt.b);
     for (int i = 0; i < s.nbreaks; i++)
         if (s.breaks[i].para < D.n) D.p[s.breaks[i].para].sect = s.breaks[i].id;
     free(numxml);
@@ -2230,7 +2327,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             j++;
         Fmt f = fmt_of(fid);
         if (f.foot && doc_feet[f.foot - 1]) { /* the number is Word's to make; only the reference goes */
-            if (infield) buf_s(b, "</w:fldSimple>"), infield = 0;
+            if (infield) close_field(b, infield), infield = 0;
             if (open) buf_s(b, "</w:hyperlink>"), open = 0;
             while (j < to && fmt_of(p->f[j]).foot == f.foot)
                 j++;
@@ -2271,7 +2368,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         if (eq >= 0) {
             int len = eqs[eq].len;
             if (i + len <= to && !memcmp(p->t + i, eqs[eq].text, len * 4)) { /* still as it was made: put back */
-                if (infield) buf_s(b, "</w:fldSimple>"), infield = 0;
+                if (infield) close_field(b, infield), infield = 0;
                 if (open) buf_s(b, "</w:hyperlink>"), open = 0;
                 buf_s(b, eqs[eq].xml);
                 i += len;
@@ -2282,7 +2379,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         if (field && fields[field - 1][0] == 1) field = 0;
         if (field && !field_target_there(fields[field - 1])) field = 0;
-        if (infield && (field != infield || f.link != open)) buf_s(b, "</w:fldSimple>"), infield = 0;
+        if (infield && (field != infield || f.link != open)) close_field(b, infield), infield = 0;
         if (f.link != open) {
             if (open) buf_s(b, "</w:hyperlink>");
             if (f.link) {
@@ -2300,9 +2397,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             open = f.link;
         }
         if (field && !infield) {
-            buf_s(b, "<w:fldSimple w:instr=\"");
-            buf_esc(b, fields[field - 1], strlen(fields[field - 1]));
-            buf_s(b, "\">");
+            open_field(b, field);
             infield = field;
         }
         /* split the run at tabs, soft breaks and the characters that are elements of their own */
@@ -2346,7 +2441,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         i = j;
     }
-    if (infield) buf_s(b, "</w:fldSimple>");
+    if (infield) close_field(b, infield);
     if (open) buf_s(b, "</w:hyperlink>");
     if (p->pic) write_pic(b, p);
     for (int id = mark_from; marked && id < mark_ids; id++) {
@@ -2437,7 +2532,9 @@ static int write_table(Buf *b, int first)
 static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
                         "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
                         "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" "
-                        "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"";
+                        "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" "
+                        "xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" "
+                        "xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:Ignorable=\"w14\"";
 
 int docx_save(const char *path)
 {
