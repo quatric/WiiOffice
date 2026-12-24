@@ -840,11 +840,86 @@ static u16 sect_keep(const char *xml)
     return ++nsects;
 }
 
-/* a section's own headers and footers are not carried over, so what names them is left out */
+/* The headers and footers of sections that end part way through, each kept as the part it was */
+#define MAXHPART 100
+static struct {
+    u8 footer;
+    char *xml;
+} hparts[MAXHPART];
+static int nhparts;
+
+/* the part a relationship of the document names, as its path in the zip */
+static int part_of(const char *rels, const char *rid, char *name, int size)
+{
+    char key[64];
+    if (!rels || !rid || strlen(rid) > 48) return 0;
+    snprintf(key, sizeof key, "Id=\"%s\"", rid);
+    const char *at = strstr(rels, key);
+    if (!at) return 0;
+    const char *open = at;
+    while (open > rels && *open != '<')
+        open--;
+    const char *close = strchr(at, '>'), *t = strstr(open, "Target=\"");
+    if (!close || !t || t > close) return 0;
+    t += 8;
+    int n = snprintf(name, size, "%s", *t == '/' ? "" : "word/");
+    if (*t == '/') t++;
+    while (*t && *t != '"' && n < size - 1)
+        name[n++] = *t++;
+    name[n] = 0;
+    return 1;
+}
+
+/* a reference written again to name the kept copy. A header with pictures or links of its own is not kept:
+ * those would point at nothing */
+static void sect_ref(Buf *b, const char *rels, const u8 *z, long zn, const char *el, const char **a)
+{
+    char name[200], x[160];
+    if (!part_of(rels, attr(a, "r:id"), name, sizeof name)) return;
+    long len = 0;
+    u8 *data = zip_extract(z, zn, name, &len);
+    if (!data) return;
+    int footer = !strcmp(el, "w:footerReference");
+    if (len > 0 && len < 100000 && !strstr((char *)data, "r:id=") && !strstr((char *)data, "r:embed=")) {
+        int k = 0;
+        while (k < nhparts && (hparts[k].footer != footer || strcmp(hparts[k].xml, (char *)data)))
+            k++;
+        if (k == nhparts && nhparts < MAXHPART && (hparts[k].xml = strdup((char *)data))) {
+            hparts[k].footer = (u8)footer;
+            nhparts++;
+        }
+        const char *type = attr(a, "w:type");
+        if (k < nhparts) {
+            snprintf(x, sizeof x, "<%s w:type=\"%s\" r:id=\"rSec%d\"></%s>", el,
+                     type && !strcmp(type, "first")  ? "first"
+                     : type && !strcmp(type, "even") ? "even"
+                                                     : "default",
+                     k, el);
+            buf_s(b, x);
+        }
+    }
+    free(data);
+}
+
+/* what of a section's settings is written as it was read; the references are written by sect_ref */
 static int sect_wants(const char *el)
 {
     return !strncmp(el, "w:", 2) && strcmp(el, "w:headerReference") && strcmp(el, "w:footerReference") &&
            strcmp(el, "w:printerSettings") && strcmp(el, "w:sectPrChange");
+}
+
+/* the part the last section's ordinary header or footer is in */
+static const char *default_part(const char *sect, const u8 *rels, const char *tag, const char *usual)
+{
+    static char name[200];
+    for (const char *at = sect; (at = strstr(at, tag)) != NULL; at++) {
+        const char *end = strchr(at, '>'), *type = strstr(at, "w:type=\"default\""), *id = strstr(at, "r:id=\"");
+        if (!end || !type || type > end || !id || id > end) continue;
+        char rid[52];
+        snprintf(rid, sizeof rid, "%.*s", (int)strcspn(id + 6, "\""), id + 6);
+        if (part_of((const char *)rels, rid, name, sizeof name)) return name;
+    }
+    return usual;
 }
 
 static void sect_tag(Buf *b, const char *el, const char **a)
@@ -1039,7 +1114,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         if (id) field_set(s, id), s->sdt_on = 1;
     }
     if (s->sect_depth) {
-        if (sect_wants(el)) sect_tag(&s->sect, el, a);
+        if (!strcmp(el, "w:headerReference") || !strcmp(el, "w:footerReference"))
+            sect_ref(&s->sect, s->rels, s->zip, s->zipn, el, a);
+        else if (sect_wants(el))
+            sect_tag(&s->sect, el, a);
         s->sect_depth++;
         return;
     }
@@ -1911,7 +1989,6 @@ int docx_load(const char *path)
         q->f[0] = fmt_intern(f);
         q->dirty = 1;
     }
-    free(rels);
     if (!inserting && D.p[D.n - 1].tbl) { /* somewhere to type after a table */
         caret.p = D.n - 1;
         caret.i = D.p[caret.p].len;
@@ -1946,7 +2023,8 @@ int docx_load(const char *path)
             PG.footer[0] = 0;
             if (strstr(sect, "headerReference")) {
                 long hn = 0;
-                u8 *hx = zip_extract(z, zn, "word/header1.xml", &hn);
+                u8 *hx =
+                    zip_extract(z, zn, default_part((char *)sect, rels, "<w:headerReference", "word/header1.xml"), &hn);
                 if (hx) {
                     const char *tp = strstr((char *)hx, "<v:textpath"), *str = tp ? strstr(tp, "string=\"") : NULL;
                     for (int i = 1; str && i < NWATERMARKS; i++)
@@ -1957,7 +2035,8 @@ int docx_load(const char *path)
             }
             if (strstr(sect, "footerReference")) {
                 long fn = 0;
-                u8 *ft = zip_extract(z, zn, "word/footer1.xml", &fn);
+                u8 *ft =
+                    zip_extract(z, zn, default_part((char *)sect, rels, "<w:footerReference", "word/footer1.xml"), &fn);
                 if (ft) {
                     if (strstr((char *)ft, "PAGE")) PG.pagenum = 1;
                     char *count = strstr((char *)ft, "NUMPAGES");
@@ -2054,6 +2133,7 @@ int docx_load(const char *path)
             CLAMP(PG.mr, 0, PG.w * 0.4f);
         }
     }
+    free(rels);
     free(xml);
     free(z);
     for (int i = 0; i < D.n; i++)
@@ -2594,7 +2674,7 @@ int docx_save(const char *path)
     }
     buf_s(&notes_xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                       "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
-    ZEnt ents[14 + MAXPICS];
+    ZEnt ents[14 + MAXPICS + MAXHPART];
     int ne = 0;
     char t[512];
     buf_s(&doc, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document ");
@@ -2811,6 +2891,28 @@ int docx_save(const char *path)
         buf_s(&feet_xml[end], m);
         snprintf(m, sizeof m, "word/%s.xml", part);
         feet_ok = feet_ok && !feet_xml[end].bad && zip_add(&out, ents, &ne, m, feet_xml[end].b, feet_xml[end].n);
+    }
+    for (int k = 0; k < nhparts; k++) {
+        char m[300], id[32];
+        snprintf(id, sizeof id, "r:id=\"rSec%d\"", k);
+        if (doc.bad || !doc.b || !strstr((char *)doc.b, id)) continue;
+        const char *kind = hparts[k].footer ? "footer" : "header";
+        snprintf(m, sizeof m,
+                 "<Override PartName=\"/word/sec%d.xml\" "
+                 "ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.%s+xml\"/>",
+                 k, kind);
+        buf_s(&ct, m);
+        snprintf(m, sizeof m,
+                 "<Relationship Id=\"rSec%d\" "
+                 "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/%s\" "
+                 "Target=\"sec%d.xml\"/>",
+                 k, kind, k);
+        size_t cut = strlen("</Relationships>");
+        if (dr.n >= (long)cut) dr.n -= cut;
+        buf_s(&dr, m);
+        buf_s(&dr, "</Relationships>");
+        snprintf(m, sizeof m, "word/sec%d.xml", k);
+        feet_ok = feet_ok && zip_add(&out, ents, &ne, m, hparts[k].xml, strlen(hparts[k].xml));
     }
     buf_s(&ct, "</Types>");
     int ok = feet_ok && !ct.bad && !doc.bad && !num.bad &&
