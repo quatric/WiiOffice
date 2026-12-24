@@ -14,6 +14,23 @@
 void text_copy(char *to, int cap, const char *s); /* zipio.c; its header would clash with the Buf here */
 
 const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
+/* typefaces that files have named and we draw in one of the four above, so that saving can name them again. Kept for
+ * the whole run: copied text may outlive its document */
+#define MAXFACE 200
+static char faces[MAXFACE][48];
+static int nfaces;
+
+static u16 face_keep(const char *name)
+{
+    if (!name[0] || strlen(name) >= sizeof faces[0]) return 0;
+    for (int i = 0; i < 4; i++)
+        if (!strcmp(name, font_names[i])) return 0;
+    for (int i = 0; i < nfaces; i++)
+        if (!strcmp(name, faces[i])) return i + 1;
+    if (nfaces >= MAXFACE) return 0;
+    snprintf(faces[nfaces], sizeof faces[0], "%s", name);
+    return ++nfaces;
+}
 
 /* underlines other than single and double are kept by name and drawn as single */
 static const char *const ulines[] = {
@@ -992,7 +1009,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:rFonts")) {
             const char *v = attr(a, "w:ascii");
             if (!v) v = attr(a, "w:hAnsi");
-            if (v) s->rf.font = font_id(v);
+            if (v) s->rf.font = font_id(v), s->rf.face = face_keep(v);
         }
         return;
     }
@@ -1493,9 +1510,13 @@ static void put_rpr(Buf *b, Fmt f)
     char t[96];
     buf_s(b, "<w:rPr>");
     if (f.link) buf_s(b, "<w:rStyle w:val=\"Hyperlink\"/>");
-    snprintf(t, sizeof t, "<w:rFonts w:ascii=\"%s\" w:hAnsi=\"%s\" w:cs=\"%s\"/>", font_names[f.font & 3],
-             font_names[f.font & 3], font_names[f.font & 3]);
-    buf_s(b, t);
+    const char *face = f.face && f.face <= nfaces ? faces[f.face - 1] : font_names[f.font & 3];
+    static const char *const scripts[3] = {"<w:rFonts w:ascii=\"", "\" w:hAnsi=\"", "\" w:cs=\""};
+    for (int i = 0; i < 3; i++) {
+        buf_s(b, scripts[i]);
+        buf_esc(b, face, strlen(face));
+    }
+    buf_s(b, "\"/>");
     if (f.flags & F_B) buf_s(b, "<w:b/>");
     if (f.flags & F_I) buf_s(b, "<w:i/>");
     if (f.flags & F_CAPS) buf_s(b, "<w:caps/>");

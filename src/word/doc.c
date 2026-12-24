@@ -1697,6 +1697,7 @@ static void fn_size(Fmt *f, void *arg)
 static void fn_font(Fmt *f, void *arg)
 {
     f->font = *(int *)arg;
+    f->face = 0;
 }
 static void fn_color(Fmt *f, void *arg)
 {
