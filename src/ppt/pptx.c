@@ -544,6 +544,48 @@ static int run_attr(const char *from, const char *to, const char *name, char *ou
     return 1;
 }
 
+/* a theme colour as the colour it is, ready to be made lighter or darker */
+static u32 clr_solid(u32 c, const char *which)
+{
+    if (c != COLOR_ACCENT && c != COLOR_AUTO) return c;
+    if (c == COLOR_ACCENT) return have_clr ? file_clr[4] : THEMES[DK.theme].accent[0];
+    return have_clr && which ? file_clr[which[strlen(which) - 1] == '2' ? 2 : 0] : 0;
+}
+
+/* one of the elements inside a colour that changes its shade */
+static u32 clr_tone(u32 c, const char *el, double by)
+{
+    if (by < 0 || by > 10) return c;
+    return !strcmp(el, "lumOff") ? shaded(c, 1, by) : !strcmp(el, "tint") ? shaded(c, by, 1 - by) : shaded(c, by, 0);
+}
+
+/* the colour a <a:solidFill> written in a run gives its words */
+static u32 run_colour(const char *fill, u32 was)
+{
+    static const char *const mods[] = {"lumMod", "lumOff", "tint", "shade"};
+    const char *at = fill + strlen("<a:solidFill>");
+    const char *el = !strncmp(at, "<a:srgbClr val=\"", 16)     ? "srgbClr"
+                     : !strncmp(at, "<a:schemeClr val=\"", 18) ? "schemeClr"
+                                                               : NULL;
+    const char *end = strstr(at, "</a:solidFill>");
+    if (!el || !end) return was;
+    char val[16];
+    at = strchr(at, '"') + 1;
+    int n = 0;
+    while (at + n < end && at[n] != '"' && n < 15)
+        val[n] = at[n], n++;
+    val[n] = 0;
+    const char *attrs[] = {"val", val, NULL};
+    u32 c = parse_clr(el, attrs);
+    for (at += n; (at = strstr(at, "<a:")) != NULL && at < end; at += 3)
+        for (int i = 0; i < 4; i++) {
+            size_t len = strlen(mods[i]);
+            if (strncmp(at + 3, mods[i], len) || strncmp(at + 3 + len, " val=\"", 6)) continue;
+            c = clr_tone(clr_solid(c, !strcmp(el, "schemeClr") ? val : NULL), mods[i], atoi(at + len + 9) / 100000.0);
+        }
+    return c;
+}
+
 static int read_runs(const char *xml, int len, u32 color, SRun *out, int max)
 {
     int n = 0, at = 0;
@@ -573,12 +615,12 @@ static int read_runs(const char *xml, int len, u32 color, SRun *out, int max)
             if (run_attr(pr, open, " i=\"", v, sizeof v) && (v[0] == '1' || v[0] == 't')) r->flags |= F_I;
             if (run_attr(pr, open, " u=\"", v, sizeof v) && strcmp(v, "none")) r->flags |= F_U;
             if (run_attr(pr, open, " strike=\"", v, sizeof v) && strcmp(v, "noStrike")) r->flags |= F_S;
-            const char *line = strstr(open, "<a:ln"), *fill = strstr(open, "<a:solidFill><a:srgbClr val=\"");
+            const char *line = strstr(open, "<a:ln"), *fill = strstr(open, "<a:solidFill>");
             if (fill && line && line < fill) { /* an outline's colour is not the words' */
                 const char *after = strstr(line, "</a:ln>");
-                fill = after ? strstr(after, "<a:solidFill><a:srgbClr val=\"") : NULL;
+                fill = after ? strstr(after, "<a:solidFill>") : NULL;
             }
-            if (fill && fill < stop) r->color = strtoul(fill + 29, NULL, 16) & 0xFFFFFF;
+            if (fill && fill < stop) r->color = run_colour(fill, r->color);
         }
         int took = 0;
         for (const char *q = t + 5; q < close; took++) {
@@ -1278,6 +1320,8 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
 typedef struct {
     u32 bg;
     int in_bg, found, grad;
+    u32 tone_of; /* a theme colour just read, which shades may change */
+    int toning;
 } BgP;
 static void bg_start(void *ud, const char *el0, const char **a)
 {
@@ -1289,7 +1333,22 @@ static void bg_start(void *ud, const char *el0, const char **a)
         b->grad = 1;
     else if (b->in_bg && !b->found && b->grad && !strcmp(el, "schemeClr"))
         b->found = 2; /* starts from the theme's own background */
-    else if (b->in_bg && !b->found && (!strcmp(el, "srgbClr"))) {
+    else if (b->in_bg && !b->found && !b->grad && !strcmp(el, "schemeClr")) {
+        const char *v = attr(a, "val");
+        u32 c = parse_clr(el, a);
+        b->toning = 1;
+        b->tone_of = clr_solid(c, v);
+        /* the plain theme background stays the theme's, so that another theme still changes it */
+        if (v && strcmp(v, "bg1") && strcmp(v, "lt1") && c != COLOR_AUTO)
+            b->bg = b->tone_of, b->found = 1;
+        else if (v && (!strcmp(v, "bg1") || !strcmp(v, "lt1")))
+            b->tone_of = 0xFFFFFF;
+    } else if (b->toning &&
+               (!strcmp(el, "lumMod") || !strcmp(el, "lumOff") || !strcmp(el, "tint") || !strcmp(el, "shade"))) {
+        const char *v = attr(a, "val");
+        b->tone_of = clr_tone(b->tone_of, el, v ? atoi(v) / 100000.0 : 1);
+        b->bg = b->tone_of, b->found = 1;
+    } else if (b->in_bg && !b->found && (!strcmp(el, "srgbClr"))) {
         const char *v = attr(a, "val");
         if (v) {
             b->bg = strtoul(v, NULL, 16);
@@ -1301,6 +1360,7 @@ static void bg_end(void *ud, const char *el0)
 {
     BgP *b = ud;
     if (!strcmp(local(el0), "bg")) b->in_bg = 0;
+    if (!strcmp(local(el0), "schemeClr")) b->toning = 0;
 }
 
 /* ============================================================== load */
