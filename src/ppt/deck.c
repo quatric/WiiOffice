@@ -1217,10 +1217,57 @@ static void mirrored(const float *in, int n, float *out)
         }
     }
 }
+/* A shaded filling: while one is set, shapes of the colour it starts from are cut into bands across the object */
+static struct {
+    int way; /* as Obj.shade_way; 0 when nothing is shaded */
+    u32 from, to;
+    float at, span; /* the object's left or top, and its width or height */
+} shading;
+
+/* the part of a polygon on one side of a level: side 1 keeps what is past it, -1 what is short of it */
+static int cut(const float *in, int n, int axis, float level, float side, float *out)
+{
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const float *p = in + 2 * i, *q = in + 2 * ((i + 1) % n);
+        float dp = (p[axis] - level) * side, dq = (q[axis] - level) * side;
+        if (dp >= 0) out[2 * m] = p[0], out[2 * m + 1] = p[1], m++;
+        if ((dp >= 0) != (dq >= 0)) {
+            float t = dp / (dp - dq);
+            out[2 * m] = p[0] + (q[0] - p[0]) * t, out[2 * m + 1] = p[1] + (q[1] - p[1]) * t, m++;
+        }
+    }
+    return m;
+}
+
+static void banded(const float *xy, int n)
+{
+    int way = shading.way - 1, axis = way & 1;
+    float step = shading.span / 32;
+    for (int i = 0; i < 32; i++) {
+        float first[140], band[150], m[150];
+        int k = cut(xy, n, axis, shading.at + step * i, 1, first);
+        k = cut(first, k, axis, shading.at + step * (i + 1) + (i < 31 ? 0.5f : 0), -1, band);
+        if (k < 3 || k > 64) continue;
+        int to = way >= 2 ? 31 - i : i;
+        u32 c = 0;
+        for (int bit = 0; bit < 32; bit += 8) {
+            int from = shading.from >> bit & 255, end = shading.to >> bit & 255;
+            c |= (u32)(from + (end - from) * to / 31) << bit;
+        }
+        mirrored(band, k, m);
+        gfx_poly(m, k, c);
+    }
+}
+
 static void spoly(const float *xy, int n, u32 c)
 {
     float m[128];
     if (n > 64) return;
+    if (shading.way && c == shading.from) {
+        banded(xy, n);
+        return;
+    }
     mirrored(xy, n, m);
     gfx_poly(m, n, c);
 }
@@ -1261,7 +1308,7 @@ static void soutline(const float *xy, int n, float w, u32 c, int closed)
 }
 static void srect(float x, float y, float w, float h, u32 c)
 {
-    if (turn_s != 0 || turn_c != 1) {
+    if (turn_s != 0 || turn_c != 1 || (shading.way && c == shading.from)) {
         spoly((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, c);
         return;
     }
@@ -1288,26 +1335,15 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     float angle = turns ? o->rot / 60000.0f * (float)(M_PI / 180) : 0;
     turn_c = turns ? cosf(angle) : 1, turn_s = turns ? sinf(angle) : 0;
     dashing = o->dash;
+    shading.way = hasfill && o->paint && o->fill == o->paint_for ? o->shade_way : 0;
+    if (shading.way) {
+        shading.from = fc, shading.to = rgba(theme_color(o->shade_to, 1));
+        shading.at = shading.way & 1 ? x : y, shading.span = shading.way & 1 ? w : h;
+    }
     switch (o->type) {
     case OB_RECT:
     case OB_TEXT:
-        if (hasfill && o->shade_way && o->paint && o->fill == o->paint_for) { /* shaded: drawn in bands */
-            u32 to = rgba(theme_color(o->shade_to, 1));
-            int way = o->shade_way - 1;
-            for (int i = 0; i < 32; i++) {
-                int at = way >= 2 ? 31 - i : i;
-                u32 c = 0;
-                for (int bit = 0; bit < 32; bit += 8) {
-                    int from = fc >> bit & 255, end = to >> bit & 255;
-                    c |= (u32)(from + (end - from) * at / 31) << bit;
-                }
-                if (way & 1)
-                    srect(x, y + h * i / 32, w, h / 32 + 0.5f, c);
-                else
-                    srect(x + w * i / 32, y, w / 32 + 0.5f, h, c);
-            }
-        } else if (hasfill)
-            srect(x, y, w, h, fc);
+        if (hasfill) srect(x, y, w, h, fc);
         if (hasline) soutline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, lw, lc, 1);
         break;
     case OB_RRECT: {
@@ -1524,6 +1560,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         }
         return;
     }
+    shading.way = 0;
     mirror = 0, turn_c = 1, turn_s = 0; /* words stay upright */
     if (!o->np) return;
     TLayout L;

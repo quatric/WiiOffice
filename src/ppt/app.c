@@ -2748,7 +2748,8 @@ static void do_cmd(int cmd, int arg)
             ckpt();
             for (int i = 0; i < CS()->n; i++) {
                 Obj *t = &CS()->o[i];
-                if (!chosen(i) || (t->type != OB_RECT && t->type != OB_TEXT)) continue;
+                if (!chosen(i) || t->type == OB_LINE || t->type == OB_ARROW || t->type == OB_PIC || t->type == OB_TABLE)
+                    continue;
                 if (t->fill == COLOR_NONE) t->fill = COLOR_ACCENT;
                 t->paint = SHADE_OWN, t->paint_for = t->fill;
                 t->shade_way = (u8)arg, t->shade_to = 0xFFFFFF;
@@ -2758,7 +2759,7 @@ static void do_cmd(int cmd, int arg)
             if (done)
                 deck_modified = 1;
             else
-                ui_toast("Rectangles and text boxes can be shaded.");
+                ui_toast("Choose a shape or text box to shade.");
         }
         break;
     case CMD_FILL:
