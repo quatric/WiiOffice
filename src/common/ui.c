@@ -416,6 +416,10 @@ void ui_osk_key(osk_input *in, const input_key_event *ev)
     case 0x58:
         cp = '\n';
         break;
+    case 0x2B: /* Tab: an indent, two spaces */
+        if (in->text_count + 2 <= OSK_INPUT_MAX_TEXT)
+            in->text[in->text_count++] = ' ', in->text[in->text_count++] = ' ';
+        break;
     case 0x29:
         in->down |= OSK_BTN_CANCEL;
         break;

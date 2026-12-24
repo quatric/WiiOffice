@@ -249,6 +249,7 @@ static const HelpRow help_rows[] = {
     {"Shift+Enter in a cell", "New line"},
     {"In a table: type, Tab", "Fill cells, next cell"},
     {"Enter / F2", "Edit text"},
+    {"In a list: Tab, Shift+Tab", "Indent the line, or back"},
     {"Arrows (+Shift)", "Nudge object"},
     {"Alt+arrows", "Resize object"},
     {"PgUp / PgDn", "Previous, next slide"},
@@ -1853,7 +1854,7 @@ static void on_osk_text(const char *t)
     int fresh = 1;
     for (int i = 0; i < o->np; i++)
         fresh &= !o->p[i].s[0];
-    obj_set_text(o, t);
+    obj_set_outline(o, t);
     for (int i = 0; fresh && autocorrect && i < o->np; i++) { /* all of it is new: AutoCorrect each word */
         int len = strlen(o->p[i].s), cap = 2 * len + 64;
         char *s = realloc(o->p[i].s, cap);
@@ -1872,7 +1873,7 @@ static void osk_edit(int i)
     osk_slide = cur;
     osk_obj = i;
     edit_obj = -1;
-    char *t = obj_get_text(o);
+    char *t = obj_get_outline(o);
     ui_osk("Slide text", t, OSK_FLAG_MULTILINE, 2000, on_osk_text);
     free(t);
 }
@@ -4838,6 +4839,16 @@ static void handle_key(const input_key_event *ev)
             o->p[other] = t;
             ep = other;
             mark = -1;
+            deck_modified = 1;
+        }
+        return;
+    }
+    if (edit_obj >= 0 && ev->code == 0x2B) { /* Tab and Shift+Tab move a bulleted line in and out a level */
+        Obj *o = &CS()->o[edit_obj];
+        int by = ev->mods & INPUT_MOD_SHIFT ? -1 : 1;
+        if (ep < o->np && o->p[ep].bullet && o->p[ep].level + by >= 0 && o->p[ep].level + by <= 8) {
+            ckpt();
+            CS()->o[edit_obj].p[ep].level += by;
             deck_modified = 1;
         }
         return;

@@ -375,6 +375,70 @@ char *obj_get_text(Obj *o)
     return r;
 }
 
+char *obj_get_outline(Obj *o)
+{
+    long n = 1;
+    for (int i = 0; i < o->np; i++)
+        n += strlen(o->p[i].s ? o->p[i].s : "") + 1 + 16;
+    char *r = malloc(n), *w = r;
+    if (!r) return NULL;
+    for (int i = 0; i < o->np; i++) {
+        for (int k = 0; o->p[i].bullet && k < o->p[i].level; k++)
+            *w++ = ' ', *w++ = ' ';
+        for (const char *s = o->p[i].s; s && *s; s++)
+            *w++ = *s;
+        if (i + 1 < o->np) *w++ = '\n';
+    }
+    *w = 0;
+    return r;
+}
+
+void obj_set_outline(Obj *o, const char *text)
+{
+    /* which lines are bulleted is only known once they are matched to what they were, so the indents are taken off
+     * first, and given back to the lines that turn out not to be */
+    char *bare = malloc(strlen(text) + 1), *w = bare;
+    int lines = 1, at = 0;
+    for (const char *c = text; *c; c++)
+        lines += *c == '\n';
+    u16 *spaces = calloc(lines, sizeof *spaces);
+    if (!bare || !spaces) {
+        free(bare);
+        free(spaces);
+        return;
+    }
+    for (const char *c = text;;) {
+        int n = 0;
+        while (c[n] == ' ')
+            n++;
+        spaces[at++] = n > 60000 ? 60000 : n;
+        c += n;
+        while (*c && *c != '\n')
+            *w++ = *c++;
+        if (!*c) break;
+        *w++ = *c++;
+    }
+    *w = 0;
+    obj_set_text(o, bare);
+    for (int i = 0; i < o->np && i < lines; i++) {
+        SPara *p = &o->p[i];
+        int keep = spaces[i];
+        if (p->bullet) {
+            p->level = keep / 2 > 8 ? 8 : keep / 2;
+            keep -= 2 * p->level;
+        }
+        if (!keep) continue;
+        char *s = malloc(keep + strlen(p->s) + 1);
+        if (!s) continue;
+        memset(s, ' ', keep);
+        strcpy(s + keep, p->s);
+        free(p->s);
+        p->s = s;
+    }
+    free(bare);
+    free(spaces);
+}
+
 Slide *slide_new_layout(int at, int layout)
 {
     Slide *s = slide_new(at);

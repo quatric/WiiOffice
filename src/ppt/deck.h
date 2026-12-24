@@ -147,8 +147,11 @@ const SRun *deck_runs(const SPara *p, int *n);
 int deck_face(const char *name);
 const char *deck_face_name(int face);
 void obj_set_text(Obj *o, const char *text); /* replaces text; keeps first paragraph format */
-char *obj_get_text(Obj *o);                  /* malloc'd, '\n' separated */
-u32 theme_color(u32 c, int is_fill);         /* resolve AUTO/ACCENT */
+/* a box's text as it is edited: each level a bulleted line is indented by shows as two leading spaces */
+char *obj_get_outline(Obj *o);
+void obj_set_outline(Obj *o, const char *text);
+char *obj_get_text(Obj *o);          /* malloc'd, '\n' separated */
+u32 theme_color(u32 c, int is_fill); /* resolve AUTO/ACCENT */
 void fmt_default_para(SPara *p, int ph);
 
 /* snapshot undo */

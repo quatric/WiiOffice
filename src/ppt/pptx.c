@@ -309,7 +309,7 @@ static u32 para_look(const SPara *s)
  * given back while it still has the kind of bullet it was read with */
 #define MAXFRAME 300
 static struct {
-    u8 bullet;
+    u8 bullet, level;
     int margin, hang;
     char *xml;
 } pfmts[MAXFRAME];
@@ -426,12 +426,13 @@ static void frame_keep(P *p, SPara *s)
     if (!s || (!p->have_margin && !p->frame.n) || p->frame.n > 1500) return;
     const char *xml = p->frame.n ? (const char *)p->frame.b : "";
     int i = 0;
-    while (i < npfmt && !(pfmts[i].bullet == s->bullet && pfmts[i].margin == p->margin && pfmts[i].hang == p->hang &&
-                          !strcmp(pfmts[i].xml, xml)))
+    while (i < npfmt && !(pfmts[i].bullet == s->bullet && pfmts[i].level == s->level && pfmts[i].margin == p->margin &&
+                          pfmts[i].hang == p->hang && !strcmp(pfmts[i].xml, xml)))
         i++;
     if (i == npfmt) {
         if (npfmt >= MAXFRAME || !(pfmts[i].xml = strdup(xml))) return;
         pfmts[i].bullet = s->bullet;
+        pfmts[i].level = s->level;
         pfmts[i].margin = p->margin;
         pfmts[i].hang = p->hang;
         npfmt++;
@@ -1729,8 +1730,11 @@ static void put_para(Buf *b, const SPara *p)
     char gap[72] = "";
     if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
     int f = p->frame && p->frame <= npfmt && pfmts[p->frame - 1].bullet == p->bullet ? p->frame - 1 : -1;
-    if (f >= 0) { /* as the file had it */
-        if (pfmts[f].margin >= 0) buf_f(b, " marL=\"%d\" indent=\"%d\"", pfmts[f].margin, pfmts[f].hang);
+    if (f >= 0) {                   /* as the file had it */
+        if (pfmts[f].margin >= 0) { /* moved to another level, the line moves with it */
+            int margin = pfmts[f].margin + (p->level - pfmts[f].level) * 457200;
+            buf_f(b, " marL=\"%d\" indent=\"%d\"", margin < 0 ? 0 : margin, pfmts[f].hang);
+        }
         buf_s(b, ">");
         buf_s(b, gap);
         buf_s(b, pfmts[f].xml);
