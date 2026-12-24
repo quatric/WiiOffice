@@ -2366,6 +2366,29 @@ static float px_, py_;
 
 static u8 rule_kind;
 
+/* a highlighting rule whose formula is written as for the first cell of the selection */
+static void on_osk_formula(const char *s)
+{
+    Sheet *sh = SH();
+    while (*s == ' ' || *s == '=')
+        s++;
+    if (!*s) return;
+    if (sh->nrule >= MAXRULES) {
+        ui_toast("This sheet has all the rules it can hold.");
+        return;
+    }
+    int id = rule_formula_keep(s);
+    if (!id) {
+        ui_toast("No room for another formula.");
+        return;
+    }
+    ckpt();
+    Rule q = {rmin(), cmin(), rmax(), cmax(), RULE_FORMULA, id};
+    q.fill = 0x1FFEB9C, q.ink = 0x19C5700; /* amber, in the file too */
+    sh->rules[sh->nrule++] = q;
+    book_touch();
+}
+
 static void on_osk_rule(const char *s)
 {
     char *end;
@@ -4892,12 +4915,17 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Equal to...", CMD_RULE, RULE_EQ, 0xFFFFFFFF, 0);
         ui_popup_add("Icon arrows", CMD_RULE, RULE_ICONS, 0xFFFFFFFF, 0);
         ui_popup_add("Traffic lights", CMD_RULE, RULE_ICONS + 100, 0xFFFFFFFF, 0);
+        ui_popup_add("Formula...", CMD_RULE, RULE_FORMULA, 0xFFFFFFFF, 0);
         break;
     case CMD_RULE: {
         Sheet *sh = SH();
         const char *icons = arg == RULE_ICONS + 100 ? "3TrafficLights1|0|1;percent:0;percent:33;percent:67"
                                                     : "3Arrows|0|1;percent:0;percent:33;percent:67";
         if (arg == RULE_ICONS + 100) arg = RULE_ICONS;
+        if (arg == RULE_FORMULA) {
+            ui_osk("Colour where this is true (for the first cell)", "=", 0, 80, on_osk_formula);
+            break;
+        }
         if (arg == RULE_GT || arg == RULE_LT || arg == RULE_EQ) {
             rule_kind = (u8)arg;
             ui_osk(arg == RULE_GT   ? "Highlight cells greater than"
@@ -6408,8 +6436,9 @@ static void draw_grid(void)
         y += rh(r);
     }
     /* conditional colouring */
-    for (int i = 0; i < sh->nrule; i++) {
-        const Rule *q = &sh->rules[i];
+    for (int n = 0; n < sh->nrule * 2; n++) { /* icons go on last, so that no shading covers them */
+        const Rule *q = &sh->rules[n % sh->nrule];
+        if ((q->type == RULE_ICONS) != (n >= sh->nrule)) continue;
         RuleSeen seen;
         rule_look(sh, q, &seen);
         y = gy0;

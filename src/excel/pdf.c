@@ -116,7 +116,9 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
     Cell *cell = sheet_cell(sh, r, c, 0);
     CStyle st = style_get(cell ? cell->style : 0);
     if (st.hasfill) pdfw_box(o, x, y, w, h, st.fill & 0xFFFFFF);
-    for (int i = 0; i < sh->nrule; i++) { /* the colouring that goes by what the cells hold */
+    for (int n = 0; n < sh->nrule * 2; n++) { /* the colouring that goes by what the cells hold, icons last */
+        int i = n % sh->nrule;
+        if ((sh->rules[i].type == RULE_ICONS) != (n >= sh->nrule)) continue;
         u32 rgb;
         float part;
         int how = rule_paint(sh, &sh->rules[i], &seen_by[i], r, c, &rgb, &part);
