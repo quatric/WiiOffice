@@ -20,7 +20,14 @@ void help_draw(const char *title, u32 accent, const HelpRow *rows, int n, int pa
         const HelpRow *r = &rows[page * PER + i];
         float cx = x + 14 + (i / ROWS) * (w / 2), cy = y + 52 + (i % ROWS) * 20;
         gfx_text(FACE(0, 1, 0), 12, r->keys, cx, cy, accent);
-        gfx_text(0, 12, r->what, cx + 130, cy, RGB(60, 60, 60));
+        /* on a 4:3 screen the columns are narrow: move past long keys, and set the words smaller to fit */
+        float at = gfx_text_w(FACE(0, 1, 0), 12, r->keys) + 8;
+        if (at < 130) at = 130;
+        float room = w / 2 - at - 20;
+        int px = 12;
+        while (px > 8 && gfx_text_w(0, px, r->what) > room)
+            px--;
+        gfx_text(0, px, r->what, cx + at, cy, RGB(60, 60, 60));
     }
     char t[80];
     snprintf(t, sizeof t,
