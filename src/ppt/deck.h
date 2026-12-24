@@ -159,6 +159,9 @@ u32 table_ink(u32 back);
 void table_span(const Obj *o, int r, int c, int *rows, int *cols);
 /* the cell showing at this place, both from 0 to 1 */
 int table_at(const Obj *o, float across, float down);
+/* joins the cell at i with the one to its right, or below; 0 if the two would not make a rectangle */
+int table_merge(Obj *o, int i, int down);
+int table_split(Obj *o, int i);              /* 0 if that cell is not a merged one */
 void obj_set_text(Obj *o, const char *text); /* replaces text; keeps first paragraph format */
 /* a box's text as it is edited: each level a bulleted line is indented by shows as two leading spaces */
 char *obj_get_outline(Obj *o);

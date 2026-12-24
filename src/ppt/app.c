@@ -3217,11 +3217,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_TABLEMENU: {
         static const char *sizes[4] = {"2 x 2", "3 columns, 4 rows", "4 columns, 5 rows", "6 columns, 6 rows"};
         static const int code[4] = {202, 403, 504, 606};
-        static const char *ops[6] = {"Insert row above",   "Insert row below",    "Delete row",
-                                     "Insert column left", "Insert column right", "Delete column"};
+        static const char *ops[9] = {"Insert row above",     "Insert row below",    "Delete row",
+                                     "Insert column left",   "Insert column right", "Delete column",
+                                     "Merge with the right", "Merge with below",    "Split merged cell"};
         ui_popup_open(px_, py_);
         if (table_sel())
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 9; i++)
                 ui_popup_add(ops[i], CMD_TABLEOP, i, 0xFFFFFFFF, 0);
         else
             for (int i = 0; i < 4; i++)
@@ -3251,6 +3252,15 @@ static void do_cmd(int cmd, int arg)
             ckpt();
             Obj *t = table_sel();
             int r = tcell / t->cols, c = tcell % t->cols;
+            if (arg >= 6) {
+                if (arg == 8 ? !table_split(t, tcell) : !table_merge(t, tcell, arg == 7))
+                    ui_toast(arg == 8 ? "This cell is not a merged one."
+                                      : "There is no cell there that would make a rectangle.");
+                tcaret_key = -1;
+                deck_modified = 1;
+                want_thumb = 1;
+                break;
+            }
             table_change(t, t->rows + (arg < 2) - (arg == 2), t->cols + (arg == 3 || arg == 4) - (arg == 5),
                          r + (arg == 1), c + (arg == 4));
         }

@@ -352,6 +352,50 @@ int table_at(const Obj *o, float across, float down)
     return r * o->cols + c;
 }
 
+int table_merge(Obj *o, int i, int down)
+{
+    int r = i / o->cols, c = i % o->cols, rs, cs, nr, nc;
+    table_span(o, r, c, &rs, &cs);
+    int br = down ? r + rs : r, bc = down ? c : c + cs; /* where the neighbour has to begin */
+    if (!rs || br >= o->rows || bc >= o->cols) return 0;
+    table_span(o, br, bc, &nr, &nc);
+    if (!nr || (down ? nc != cs : nr != rs)) return 0;
+    if (down)
+        rs += nr;
+    else
+        cs += nc;
+    SPara *to = &o->p[i], *from = &o->p[br * o->cols + bc];
+    if (from->s[0]) { /* the words come across, on a line of their own */
+        size_t have = strlen(to->s);
+        char *s = realloc(to->s, have + strlen(from->s) + 2);
+        if (s) {
+            if (have) s[have++] = '\n';
+            strcpy(s + have, from->s);
+            to->s = s;
+            from->s[0] = 0;
+        }
+    }
+    for (int y = r; y < r + rs; y++)
+        for (int x = c; x < c + cs; x++) {
+            if (x > c) o->joinl[y] |= 1u << x;
+            if (y > r) o->joinu[y] |= 1u << x;
+        }
+    return 1;
+}
+
+int table_split(Obj *o, int i)
+{
+    int r = i / o->cols, c = i % o->cols, rs, cs;
+    table_span(o, r, c, &rs, &cs);
+    if (rs * cs < 2) return 0;
+    for (int y = r; y < r + rs; y++)
+        for (int x = c; x < c + cs; x++) {
+            o->joinl[y] &= ~(1u << x);
+            o->joinu[y] &= ~(1u << x);
+        }
+    return 1;
+}
+
 void obj_set_text(Obj *o, const char *text)
 {
     SPara base, *old = o->p;
