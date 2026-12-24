@@ -1294,6 +1294,7 @@ static int raw_split(Pos at)
     b->note = !a->len && rest ? a->note : 0;
     if (b->note) a->note = 0;
     b->mark = !a->len && rest ? a->mark : 0; /* a bookmark goes with the text it is on */
+    b->sect = a->sect, a->sect = 0;          /* and a section ends where its last line does */
     if (b->mark) a->mark = 0;
     doc_modified = 1;
     return 1;
@@ -1317,6 +1318,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
     a->len += b->len;
     if (!a->note) a->note = b->note;
     if (!a->mark) a->mark = b->mark;
+    if (b->sect) a->sect = b->sect;
     if (a->len)
         a->pic = 0;
     else if (!a->pic)
@@ -1387,6 +1389,7 @@ static int raw_delete_range(Pos a, Pos b)
         memcpy(pa->crop, pb->crop, sizeof pa->crop);
         pa->note = pb->note;
         pa->mark = pb->mark;
+        pa->sect = pb->sect;
         pa->heads = 0;
     }
     pa->len = a.i;
@@ -3792,6 +3795,7 @@ static int merge_copy(int from, int to)
     d->dirty = 1;
     d->note = 0; /* a comment stays with the first copy, and so does a bookmark */
     d->mark = 0;
+    d->sect = 0;
     return 1;
 }
 

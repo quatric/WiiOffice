@@ -86,6 +86,7 @@ typedef struct {
     u8 tabs;    /* 1 + its own tab stops in doc_tabs, or 0 */
 
     u16 mark; /* 1 + the names of the bookmarks on it, see mark_keep; 0 is none */
+    u16 sect; /* 1 + the section that ends with it, as the file wrote it; see docx.c. 0 is none */
 
     u8 tbl;            /* a table row of this many cells, separated by tabs */
     u16 colw[32];      /* how wide each column is, against the others; all 0 is even */
@@ -126,6 +127,7 @@ typedef struct {
     int numfmt;       /* how page numbers are written: 0 1,2 1 i,ii 2 I,II 3 a,b 4 A,B */
     int numfrom;      /* 1 + the number of the first page, or 0 to start at one */
     u16 gutter;       /* extra room at the binding, in twentieths of a point, and */
+    u8 ncols, colsep; /* three or more columns, and lines between them: shown as two, kept for the file */
     char valign[8];   /* how a page's text sits from top to bottom: both kept for the file */
 } Page;
 #define NWATERMARKS 4

@@ -361,6 +361,13 @@ typedef struct {
     long ext_cx, ext_cy;
     /* equations, which are laid out here as one line of ordinary characters */
     int math_at[8], math_depth;
+    Buf sect; /* and a section break within the text */
+    int sect_depth, sect_done;
+    struct {
+        int para;
+        u16 id;
+    } breaks[64]; /* put on their lines once all is read: a new line at the end would take a break along */
+    int nbreaks;
     Buf omml; /* the equation being read, as written */
     int omml_depth, omml_p, omml_i;
     char mark[200]; /* bookmarks begun, for the paragraph that ends next */
@@ -817,6 +824,41 @@ static int field_eq(int field)
     return e >= 0 && e < neqs ? e : -1;
 }
 
+/* The settings of a section that ends part way through a document, kept as written */
+#define MAXSECT 64
+static char *sects[MAXSECT];
+static int nsects;
+
+static u16 sect_keep(const char *xml)
+{
+    for (int i = 0; i < nsects; i++)
+        if (!strcmp(sects[i], xml)) return i + 1;
+    if (nsects >= MAXSECT || !(sects[nsects] = strdup(xml))) return 0;
+    return ++nsects;
+}
+
+/* a section's own headers and footers are not carried over, so what names them is left out */
+static int sect_wants(const char *el)
+{
+    return !strncmp(el, "w:", 2) && strcmp(el, "w:headerReference") && strcmp(el, "w:footerReference") &&
+           strcmp(el, "w:printerSettings") && strcmp(el, "w:sectPrChange");
+}
+
+static void sect_tag(Buf *b, const char *el, const char **a)
+{
+    buf_s(b, "<");
+    buf_s(b, el);
+    for (int k = 0; a[k]; k += 2) {
+        if (strncmp(a[k], "w:", 2)) continue;
+        buf_s(b, " ");
+        buf_s(b, a[k]);
+        buf_s(b, "=\"");
+        buf_esc(b, a[k + 1], strlen(a[k + 1]));
+        buf_s(b, "\"");
+    }
+    buf_s(b, ">");
+}
+
 static void omml_tag(RS *s, const char *el, const char **a)
 {
     if (strncmp(el, "m:", 2) && strncmp(el, "w:", 2)) return; /* other spaces are not declared in what is written */
@@ -880,6 +922,17 @@ static void field_set(RS *s, int id)
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (s->sect_depth) {
+        if (sect_wants(el)) sect_tag(&s->sect, el, a);
+        s->sect_depth++;
+        return;
+    }
+    if (s->in_body && s->in_ppr && !strcmp(el, "w:sectPr")) {
+        s->sect.n = 0, s->sect.bad = 0;
+        sect_tag(&s->sect, el, a);
+        s->sect_depth = 1;
+        return;
+    }
     if (s->in_body && !s->omml_depth && !strcmp(el, "m:oMath")) {
         s->omml.n = 0, s->omml.bad = 0;
         s->omml_p = caret.p, s->omml_i = caret.i;
@@ -1407,6 +1460,15 @@ static void XMLCALL on_end(void *ud, const char *el)
 {
     RS *s = ud;
     int closing = 0;
+    if (s->sect_depth) {
+        if (sect_wants(el)) {
+            buf_s(&s->sect, "</");
+            buf_s(&s->sect, el);
+            buf_s(&s->sect, ">");
+        }
+        if (!--s->sect_depth) s->sect_done = s->sect.n && !s->sect.bad && s->sect.n < 4000;
+        return;
+    }
     if (s->omml_depth) {
         if (!strncmp(el, "m:", 2) || !strncmp(el, "w:", 2)) {
             buf_s(&s->omml, "</");
@@ -1500,6 +1562,13 @@ static void XMLCALL on_end(void *ud, const char *el)
         return;
     }
     if (!strcmp(el, "w:hyperlink")) s->link = 0;
+    if (!strcmp(el, "w:p") && s->sect_done && s->in_body && caret.p >= 0 && caret.p < D.n) {
+        if (s->nbreaks < 64) {
+            s->breaks[s->nbreaks].para = caret.p;
+            s->breaks[s->nbreaks++].id = sect_keep((char *)s->sect.b);
+        }
+        s->sect_done = 0;
+    }
     if (!strcmp(el, "w:p") && s->mark[0] && s->in_body && caret.p >= 0 && caret.p < D.n) {
         Para *p = &D.p[caret.p];
         char all[400];
@@ -1721,6 +1790,9 @@ int docx_load(const char *path)
     }
     free(s.text.b);
     free(s.omml.b);
+    free(s.sect.b);
+    for (int i = 0; i < s.nbreaks; i++)
+        if (s.breaks[i].para < D.n) D.p[s.breaks[i].para].sect = s.breaks[i].id;
     free(numxml);
     free(footxml);
     free(endxml);
@@ -1811,6 +1883,10 @@ int docx_load(const char *path)
             const char *pc = strstr(sect, "<w:cols ");
             const char *num = pc ? strstr(pc, "w:num=\"") : NULL;
             PG.two = num && num < strchr(pc, '>') && whole(num + 7) >= 2;
+            int many = PG.two ? whole(num + 7) : 0;
+            PG.ncols = many > 2 && many <= 45 ? (u8)many : 0;
+            const char *sep = pc ? strstr(pc, "w:sep=\"") : NULL;
+            PG.colsep = sep && sep < strchr(pc, '>') && (sep[7] == '1' || sep[7] == 't');
 #define TW(str, key, dst)                                                                                              \
     do {                                                                                                               \
         const char *q = strstr(str, key);                                                                              \
@@ -2110,6 +2186,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
                                         : "both");
         buf_s(b, t);
     }
+    if (p->sect && !p->tbl && !from && p->sect <= nsects) buf_s(b, sects[p->sect - 1]); /* last in the list */
     buf_s(b, "</w:pPr>");
     int cell = 0;
     for (int k = 0; p->tbl && k < from && k < p->len; k++)
@@ -2429,7 +2506,11 @@ int docx_save(const char *path)
         }
         buf_s(&doc, "/>");
     }
-    if (PG.two) buf_s(&doc, "<w:cols w:num=\"2\" w:space=\"480\"/>");
+    if (PG.two) {
+        snprintf(t, sizeof t, "<w:cols w:num=\"%d\" w:space=\"480\"%s/>", PG.ncols ? PG.ncols : 2,
+                 PG.colsep ? " w:sep=\"1\"" : "");
+        buf_s(&doc, t);
+    }
     if (PG.valign[0]) {
         snprintf(t, sizeof t, "<w:vAlign w:val=\"%s\"/>", PG.valign);
         buf_s(&doc, t);
