@@ -54,6 +54,7 @@ typedef struct {
     u8 indent; /* steps in from the side the text is aligned to */
     u8 turn;   /* how a file angles the text; written back, not drawn here */
     u8 code;   /* 1 + a number format of the workbook's own, or 0; numfmt is then the nearest built-in one */
+    u16 src;   /* 1 + what the file said that this cannot, which saving gives back; see xlsx.c */
 } CStyle;      /* colors 0xRRGGBB; color 0 = auto */
 enum { BD_L = 1, BD_T = 2, BD_R = 4, BD_B = 8, BD_ALL = 15, BD_DBL = 16 /* the bottom one is two lines */ };
 

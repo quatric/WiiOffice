@@ -382,6 +382,97 @@ static void ss_chars(void *ud, const char *t, int n)
 }
 
 /* ================================================================ styles */
+/* A font, fill or border says more than a cell style here can: a typeface, a pattern, the kind and colour of a
+ * line. Those that would lose something are kept as written and given back while the style is unchanged */
+#define MAXSRC 500
+static struct {
+    char *part[4]; /* font, fill, border, alignment and protection; NULL where nothing would be lost */
+    CStyle was;    /* what the style looked like as read */
+} srcs[MAXSRC];
+static int nsrcs;
+
+static void xml_open(Buf *b, const char *name, const char **a)
+{
+    buf_f(b, "<%.40s", name);
+    for (int k = 0; a[k]; k += 2) {
+        if (strchr(a[k], ':')) continue;
+        buf_f(b, " %.40s=\"", a[k]);
+        buf_esc(b, a[k + 1], strlen(a[k + 1]));
+        buf_s(b, "\"");
+    }
+    buf_s(b, ">");
+}
+
+/* is there a colour here that is not a plain one, or the usual black or background? */
+static int odd_colour(const char *x)
+{
+    for (const char *p = x; (p = strstr(p, "theme=\"")); p++)
+        if (strncmp(p + 7, "1\"", 2)) return 1;
+    for (const char *p = x; (p = strstr(p, "indexed=\"")); p++)
+        if (strncmp(p + 9, "64\"", 3)) return 1;
+    return 0;
+}
+
+static int font_says_more(const char *x)
+{
+    const char *n = strstr(x, "<name val=\"");
+    return (n && strncmp(n + 11, "Calibri\"", 8)) || strstr(x, "<vertAlign") || strstr(x, "Accounting") ||
+           odd_colour(x);
+}
+static int fill_says_more(const char *x)
+{
+    const char *p = strstr(x, "patternType=\"");
+    if (strstr(x, "<gradientFill") || odd_colour(x)) return 1;
+    return p && strncmp(p + 13, "none\"", 5) && strncmp(p + 13, "solid\"", 6) && strncmp(p + 13, "gray125\"", 8);
+}
+static int border_says_more(const char *x)
+{
+    static const char *const kinds[8] = {"thick", "dashed", "medium", "hair", "dotted", "ashDot", "rgb=", "diagonal"};
+    for (int i = 0; i < 7; i++)
+        if (strstr(x, kinds[i])) return 1;
+    return strstr(x, "diagonalUp=") || strstr(x, "diagonalDown=") || odd_colour(x);
+}
+static int tail_says_more(const char *x)
+{
+    return strstr(x, "distributed") || strstr(x, "vertical=\"justify\"") || strstr(x, "hidden=") ||
+           strstr(x, "readingOrder") || strstr(x, "justifyLastLine");
+}
+
+/* the number for a style read from these, 0 when the style alone says it all */
+static u16 src_keep(CStyle was, const char *font, const char *fill, const char *border, const char *tail)
+{
+    const char *part[4] = {font && font_says_more(font) ? font : NULL, fill && fill_says_more(fill) ? fill : NULL,
+                           border && border_says_more(border) ? border : NULL,
+                           tail && tail_says_more(tail) ? tail : NULL};
+    if (!part[0] && !part[1] && !part[2] && !part[3]) return 0;
+    was.src = 0;
+    for (int i = 0; i < nsrcs; i++) { /* the same file opened again must not fill the table */
+        int same = !memcmp(&srcs[i].was, &was, sizeof was);
+        for (int k = 0; k < 4 && same; k++)
+            same = part[k] ? srcs[i].part[k] && !strcmp(srcs[i].part[k], part[k]) : !srcs[i].part[k];
+        if (same) return i + 1;
+    }
+    if (nsrcs >= MAXSRC) return 0;
+    for (int k = 0; k < 4; k++)
+        srcs[nsrcs].part[k] = part[k] ? strdup(part[k]) : NULL;
+    srcs[nsrcs].was = was;
+    return ++nsrcs;
+}
+
+/* the file's own words for one part of a style, NULL when it has none or that part has been changed since */
+static const char *src_part(CStyle s, int k)
+{
+    if (!s.src || s.src > nsrcs || !srcs[s.src - 1].part[k]) return NULL;
+    const CStyle *w = &srcs[s.src - 1].was;
+    u8 look = S_B | S_I | S_U | S_DBLU | S_STRIKE, lay = S_WRAP | S_SHRINK | S_OPEN;
+    int same = k == 0   ? (s.flags & look) == (w->flags & look) && s.color == w->color && s.size == w->size
+               : k == 1 ? s.hasfill == w->hasfill && s.fill == w->fill
+               : k == 2 ? s.border == w->border
+                        : s.align == w->align && s.valign == w->valign && s.indent == w->indent && s.turn == w->turn &&
+                              (s.flags & lay) == (w->flags & lay);
+    return same ? srcs[s.src - 1].part[k] : NULL;
+}
+
 typedef struct {
     u8 flags, size;
     u32 color;
@@ -389,11 +480,15 @@ typedef struct {
 typedef struct {
     int numfmt, font, fill, border;
     u8 align, wrap, valign, indent, shrink, turn;
-    int open; /* not locked */
+    int open;   /* not locked */
+    char *tail; /* the alignment and protection elements as written */
 } XXf;
 /* as many as the editor keeps (1024), plus the two fills every file starts with */
 #define MAXXF 1026
 typedef struct {
+    Buf rec; /* the font, fill, border or xf being read, as written */
+    int own; /* inside a cell xf whose alignment and protection are being copied */
+    char *fontx[MAXXF], *fillx[MAXXF], *borderx[MAXXF];
     XFont fonts[MAXXF];
     int nfonts;
     struct {
@@ -423,10 +518,39 @@ static u32 parse_rgb(const char *s)
     return 0;
 }
 
+static void rec_reset(Buf *b)
+{
+    b->n = 0;
+    if (b->b) b->b[0] = 0;
+}
+
+static void styles_free(Styles *s)
+{
+    if (!s) return;
+    for (int i = 0; i < MAXXF; i++) {
+        free(s->fontx[i]);
+        free(s->fillx[i]);
+        free(s->borderx[i]);
+        free(s->xf[i].tail);
+    }
+    free(s->rec.b);
+    free(s);
+}
+
 static void st_start(void *ud, const char *el, const char **a)
 {
     Styles *s = ud;
     const char *l = local(el);
+    if (s->in_font || s->in_fill || s->in_border || s->own)
+        xml_open(&s->rec, l, a);
+    else if ((!strcmp(l, "font") && s->in_fonts) || (!strcmp(l, "fill") && s->in_fills) ||
+             (!strcmp(l, "border") && s->in_borders)) {
+        rec_reset(&s->rec);
+        xml_open(&s->rec, l, a);
+    } else if (!strcmp(l, "xf") && s->in_cellxfs) {
+        rec_reset(&s->rec);
+        s->own = 1;
+    }
     if (!strcmp(l, "numFmt")) {
         const char *id = attr(a, "numFmtId"), *c = attr(a, "formatCode");
         if (id && c && s->nnf < 64) {
@@ -521,6 +645,17 @@ static void st_end(void *ud, const char *el)
 {
     Styles *s = ud;
     const char *l = local(el);
+    if (s->own && !strcmp(l, "xf")) {
+        s->own = 0;
+        if (s->nxf > 0 && s->nxf <= MAXXF && s->rec.n > 0 && s->rec.n < 600) /* the one just counted */
+            s->xf[s->nxf - 1].tail = strdup((char *)s->rec.b);
+    } else if (s->in_font || s->in_fill || s->in_border || s->own) {
+        buf_f(&s->rec, "</%.40s>", l);
+        const char *x = s->rec.n > 0 && s->rec.n < 900 ? (const char *)s->rec.b : NULL;
+        if (x && s->in_font && !strcmp(l, "font")) s->fontx[s->nfonts] = strdup(x);
+        if (x && s->in_fill && !strcmp(l, "fill")) s->fillx[s->nfills] = strdup(x);
+        if (x && s->in_border && !strcmp(l, "border") && s->nborders < MAXXF) s->borderx[s->nborders] = strdup(x);
+    }
     if (!strcmp(l, "fonts"))
         s->in_fonts = 0;
     else if (!strcmp(l, "fills"))
@@ -1731,7 +1866,7 @@ int xlsx_load(const char *path)
         free(ss.s);
         free(ss.ri);
         free(ss.ri);
-        free(st);
+        styles_free(st);
         free(xf2style);
         free(info);
         free(rels);
@@ -1770,6 +1905,9 @@ int xlsx_load(const char *path)
                 if (st->nfm[i].id != x->numfmt || x->numfmt < 50 || strlen(c) >= 63) continue;
                 if (strcmp(c, "\"$\"#,##0.00") && strcmp(c, "d mmmm yyyy")) cs.code = code_add(c, cs.numfmt);
             }
+            cs.src = src_keep(cs, x->font >= 0 && x->font < st->nfonts ? st->fontx[x->font] : NULL,
+                              x->fill >= 0 && x->fill < st->nfills ? st->fillx[x->fill] : NULL,
+                              x->border >= 0 && x->border < st->nborders ? st->borderx[x->border] : NULL, x->tail);
             xf2style[i] = style_intern(cs);
         }
         nxf = st->nxf;
@@ -1867,7 +2005,7 @@ int xlsx_load(const char *path)
             }
         }
     int front = info->front; /* wanted after info has gone */
-    free(st);
+    styles_free(st);
     free(xf2style);
     free(info);
     free(rels);
@@ -2261,6 +2399,10 @@ int xlsx_save(const char *path)
     buf_f(&stx, "<fonts count=\"%d\">", nst);
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);
+        if (src_part(s, 0)) {
+            buf_s(&stx, src_part(s, 0));
+            continue;
+        }
         buf_s(&stx, "<font>");
         if (s.flags & S_B) buf_s(&stx, "<b/>");
         if (s.flags & S_I) buf_s(&stx, "<i/>");
@@ -2282,7 +2424,9 @@ int xlsx_save(const char *path)
         nst + 2);
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);
-        if (s.hasfill)
+        if (src_part(s, 1))
+            buf_s(&stx, src_part(s, 1));
+        else if (s.hasfill)
             buf_f(
                 &stx,
                 "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF%06X\"/><bgColor indexed=\"64\"/></patternFill></fill>",
@@ -2291,7 +2435,10 @@ int xlsx_save(const char *path)
             buf_s(&stx, "<fill><patternFill patternType=\"none\"/></fill>");
     }
     buf_s(&stx, "</fills>");
-    buf_f(&stx, "<borders count=\"%d\">", any_border ? 32 : 1);
+    int own_lines = 0; /* borders given back as written go after the made ones */
+    for (int i = 0; i < nst; i++)
+        own_lines += src_part(style_get(i), 2) != NULL;
+    buf_f(&stx, "<borders count=\"%d\">", (any_border ? 32 : 1) + own_lines);
     for (int m = 0; m < (any_border ? 32 : 1); m++) {
         static const char *const side[4] = {"left", "right", "top", "bottom"};
         static const int bit[4] = {BD_L, BD_R, BD_T, BD_B};
@@ -2304,30 +2451,39 @@ int xlsx_save(const char *path)
                 buf_f(&stx, "<%s/>", side[k]);
         buf_s(&stx, "<diagonal/></border>");
     }
+    for (int i = 0; i < nst; i++)
+        if (src_part(style_get(i), 2)) buf_s(&stx, src_part(style_get(i), 2));
     buf_s(
         &stx,
         "</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
     buf_f(&stx, "<cellXfs count=\"%d\">", nst);
+    int own_at = any_border ? 32 : 1;
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);
         static const char *al[6] = {"", "left", "center", "right", "centerContinuous", "justify"};
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
-            s.code && used[s.code] ? 199 + s.code : nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0,
-            any_border ? s.border & (BD_ALL | BD_DBL) : 0);
-        if (s.align || s.valign || s.indent || s.turn || (s.flags & (S_WRAP | S_SHRINK))) {
-            buf_s(&stx, "<alignment");
-            if (s.align || s.indent) /* an indent has to say which side it is from */
-                buf_f(&stx, " horizontal=\"%s\"", al[s.align ? s.align : AL_LEFT]);
-            if (s.indent) buf_f(&stx, " indent=\"%d\"", s.indent);
-            if (s.turn) buf_f(&stx, " textRotation=\"%d\"", s.turn);
-            if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
-            if (s.flags & S_SHRINK) buf_s(&stx, " shrinkToFit=\"1\"");
-            if (s.valign) buf_s(&stx, s.valign == 1 ? " vertical=\"top\"" : " vertical=\"center\"");
-            buf_s(&stx, "/>");
+            s.code && used[s.code] ? 199 + s.code : nf_to_id(s.numfmt), i, s.hasfill || src_part(s, 1) ? i + 2 : 0,
+            src_part(s, 2) ? own_at++
+            : any_border   ? s.border & (BD_ALL | BD_DBL)
+                           : 0);
+        if (src_part(s, 3)) {
+            buf_s(&stx, src_part(s, 3));
+        } else {
+            if (s.align || s.valign || s.indent || s.turn || (s.flags & (S_WRAP | S_SHRINK))) {
+                buf_s(&stx, "<alignment");
+                if (s.align || s.indent) /* an indent has to say which side it is from */
+                    buf_f(&stx, " horizontal=\"%s\"", al[s.align ? s.align : AL_LEFT]);
+                if (s.indent) buf_f(&stx, " indent=\"%d\"", s.indent);
+                if (s.turn) buf_f(&stx, " textRotation=\"%d\"", s.turn);
+                if (s.flags & S_WRAP) buf_s(&stx, " wrapText=\"1\"");
+                if (s.flags & S_SHRINK) buf_s(&stx, " shrinkToFit=\"1\"");
+                if (s.valign) buf_s(&stx, s.valign == 1 ? " vertical=\"top\"" : " vertical=\"center\"");
+                buf_s(&stx, "/>");
+            }
+            if (s.flags & S_OPEN) buf_s(&stx, "<protection locked=\"0\"/>");
         }
-        if (s.flags & S_OPEN) buf_s(&stx, "<protection locked=\"0\"/>");
         buf_s(&stx, "</xf>");
     }
     buf_s(
