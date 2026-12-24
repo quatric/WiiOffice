@@ -37,6 +37,7 @@ typedef struct {
     char *s;
     u8 flags, align, font, bullet;
     u8 spread; /* line spacing in tenths; 0 is single */
+    u16 rich;  /* 1 + the runs it had in the file, which saving puts back while it is unchanged */
     u16 size2;
     u32 color;
 } SPara; /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */

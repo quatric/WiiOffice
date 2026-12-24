@@ -171,6 +171,8 @@ typedef struct {
     int groups; /* outermost groups met so far on this slide */
     float gx, gy, gw, gh, gcx, gcy, gcw, gch;
     float ox, oy, ow, oh;
+    Buf runs, words; /* the paragraph's runs as they came, and the words in them */
+    int in_run, bad_run, hide, run_t, styled;
 } P;
 
 #define MAXFRAMES 32
@@ -264,6 +266,89 @@ static void math_part(P *p, const char *el, int opening)
     }
 }
 
+/* ------------------------------------------------ runs as they came */
+/* A paragraph has one look here, but in the file a word in it may have its own. The runs are remembered as they
+ * are, and go back out as long as nothing about the paragraph has been changed */
+#define MAXRICH 1500
+static struct {
+    u32 sig;
+    char *xml;
+} rich[MAXRICH];
+static int nrich;
+
+static u32 mix(u32 h, const void *p, size_t n)
+{
+    for (const u8 *c = p; n; n--)
+        h = (h ^ *c++) * 16777619u;
+    return h;
+}
+
+static u32 para_sig(const SPara *s)
+{
+    u32 h = mix(2166136261u, s->s, strlen(s->s));
+    h = mix(h, &s->flags, sizeof s->flags);
+    h = mix(h, &s->font, sizeof s->font);
+    h = mix(h, &s->size2, sizeof s->size2);
+    return mix(h, &s->color, sizeof s->color);
+}
+
+static void rich_clear(void)
+{
+    while (nrich)
+        free(rich[--nrich].xml);
+}
+
+static void run_start(P *p, const char *el, const char **a)
+{
+    if (p->hide) {
+        p->hide++;
+        return;
+    }
+    if (!p->in_run) {
+        if (strcmp(el, "a:r") && strcmp(el, "a:br") && strcmp(el, "a:fld")) return;
+    } else if (!strncmp(el, "a:hlink", 7)) { /* points into a part that is written anew */
+        p->hide = 1;
+        return;
+    }
+    if (strncmp(el, "a:", 2)) p->bad_run = 1;
+    p->in_run++;
+    if (!strcmp(el, "a:rPr")) p->styled = 1;
+    if (!strcmp(el, "a:t")) p->run_t = 1;
+    if (!strcmp(el, "a:br")) buf_s(&p->words, "\n");
+    buf_f(&p->runs, "<%.40s", el);
+    for (int k = 0; a[k]; k += 2) {
+        if (!strncmp(a[k], "r:", 2)) p->bad_run = 1;
+        buf_f(&p->runs, " %.40s=\"", a[k]);
+        buf_esc(&p->runs, a[k + 1], strlen(a[k + 1]));
+        buf_s(&p->runs, "\"");
+    }
+    buf_s(&p->runs, ">");
+}
+
+static void run_end(P *p, const char *el)
+{
+    if (p->hide) {
+        p->hide--;
+        return;
+    }
+    if (!p->in_run) return;
+    p->in_run--;
+    if (!strcmp(el, "a:t")) p->run_t = 0;
+    buf_f(&p->runs, "</%.40s>", el);
+}
+
+/* at the end of a paragraph: keep its runs if they say the same words it ended up with */
+static void run_keep(P *p, SPara *s)
+{
+    if (!s || !s->s || p->bad_run || !p->styled || nrich >= MAXRICH || p->runs.n <= 0 || p->runs.n > 4000) return;
+    if (strcmp(s->s, p->words.b ? (char *)p->words.b : "")) return;
+    char *x = strdup((char *)p->runs.b);
+    if (!x) return;
+    rich[nrich].xml = x;
+    rich[nrich].sig = para_sig(s);
+    s->rich = ++nrich;
+}
+
 static void sl_start(void *ud, const char *el0, const char **a)
 {
     P *p = ud;
@@ -273,6 +358,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->skip++;
         return;
     }
+    if (p->in_p && !p->math_depth) run_start(p, el0, a);
     if (!strcmp(el, "Choice")) {
         p->alt_objs = p->sl ? p->sl->n : 0;
         p->alt_math = 0;
@@ -475,6 +561,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
             o->valign = !strcmp(v, "ctr") ? VA_MID : !strcmp(v, "b") ? VA_BOT : VA_TOP;
         }
     } else if (!strcmp(el, "p") && p->in_tx) {
+        p->runs.n = p->words.n = 0;
+        if (p->runs.b) p->runs.b[0] = 0;
+        if (p->words.b) p->words.b[0] = 0;
+        p->in_run = p->bad_run = p->hide = p->run_t = p->styled = 0;
         SPara *s = obj_add_para(o, "");
         if (s) {
             char *keep = s->s;
@@ -588,6 +678,7 @@ static void sl_end(void *ud, const char *el0)
         math_part(p, el0, 0);
         if (strcmp(el0, "m:t")) return;
     }
+    if (p->in_p && !p->math_depth) run_end(p, el0);
     if (!strcmp(el, "bg"))
         p->in_bg = 0;
     else if (!strcmp(el, "solidFill"))
@@ -611,9 +702,10 @@ static void sl_end(void *ud, const char *el0)
         p->in_t = 0;
     else if (!strcmp(el, "r"))
         p->in_r = 0;
-    else if (!strcmp(el, "p") && p->in_p)
+    else if (!strcmp(el, "p") && p->in_p) {
+        run_keep(p, cur_para(p));
         p->in_p = 0;
-    else if (!strcmp(el, "grpSp")) {
+    } else if (!strcmp(el, "grpSp")) {
         if (p->ngrp) p->ngrp--;
     } else if (!strcmp(el, "grpSpPr")) {
         p->in_gpr = 0;
@@ -676,7 +768,12 @@ static void sl_end(void *ud, const char *el0)
 static void sl_chars(void *ud, const char *s, int n)
 {
     P *p = ud;
-    if (p->skip || !p->in_t) return;
+    if (p->skip) return;
+    if (p->run_t && !p->hide) {
+        buf_esc(&p->runs, s, n);
+        buf_put(&p->words, s, n);
+    }
+    if (!p->in_t) return;
     SPara *sp = cur_para(p);
     if (!sp) return;
     size_t l = strlen(sp->s);
@@ -708,6 +805,8 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
     nframes = 0;
     int ok = parse_xml(x, n, sl_start, sl_end, sl_chars, &p);
     free(x);
+    free(p.runs.b);
+    free(p.words.b);
     rels_free(&rl);
     return ok;
 }
@@ -1015,7 +1114,7 @@ int pptx_load(const char *path)
     long zn;
     u8 *z = zip_file_read(path, &zn);
     if (!z) return 0;
-    if (!pptx_keep_urls) deck_urls_clear();
+    if (!pptx_keep_urls) deck_urls_clear(), rich_clear();
     long n;
     int ok = 0;
     u8 *pr = zip_extract(z, zn, "ppt/presentation.xml", &n);
@@ -1292,6 +1391,11 @@ static void put_para(Buf *b, const SPara *p)
         buf_f(b, " marL=\"0\" indent=\"0\">%s<a:buNone/></a:pPr>", gap);
     const char *s = p->s;
     int len = strlen(s);
+    if (p->rich && p->rich <= nrich && rich[p->rich - 1].sig == para_sig(p)) {
+        buf_s(b, rich[p->rich - 1].xml);
+        buf_s(b, "</a:p>");
+        return;
+    }
     char attrs[160];
     snprintf(attrs, sizeof attrs, "lang=\"en-US\" sz=\"%d\"%s%s%s dirty=\"0\"", p->size2 * 50,
              p->flags & F_B ? " b=\"1\"" : "", p->flags & F_I ? " i=\"1\"" : "", p->flags & F_U ? " u=\"sng\"" : "");
