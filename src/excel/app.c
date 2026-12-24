@@ -6663,9 +6663,28 @@ static void draw_sheet_tabs(void)
     static float tab_x;
     int drop = -1;
     float drop_at = 0, menu_x = 0;
+    float most = W; /* the widest a tab may be, so that they all stay within reach */
+    int shown = 0;
+    float room = W - 40, all = 0; /* 40 for the + button */
+    for (int i = 0; i < B.n; i++)
+        if (!B.s[i]->hidden) all += gfx_text_w(0, 12, B.s[i]->name) + 22, shown++;
+    if (all > room && shown) most = room / shown;
     for (int i = 0; i < B.n; i++) {
         if (B.s[i]->hidden) continue;
-        float w = gfx_text_w(0, 12, B.s[i]->name) + 22;
+        char label[sizeof B.s[i]->name + 3];
+        snprintf(label, sizeof label, "%s", B.s[i]->name);
+        float w = gfx_text_w(0, 12, label) + 22;
+        const char *name = B.s[i]->name;
+        int tail = (int)strlen(name) - 3; /* the end is what tells "Sales 1" from "Sales 2" */
+        while (tail > 0 && (name[tail] & 0xC0) == 0x80)
+            tail--;
+        for (int n = tail; w > most && n > 1;) { /* cut from the middle, a whole character at a time */
+            do
+                n--;
+            while (n > 1 && (name[n] & 0xC0) == 0x80);
+            snprintf(label, sizeof label, "%.*s..%s", n, name, name + tail);
+            w = gfx_text_w(0, 12, label) + 22;
+        }
         if (tab_from >= 0 && ui.mx >= x && ui.mx < x + w) drop = i, drop_at = i > tab_from ? x + w - 1 : x - 2;
         if (i == tab_from) menu_x = x;
         int act = i == B.active, hv = ui_hover(x, y, w, TABS_H);
@@ -6674,7 +6693,7 @@ static void draw_sheet_tabs(void)
             gfx_rect(x, y + TABS_H - 3, w, 3, C_GREEN);
         } else if (hv)
             gfx_rect(x, y, w, TABS_H, RGB(220, 220, 220));
-        gfx_text(act ? FACE(0, 1, 0) : 0, 12, B.s[i]->name, x + 11, y + 14, act ? RGB(23, 85, 50) : C_TEXT);
+        gfx_text(act ? FACE(0, 1, 0) : 0, 12, label, x + 11, y + 14, act ? RGB(23, 85, 50) : C_TEXT);
         if (B.s[i]->tab) gfx_rect(x + 2, y + 17, w - 4, 3, ((B.s[i]->tab & 0xFFFFFF) << 8) | 255);
         if (hv && ui.click) {
             ui_consume();
