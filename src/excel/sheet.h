@@ -129,6 +129,13 @@ typedef struct {
     char url[512]; /* an address, or #Sheet!A1 for a place in the workbook */
 } Link;
 
+#define MAXSPARKS 128
+typedef struct {
+    s16 r, c;           /* the cell it is drawn in */
+    s16 r1, c1, r2, c2; /* the cells it charts, on the same sheet */
+    u8 type;            /* 0 a line, 1 columns */
+} Spark;
+
 typedef struct {
     char name[32];
     Cell *cells[MAXR][MAXC];
@@ -164,6 +171,8 @@ typedef struct {
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
+    Spark sparks[MAXSPARKS];
+    int nsparks;
     int nnotes;
     u32 tab; /* the tab's colour, 0xRRGGBB; 0 for none */
     PickList lists[MAXLISTS];
@@ -177,6 +186,17 @@ typedef struct {
 
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */
 } Sheet;
+
+const Spark *spark_at(const Sheet *sh, int r, int c);
+int spark_add(Sheet *sh, int r, int c, int r1, int c1, int r2, int c2, int type); /* replaces the cell's own */
+int spark_remove(Sheet *sh, int r1, int c1, int r2, int c2);                      /* how many went */
+/* the bars and lines of one, inside the given box; colour is 0xRRGGBB */
+typedef struct {
+    void (*line)(void *ud, float x1, float y1, float x2, float y2, u32 rgb);
+    void (*box)(void *ud, float x, float y, float w, float h, u32 rgb);
+    void *ud;
+} SparkPen;
+void spark_plot(Sheet *sh, const Spark *s, float x, float y, float w, float h, const SparkPen *pen);
 
 /* a range that formulas can call by a name */
 #define MAXNAMES 32

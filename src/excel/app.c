@@ -113,6 +113,8 @@ enum {
     CMD_FILLDOWN,
     CMD_FILLRIGHT,
     CMD_CHART,
+    CMD_SPARKMENU,
+    CMD_SPARK,
     CMD_PICMENU,
     CMD_CSVMENU,
     CMD_CSVFILE,
@@ -2159,6 +2161,8 @@ static void duplicate_sheet(void)
     to->nnotes = from->nnotes;
     memcpy(to->links, from->links, sizeof to->links);
     to->nlinks = from->nlinks;
+    memcpy(to->sparks, from->sparks, sizeof to->sparks);
+    to->nsparks = from->nsparks;
     memcpy(to->lists, from->lists, sizeof to->lists);
     to->nlists = from->nlists;
     to->maxr = from->maxr;
@@ -4950,6 +4954,36 @@ static void do_cmd(int cmd, int arg)
     found_note:
         break;
     }
+    case CMD_SPARKMENU:
+        ui_popup_open(px_, py_);
+        ui_popup_add("Line in the next cell", CMD_SPARK, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Columns in the next cell", CMD_SPARK, 1, 0xFFFFFFFF, 0);
+        ui_popup_add("Remove sparklines", CMD_SPARK, 2, 0xFFFFFFFF, 0);
+        break;
+    case CMD_SPARK: {
+        Sheet *sh = SH();
+        int r1 = rmin(), r2 = rmax(), c1 = cmin(), c2 = cmax(), made = 0;
+        if (arg == 2) {
+            ckpt();
+            if (!spark_remove(sh, r1, c1, r2, c2)) ui_toast("There are no sparklines in the selection.");
+            break;
+        }
+        if (r2 > sh->maxr) r2 = sh->maxr; /* whole columns or rows stop where the sheet does */
+        if (c2 > sh->maxc) c2 = sh->maxc;
+        if (r2 < r1 || c2 < c1 || (r1 == r2 && c1 == c2)) {
+            ui_toast("Select the numbers to chart, then choose a sparkline.");
+            break;
+        }
+        ckpt();
+        if (c1 == c2) { /* one column: its chart goes underneath */
+            if (r2 + 1 < MAXR) made = spark_add(sh, r2 + 1, c1, r1, c1, r2, c2, arg);
+        } else /* one for each row, to the right of it */
+            for (int r = r1; r <= r2 && c2 + 1 < MAXC; r++)
+                made += spark_add(sh, r, c2 + 1, r, c1, r, c2, arg);
+        sheet_extent(sh);
+        if (!made) ui_toast("There is no room for a sparkline there.");
+        break;
+    }
     case CMD_LINK: {
         const Link *q = link_at(ar, ac);
         if (q && q->url[0] == '#' && !arg) { /* a place in the workbook can be gone to */
@@ -5348,6 +5382,16 @@ static void ribbon_draw(void)
         }
         x += 52;
         ui_group_label(x0, x - x0, "Charts");
+        ui_vsep(x, y, 62);
+        x += 4;
+        x0 = x;
+        if (ui_btn(x, y, 56, 56, "Spark v", 0, 11, spark_at(SH(), ar, ac) != NULL, 1)) {
+            px_ = x;
+            py_ = y + 58;
+            do_cmd(CMD_SPARKMENU, 0);
+        }
+        x += 60;
+        ui_group_label(x0, x - x0, "Sparkline");
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
@@ -6144,6 +6188,19 @@ static void draw_trace(Sheet *sh)
         }
 }
 
+static void spark_line_on(void *ud, float x1, float y1, float x2, float y2, u32 rgb)
+{
+    (void)ud;
+    gfx_line(x1, y1, x2, y2, (rgb << 8) | 255);
+    gfx_line(x1, y1 + 1, x2, y2 + 1, (rgb << 8) | 255);
+}
+
+static void spark_box_on(void *ud, float x, float y, float w, float h, u32 rgb)
+{
+    (void)ud;
+    gfx_rect(x, y, w, h, (rgb << 8) | 255);
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -6179,6 +6236,17 @@ static void draw_grid(void)
             x += w;
         }
         y += h;
+    }
+    y = gy0;
+    for (int r = first_row(); sh->nsparks && r <= lastr; r = next_row(r)) {
+        x = gx0;
+        for (int c = first_col(); c <= lastc; c = next_col(c)) {
+            static const SparkPen pen = {spark_line_on, spark_box_on, NULL};
+            const Spark *s = spark_at(sh, r, c);
+            if (s) spark_plot(sh, s, x, y, cw(c), rh(r), &pen);
+            x += cw(c);
+        }
+        y += rh(r);
     }
     /* conditional colouring */
     for (int i = 0; i < sh->nrule; i++) {

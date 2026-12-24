@@ -234,6 +234,10 @@ void sheet_extent(Sheet *sh)
                 if (r > sh->maxr) sh->maxr = r;
                 if (c > sh->maxc) sh->maxc = c;
             }
+    for (int i = 0; i < sh->nsparks; i++) { /* a drawing in a cell is part of the sheet too */
+        if (sh->sparks[i].r > sh->maxr) sh->maxr = sh->sparks[i].r;
+        if (sh->sparks[i].c > sh->maxc) sh->maxc = sh->sparks[i].c;
+    }
 }
 
 void sheet_clear_cell(Sheet *sh, int r, int c)
@@ -4320,6 +4324,15 @@ static void shift_extras(Sheet *sh, int is_row, int at, int by)
     }
     sh->nlinks = k;
     k = 0;
+    for (int i = 0; i < sh->nsparks; i++) {
+        Spark m = sh->sparks[i];
+        s16 *v = is_row ? &m.r : &m.c;
+        if (by < 0 && *v == at) continue;
+        if (*v >= at) *v += by;
+        if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by)) sh->sparks[k++] = m;
+    }
+    sh->nsparks = k;
+    k = 0;
     for (int i = 0; i < sh->nlists; i++) {
         PickList m = sh->lists[i];
         if (shift_span(is_row ? &m.r1 : &m.c1, is_row ? &m.r2 : &m.c2, at, by)) sh->lists[k++] = m;
@@ -4547,6 +4560,31 @@ void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r
             to->links[to->nlinks++] = n;
     }
     from->nlinks = k;
+    k = 0;
+    for (int i = 0; i < to->nsparks; i++) { /* what the block lands on goes */
+        Spark n = to->sparks[i];
+        int leaving = from == to && in_block(&m, n.r, n.c);
+        if (!leaving && n.r >= to_r && n.r < to_r + h && n.c >= to_c && n.c < to_c + w) continue;
+        to->sparks[k++] = n;
+    }
+    to->nsparks = k;
+    k = 0;
+    for (int i = 0; i < from->nsparks; i++) {
+        Spark n = from->sparks[i];
+        int cell = in_block(&m, n.r, n.c), data = in_block(&m, n.r1, n.c1) && in_block(&m, n.r2, n.c2);
+        if (data) {
+            int a = n.r1, b = n.c1, c = n.r2, d = n.c2;
+            move_rect(&m, &n.r1, &n.c1, &n.r2, &n.c2);
+            if (from != to && !cell) n.r1 = a, n.c1 = b, n.r2 = c, n.c2 = d; /* it stays with its sheet */
+        }
+        if (cell) n.r += m.dr, n.c += m.dc;
+        if (cell && from != to) {
+            if (data && to->nsparks < MAXSPARKS) to->sparks[to->nsparks++] = n;
+            continue;
+        }
+        from->sparks[k++] = n;
+    }
+    from->nsparks = k;
     CARRY(merges, nmerge, MAXMERGE, Merge);
     CARRY(rules, nrule, MAXRULES, Rule);
     CARRY(lists, nlists, MAXLISTS, PickList);
@@ -4790,6 +4828,16 @@ int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int d
         sh->links[k++] = q;
     }
     sh->nlinks = k;
+    k = 0;
+    for (int i = 0; i < sh->nsparks; i++) {
+        Spark q = sh->sparks[i];
+        int a = q.r, b = q.c, c = q.r, d = q.c, e = q.r1, f = q.c1, g = q.r2, h = q.c2;
+        if (shift_rect(&x, &a, &b, &c, &d)) continue;
+        q.r = a, q.c = b;
+        if (!shift_rect(&x, &e, &f, &g, &h)) q.r1 = e, q.c1 = f, q.r2 = g, q.c2 = h;
+        sh->sparks[k++] = q;
+    }
+    sh->nsparks = k;
     SHIFT_LIST(merges, nmerge);
     SHIFT_LIST(parea, nparea);
     SHIFT_LIST(afilter, nafilter);
@@ -4886,6 +4934,12 @@ void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
             Link *q = &sh->links[i];
             if (q->r >= r1 && q->r <= r2 && q->c >= c1 && q->c <= c2) q->r = r1 + to[q->r - r1];
         }
+        for (int i = 0; i < sh->nsparks; i++) {
+            Spark *q = &sh->sparks[i];
+            if (q->r >= r1 && q->r <= r2 && q->c >= c1 && q->c <= c2) q->r = r1 + to[q->r - r1];
+            if (q->r1 == q->r2 && q->r1 >= r1 && q->r1 <= r2 && q->c1 >= c1 && q->c2 <= c2)
+                q->r1 = q->r2 = r1 + to[q->r1 - r1]; /* one row of data goes with its row */
+        }
         free(to);
     }
     free(rows);
@@ -4927,6 +4981,8 @@ typedef struct {
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
+    Spark sparks[MAXSPARKS];
+    int nsparks;
     int nnotes;
     u32 tab;
     PickList lists[MAXLISTS];
@@ -4993,6 +5049,8 @@ BookSnap *book_snap(void)
         d->nnotes = sh->nnotes;
         memcpy(d->links, sh->links, sizeof d->links);
         d->nlinks = sh->nlinks;
+        memcpy(d->sparks, sh->sparks, sizeof d->sparks);
+        d->nsparks = sh->nsparks;
         d->tab = sh->tab;
         memcpy(d->lists, sh->lists, sizeof d->lists);
         d->nlists = sh->nlists;
@@ -5068,6 +5126,8 @@ void book_snap_restore(BookSnap *b)
         sh->nnotes = d->nnotes;
         memcpy(sh->links, d->links, sizeof sh->links);
         sh->nlinks = d->nlinks;
+        memcpy(sh->sparks, d->sparks, sizeof sh->sparks);
+        sh->nsparks = d->nsparks;
         sh->tab = d->tab;
         memcpy(sh->lists, d->lists, sizeof sh->lists);
         sh->nlists = d->nlists;
@@ -5365,4 +5425,87 @@ void rule_done(RuleSeen *seen)
 {
     free(seen->keys);
     seen->keys = NULL;
+}
+
+/* ------------------------------------------------------------- sparklines */
+const Spark *spark_at(const Sheet *sh, int r, int c)
+{
+    for (int i = 0; i < sh->nsparks; i++)
+        if (sh->sparks[i].r == r && sh->sparks[i].c == c) return &sh->sparks[i];
+    return NULL;
+}
+
+int spark_add(Sheet *sh, int r, int c, int r1, int c1, int r2, int c2, int type)
+{
+    Spark *s = (Spark *)spark_at(sh, r, c);
+    if (!s) {
+        if (sh->nsparks >= MAXSPARKS) return 0;
+        s = &sh->sparks[sh->nsparks++];
+    }
+    *s = (Spark){r, c, r1, c1, r2, c2, type};
+    book_touch();
+    return 1;
+}
+
+int spark_remove(Sheet *sh, int r1, int c1, int r2, int c2)
+{
+    int k = 0, gone;
+    for (int i = 0; i < sh->nsparks; i++) {
+        Spark s = sh->sparks[i];
+        if (s.r >= r1 && s.r <= r2 && s.c >= c1 && s.c <= c2) continue;
+        sh->sparks[k++] = s;
+    }
+    gone = sh->nsparks - k;
+    sh->nsparks = k;
+    if (gone) book_touch();
+    return gone;
+}
+
+void spark_plot(Sheet *sh, const Spark *s, float x, float y, float w, float h, const SparkPen *pen)
+{
+    enum { MOST = 256 };
+    double v[MOST], lo = 0, hi = 0;
+    u8 has[MOST];
+    int n = 0, any = 0;
+    for (int r = s->r1; r <= s->r2 && r < MAXR && n < MOST; r++)
+        for (int c = s->c1; c <= s->c2 && c < MAXC && n < MOST; c++, n++) {
+            Val a = cell_value(sh, r, c);
+            has[n] = sh->cells[r][c] && a.t == V_NUM && isfinite(a.n);
+            v[n] = has[n] ? a.n : 0;
+            if (!has[n]) continue;
+            if (!any || v[n] < lo) lo = v[n];
+            if (!any || v[n] > hi) hi = v[n];
+            any = 1;
+        }
+    if (!any || w < 6 || h < 6) return;
+    x += 2, y += 2, w -= 4, h -= 4;
+    if (s->type) { /* columns stand on zero, or hang from it */
+        if (lo > 0) lo = 0;
+        if (hi < 0) hi = 0;
+        double span = hi - lo > 0 ? hi - lo : 1;
+        float step = w / n, zero = y + (float)(hi / span) * h;
+        for (int i = 0; i < n; i++) {
+            if (!has[i]) continue;
+            float tall = (float)(fabs(v[i]) / span) * h;
+            if (tall < 1 && v[i]) tall = 1;
+            pen->box(pen->ud, x + i * step, v[i] >= 0 ? zero - tall : zero, step > 2 ? step - 1 : step, tall,
+                     v[i] < 0 ? 0xC00000 : 0x376092);
+        }
+        return;
+    }
+    float px = 0, py = 0;
+    int joined = 0;
+    for (int i = 0; i < n; i++) {
+        if (!has[i]) { /* a gap in the numbers is a gap in the line */
+            joined = 0;
+            continue;
+        }
+        float nx = x + (n > 1 ? w * i / (n - 1) : w / 2);
+        float ny = hi > lo ? y + h - (float)((v[i] - lo) / (hi - lo)) * h : y + h / 2;
+        if (joined)
+            pen->line(pen->ud, px, py, nx, ny, 0x376092);
+        else
+            pen->box(pen->ud, nx - 0.5f, ny - 0.5f, 1, 1, 0x376092);
+        px = nx, py = ny, joined = 1;
+    }
 }

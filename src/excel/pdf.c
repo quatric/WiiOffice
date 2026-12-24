@@ -241,6 +241,16 @@ static void grid_box(PdfOut *o, const Sheet *sh, float x, float y, float w, floa
 
 /* The cell at r,c, placed at x,y, among rows r0..r1 and columns c0..c1 of the page. A merged block
  * is drawn once, from its own first cell at its full size, cut to the part that falls here. */
+static void spark_line_pdf(void *ud, float x1, float y1, float x2, float y2, u32 rgb)
+{
+    pdfw_line(ud, x1, y1, x2, y2, (rgb << 8) | 255);
+}
+
+static void spark_box_pdf(void *ud, float x, float y, float w, float h, u32 rgb)
+{
+    pdfw_box(ud, x, y, w, h, rgb);
+}
+
 static void put_cell(PdfOut *o, Sheet *sh, int r, int c, float x, float y, int r0, int r1, int c0, int c1)
 {
     const Merge *m = NULL;
@@ -251,6 +261,11 @@ static void put_cell(PdfOut *o, Sheet *sh, int r, int c, float x, float y, int r
     if (!m) {
         grid_box(o, sh, x, y, col_pt(sh, c), row_pt(sh, r));
         cell_out(o, sh, r, c, x, y, col_pt(sh, c), row_pt(sh, r));
+        const Spark *s = spark_at(sh, r, c);
+        if (s) {
+            SparkPen pen = {spark_line_pdf, spark_box_pdf, o};
+            spark_plot(sh, s, x, y, col_pt(sh, c), row_pt(sh, r), &pen);
+        }
         return;
     }
     for (int k = m->r1 > r0 ? m->r1 : r0; k < r; k++)

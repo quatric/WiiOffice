@@ -561,10 +561,13 @@ typedef struct {
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
     int in_band;    /* 1 reading the page header, 2 the footer */
-    int in_filter;  /* inside autoFilter; 2 once its choices proved too long to keep */
-    int in_breaks;  /* 1 reading the row page breaks, 2 the column ones */
-    int in_list;    /* the choices of a drop-down list */
-    int limits;     /* the validation being read holds numbers between two */
+    int spark;      /* inside a group of sparklines: 1 lines, 2 columns */
+    int spark_text; /* collecting one's range or its cell */
+    int spark_from[4];
+    int in_filter; /* inside autoFilter; 2 once its choices proved too long to keep */
+    int in_breaks; /* 1 reading the row page breaks, 2 the column ones */
+    int in_list;   /* the choices of a drop-down list */
+    int limits;    /* the validation being read holds numbers between two */
     PickList list;
     Buf cf;
     SS *ss;
@@ -611,10 +614,65 @@ static void filter_keep(SX *x, Buf *v)
     free(v->b);
 }
 
+/* "C4" for row 3, column 2 */
+static void spark_ref(char *out, int r, int c)
+{
+    int n = 0;
+    if (c >= 26) out[n++] = 'A' + c / 26 - 1;
+    out[n++] = 'A' + c % 26;
+    snprintf(out + n, 8, "%d", r + 1);
+}
+
+/* the cell at the start of s, past any $; returns what follows, or NULL */
+static const char *spark_cell(const char *s, int *r, int *c)
+{
+    long col = 0, row = 0;
+    if (*s == '$') s++;
+    while (isalpha((u8)*s) && col <= MAXC)
+        col = col * 26 + (toupper((u8)*s++) - 'A' + 1);
+    if (*s == '$') s++;
+    while (isdigit((u8)*s) && row <= MAXR)
+        row = row * 10 + (*s++ - '0');
+    if (col < 1 || col > MAXC || row < 1 || row > MAXR) return NULL;
+    *c = col - 1, *r = row - 1;
+    return s;
+}
+
+/* a range on this sheet, as "'Sheet1'!A1:C1"; other sheets are not charted here */
+static int spark_range(const Sheet *sh, const char *s, int out[4])
+{
+    const char *bang = strrchr(s, '!');
+    if (bang) {
+        char name[128];
+        int n = 0, quoted = *s == '\'';
+        for (const char *p = s + quoted; p < bang - quoted && n < 127; p++) {
+            name[n++] = *p;
+            if (quoted && *p == '\'' && p[1] == '\'') p++;
+        }
+        name[n] = 0;
+        if (strcasecmp(name, sh->name)) return 0;
+        s = bang + 1;
+    }
+    if (!(s = spark_cell(s, &out[0], &out[1]))) return 0;
+    out[2] = out[0], out[3] = out[1];
+    if (*s == ':' && !(s = spark_cell(s + 1, &out[2], &out[3]))) return 0;
+    return out[2] >= out[0] && out[3] >= out[1];
+}
+
 static void sx_start(void *ud, const char *el, const char **a)
 {
     SX *x = ud;
     const char *l = local(el), *v;
+    if (!strcmp(l, "sparklineGroup")) {
+        const char *t = attr(a, "type");
+        x->spark = t && strcmp(t, "line") ? 2 : 1;
+        return;
+    }
+    if (x->spark) { /* its "f" is a range, not a cell's formula */
+        if (!strcmp(l, "sparkline")) x->spark_from[2] = -1;
+        if (!strcmp(l, "f") || !strcmp(l, "sqref")) x->spark_text = 1, x->cf.n = 0;
+        return;
+    }
     if (!strcmp(l, "dataValidation")) {
         const char *t = attr(a, "type"), *ref = attr(a, "sqref");
         char one[16], two[16];
@@ -897,6 +955,21 @@ static void sx_end(void *ud, const char *el)
 {
     SX *x = ud;
     const char *l = local(el);
+    if (x->spark) {
+        if (!strcmp(l, "sparklineGroup")) x->spark = 0;
+        if (x->spark_text && (!strcmp(l, "f") || !strcmp(l, "sqref"))) {
+            char ref[200];
+            snprintf(ref, sizeof ref, "%.*s", (int)x->cf.n, x->cf.b ? (char *)x->cf.b : "");
+            int at[4];
+            x->spark_text = 0;
+            if (*l == 'f') {
+                if (!spark_range(x->sh, ref, x->spark_from)) x->spark_from[2] = -1;
+            } else if (x->spark_from[2] >= 0 && spark_range(x->sh, ref, at))
+                spark_add(x->sh, at[0], at[1], x->spark_from[0], x->spark_from[1], x->spark_from[2], x->spark_from[3],
+                          x->spark == 2);
+        }
+        return;
+    }
     if (!strcmp(l, "v"))
         x->in_v = 0;
     else if (x->limits && (!strcmp(l, "formula1") || !strcmp(l, "formula2")) && x->in_list) {
@@ -1016,7 +1089,7 @@ static void sx_end(void *ud, const char *el)
 static void sx_chars(void *ud, const char *t, int n)
 {
     SX *x = ud;
-    if (x->in_formula || x->in_list || x->in_band)
+    if (x->in_formula || x->in_list || x->in_band || x->spark_text)
         buf_put(&x->cf, t, n);
     else if (x->in_v)
         buf_put(&x->v, t, n);
@@ -2468,6 +2541,33 @@ int xlsx_save(const char *path)
             buf_s(&sx, "<drawing r:id=\"rId1\"/>");
         }
         if (sh->nnotes) buf_s(&sx, "<legacyDrawing r:id=\"rId3\"/>");
+        if (sh->nsparks) { /* Excel keeps these in an extension at the end of the sheet */
+            buf_s(&sx, "<extLst><ext uri=\"{05C60535-1F16-4fd2-B633-F4F36F0B64E0}\""
+                       " xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\">"
+                       "<x14:sparklineGroups xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">");
+            for (int type = 0; type < 2; type++) {
+                int any = 0;
+                for (int i = 0; i < sh->nsparks; i++) {
+                    const Spark *k = &sh->sparks[i];
+                    if (k->type != type) continue;
+                    if (!any++)
+                        buf_f(&sx,
+                              "<x14:sparklineGroup%s displayEmptyCellsAs=\"gap\"><x14:colorSeries rgb=\"FF376092\"/>"
+                              "<x14:colorNegative rgb=\"FFC00000\"/><x14:sparklines>",
+                              type ? " type=\"column\" negative=\"1\"" : "");
+                    buf_s(&sx, "<x14:sparkline><xm:f>'");
+                    for (const char *p = sh->name; *p; p++) {
+                        buf_esc(&sx, p, 1);
+                        if (*p == '\'') buf_esc(&sx, p, 1); /* a quote in a sheet's name is doubled */
+                    }
+                    char a1[16], a2[16], at[16];
+                    spark_ref(a1, k->r1, k->c1), spark_ref(a2, k->r2, k->c2), spark_ref(at, k->r, k->c);
+                    buf_f(&sx, "'!%s:%s</xm:f><xm:sqref>%s</xm:sqref></x14:sparkline>", a1, a2, at);
+                }
+                if (any) buf_s(&sx, "</x14:sparklines></x14:sparklineGroup>");
+            }
+            buf_s(&sx, "</x14:sparklineGroups></ext></extLst>");
+        }
         buf_s(&sx, "</worksheet>");
         ok = !sx.bad && sx.b && zipw_add(&zw, sheet_xml_name(si, nm), sx.b, sx.n);
         free(sx.b);
