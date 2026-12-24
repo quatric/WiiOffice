@@ -2388,6 +2388,8 @@ void ed_set_page(float w, float h)
 static u32 *clip_t[64];
 static u16 *clip_f[64];
 static int clip_len[64];
+static Para clip_looks[64]; /* each paragraph's formatting; only the fields about its looks are meant */
+static u8 clip_whole[64];   /* it was copied from its start */
 static int clip_n;
 /* the notes and addresses the copied text refers to, so that it can be pasted into another document */
 static int clip_from;
@@ -2460,6 +2462,8 @@ void ed_copy(void)
         Para *p = &D.p[pi];
         int s = pi == a.p ? a.i : 0, e = pi == b.p ? b.i : p->len;
         clip_len[clip_n] = e - s;
+        clip_looks[clip_n] = *p;
+        clip_whole[clip_n] = s == 0;
         clip_t[clip_n] = malloc((e - s) * 4 + 4);
         clip_f[clip_n] = malloc((e - s) * 2 + 2);
         if (!clip_t[clip_n] || !clip_f[clip_n]) {
@@ -2484,11 +2488,30 @@ void ed_cut(void)
     ed_delete_sel();
 }
 
+/* the paragraph at pi takes the formatting that copied paragraph k had */
+static void paste_looks(int pi, int k)
+{
+    Para *d = &D.p[pi];
+    const Para *s = &clip_looks[k];
+    if (d->tbl || s->tbl) return;
+    para_copy_props(d, s);
+    d->hr = s->hr;
+    d->shade = s->shade;
+    d->drop = s->drop;
+    if (s->pic && !d->len && clip_from == doc_generation) {
+        d->pic = s->pic, d->pw = s->pw, d->ph = s->ph;
+        memcpy(d->crop, s->crop, sizeof d->crop);
+    }
+    d->dirty = 1;
+}
+
 static void paste(int plain)
 {
     if (!clip_n) return;
     clip_bring();
     ed_delete_sel();
+    int at_start = !caret.i;
+    u8 drop = D.p[caret.p].drop; /* stays with the words it was put in front of */
     for (int k = 0; k < clip_n; k++) {
         int cell = D.p[caret.p].tbl;
         if (k > 0) {
@@ -2496,6 +2519,7 @@ static void paste(int plain)
                 if (raw_insert(caret, '\n', fmt_intern(curfmt))) caret.i++;
             } else {
                 if (!raw_split(caret)) break;
+                if (!plain && clip_whole[k - 1] && (k > 1 || at_start)) paste_looks(caret.p, k - 1);
                 caret.p++;
                 caret.i = 0;
             }
@@ -2506,6 +2530,7 @@ static void paste(int plain)
             caret.i++;
         }
     }
+    if (at_start && clip_n > 1 && !D.p[caret.p].tbl) D.p[caret.p].drop = drop, D.p[caret.p].dirty = 1;
     anchor = caret;
 }
 
@@ -2530,6 +2555,8 @@ int ed_move_sel(Pos to)
     memcpy(t, clip_t, sizeof t);
     memcpy(f, clip_f, sizeof f);
     memcpy(len, clip_len, sizeof len);
+    Para looks = clip_looks[0];
+    u8 whole = clip_whole[0];
     clip_n = 0;
     ed_copy();
     int moved = clip_n == 1;
@@ -2568,6 +2595,8 @@ int ed_move_sel(Pos to)
     memcpy(clip_t, t, sizeof t);
     memcpy(clip_f, f, sizeof f);
     memcpy(clip_len, len, sizeof len);
+    clip_looks[0] = looks;
+    clip_whole[0] = whole;
     clip_n = n;
     return moved;
 }
