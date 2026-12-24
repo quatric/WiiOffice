@@ -1567,14 +1567,24 @@ int ed_changes_resolve(int accept, int all)
     for (int k = b.p; k >= a.p; k--) {
         Para *p = &D.p[k];
         int from = k == a.p ? a.i : 0, to = k == b.p ? b.i : p->len;
+        int went = 0;
         for (int i = (to > p->len ? p->len : to) - 1; i >= from; i--) {
             u16 rev = mark_of((Pos){k, i});
             if (!rev) continue;
             n++;
             if (accept ? rev >> 8 : rev & 255)
-                drop_letter(p, i);
+                drop_letter(p, i), went++;
             else
                 set_rev(p, i, 0);
+        }
+        if (p->tbl && went && D.n > 1) { /* a row that was nothing but the change goes with it */
+            int left = 0;
+            while (left < p->len && p->t[left] == '\t')
+                left++;
+            if (left == p->len) {
+                doc_del_para(k);
+                continue;
+            }
         }
         if (k <= upto && p->prev) {
             n++;
@@ -4191,4 +4201,178 @@ int ed_mail_merge(const char *csv)
     doc_modified = 1;
     doc_layout();
     return made;
+}
+
+/* ---------------------------------------------------------------- comparing two versions */
+#define CMP_WORDS 800
+#define CMP_PARAS 1500
+
+/* a word with the spaces after it: where the next one starts */
+static int word_end(const Para *p, int i)
+{
+    while (i < p->len && p->t[i] != ' ')
+        i++;
+    while (i < p->len && p->t[i] == ' ')
+        i++;
+    return i;
+}
+
+static int word_same(const Para *a, int i, const Para *b, int j)
+{
+    int n = word_end(a, i) - i;
+    return n == word_end(b, j) - j && !memcmp(a->t + i, b->t + j, n * sizeof *a->t);
+}
+
+static int para_same(const Para *a, const Para *b)
+{
+    return a->len == b->len && a->tbl == b->tbl && !a->pic == !b->pic &&
+           (!a->len || !memcmp(a->t, b->t, a->len * sizeof *a->t));
+}
+
+/* the longest common run of choices: len[i * (m + 1) + j] is what is shared from i and j on */
+static u16 *common(int n, int m, int (*same)(int, int))
+{
+    u16 *len = calloc((size_t)(n + 1) * (m + 1), sizeof *len);
+    for (int i = n - 1; len && i >= 0; i--)
+        for (int j = m - 1; j >= 0; j--) {
+            u16 *at = &len[i * (m + 1) + j];
+            u16 down = len[(i + 1) * (m + 1) + j], over = len[i * (m + 1) + j + 1];
+            *at = same(i, j) ? len[(i + 1) * (m + 1) + j + 1] + 1 : down > over ? down : over;
+        }
+    return len;
+}
+
+static const Para *cmp_a, *cmp_b;
+static int cmp_at[CMP_WORDS], cmp_bt[CMP_WORDS], cmp_first;
+static int same_word(int i, int j)
+{
+    return word_same(cmp_a, cmp_at[i], cmp_b, cmp_bt[j]);
+}
+static int same_para(int i, int j)
+{
+    return para_same(&D.p[i], &D.p[cmp_first + j]);
+}
+
+static int words_of(const Para *p, int *at)
+{
+    int n = 0;
+    for (int i = 0; i < p->len; i = word_end(p, i)) {
+        if (n == CMP_WORDS) return -1;
+        at[n++] = i;
+    }
+    return n;
+}
+
+/* makes one paragraph of an old and a new one, word by word. 0 if they have too little to do with each other */
+static int blend(Para *a, const Para *b, u16 ins, u16 del)
+{
+    if (a->tbl || b->tbl || a->pic || b->pic || !a->len || !b->len) return 0;
+    int n = words_of(a, cmp_at), m = words_of(b, cmp_bt);
+    if (n < 0 || m < 0) return 0;
+    cmp_a = a, cmp_b = b;
+    u16 *len = common(n, m, same_word);
+    if (!len) return 0;
+    if (len[0] * 5 < (n + m)) { /* under two words in five shared */
+        free(len);
+        return 0;
+    }
+    int size = a->len + b->len, k = 0;
+    u32 *t = malloc(size * sizeof *t);
+    u16 *f = malloc(size * sizeof *f);
+    if (!t || !f) {
+        free(len), free(t), free(f);
+        return 0;
+    }
+    for (int i = 0, j = 0; i < n || j < m;) {
+        const Para *from;
+        int s, mark = 0;
+        if (i < n && j < m && same_word(i, j))
+            from = a, s = cmp_at[i++], j++;
+        else if (i < n && (j >= m || len[(i + 1) * (m + 1) + j] >= len[i * (m + 1) + j + 1]))
+            from = a, s = cmp_at[i++], mark = del << 8;
+        else
+            from = b, s = cmp_bt[j++], mark = ins;
+        for (int e = word_end(from, s); s < e; s++, k++) {
+            Fmt look = fmt_of(from->f[s]);
+            look.rev = (u16)mark;
+            t[k] = from->t[s], f[k] = fmt_intern(look);
+        }
+    }
+    free(len);
+    if (para_reserve(a, k + 1)) {
+        memcpy(a->t, t, k * sizeof *t);
+        memcpy(a->f, f, k * sizeof *f);
+        a->len = k;
+        a->dirty = 1;
+    }
+    free(t), free(f);
+    return 1;
+}
+
+static void mark_whole(Para *p, u16 mark)
+{
+    for (int i = 0; i < p->len; i++)
+        if (!(p->tbl && p->t[i] == '\t')) set_rev(p, i, mark);
+    if (!p->tbl) p->prev = mark;
+    p->dirty = 1;
+}
+
+int ed_compare(int first)
+{
+    while (D.n > first && !D.p[D.n - 1].len && !D.p[D.n - 1].pic) /* what reading it in leaves at the end */
+        doc_del_para(D.n - 1);
+    int tail = 0; /* empty lines the first version ends with: not compared, and kept at the end */
+    while (tail < first - 1 && !D.p[first - 1 - tail].len && !D.p[first - 1 - tail].pic)
+        tail++;
+    int n = first - tail, m = D.n - first;
+    if (n < 1 || n > CMP_PARAS || m > CMP_PARAS) return -1;
+    cmp_first = first;
+    u16 *len = common(n, m, same_para);
+    Para *out = malloc((size_t)(n + tail + m) * sizeof *out);
+    if (!len || !out) {
+        free(len), free(out);
+        return -1;
+    }
+    int was = doc_tracking;
+    doc_tracking = 1;
+    u16 ins = cur_mark() & 255, del = ins;
+    doc_tracking = was;
+    int k = 0, changes = 0;
+    for (int i = 0, j = 0; i < n || j < m;) {
+        if (i < n && j < m && same_para(i, j)) {
+            out[k++] = D.p[i++];
+            para_free(&D.p[first + j++]);
+            continue;
+        }
+        /* the run of lines on either side up to the next one they share */
+        int i1 = i, j1 = j;
+        while ((i1 < n || j1 < m) && !(i1 < n && j1 < m && same_para(i1, j1))) {
+            if (i1 < n && (j1 >= m || len[(i1 + 1) * (m + 1) + j1] >= len[i1 * (m + 1) + j1 + 1]))
+                i1++;
+            else
+                j1++;
+        }
+        while (i < i1 || j < j1) {
+            changes++;
+            if (i < i1 && j < j1 && blend(&D.p[i], &D.p[first + j], ins, del)) {
+                out[k++] = D.p[i++];
+                para_free(&D.p[first + j++]);
+            } else if (i < i1) {
+                mark_whole(&D.p[i], (u16)(del << 8));
+                out[k++] = D.p[i++];
+            } else {
+                mark_whole(&D.p[first + j], ins);
+                out[k++] = D.p[first + j++];
+            }
+        }
+    }
+    for (int i = n; i < first; i++)
+        out[k++] = D.p[i];
+    memcpy(D.p, out, k * sizeof *out);
+    D.n = k;
+    free(out), free(len);
+    caret.p = caret.i = 0;
+    anchor = caret;
+    doc_modified = 1;
+    return changes;
 }

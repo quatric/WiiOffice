@@ -217,7 +217,10 @@ extern int doc_nrevs, doc_tracking; /* doc_tracking: what is typed and deleted f
 extern u16 ed_rev;                  /* the mark newly typed letters get */
 u16 doc_rev_keep(const char *who, const char *when);
 int ed_changes_resolve(int accept, int all); /* all, or the selection or the change at the caret; how many letters */
-int ed_change_next(void);                    /* selects the next marked change after the caret */
+/* paragraphs from first on are a later version of those before it: folds them in as tracked changes. Returns
+ * how many lines differ, or -1 if there are too many to compare */
+int ed_compare(int first);
+int ed_change_next(void); /* selects the next marked change after the caret */
 void ed_insert_cp(u32 cp);
 void ed_insert_utf8(const char *s);
 void ed_newline(void);

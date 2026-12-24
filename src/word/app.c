@@ -98,6 +98,8 @@ enum {
     CMD_REJECT,
     CMD_ACCEPTALL,
     CMD_REJECTALL,
+    CMD_COMPARE,
+    CMD_COMPAREWITH,
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
     CMD_CHECKBOX,
@@ -1564,14 +1566,16 @@ static void do_cmd(int cmd, int arg)
         ck(0);
         ed_pagebreak();
         break;
+    case CMD_COMPARE:
     case CMD_TXTMENU: {
+        int versions = cmd == CMD_COMPARE; /* only documents, and picking one compares with it */
         DIR *d = opendir(DOC_DIR);
         int n = 0;
         struct dirent *e;
         while (d && n < 100 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
             if (e->d_name[0] != '.' && dot &&
-                (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".docx") || !strcasecmp(dot, ".csv")))
+                (!strcasecmp(dot, ".docx") || (!versions && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".csv")))))
                 snprintf(text_list[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
@@ -1582,9 +1586,37 @@ static void do_cmd(int cmd, int arg)
             static char label[100][80];
             snprintf(label[i], sizeof label[i], "%s%s", !strcasecmp(ext_of(text_list[i]), ".csv") ? "Mail merge: " : "",
                      text_list[i]);
-            popup_add(label[i], CMD_TXTFILE, i, 0xFFFFFFFF, 0);
+            popup_add(label[i], versions ? CMD_COMPAREWITH : CMD_TXTFILE, i, 0xFFFFFFFF, 0);
         }
-        if (!n) set_toast("Put .txt, .docx or .csv files in the /WiiWord folder.");
+        if (!n)
+            set_toast(versions ? "Put the other version in the /WiiWord folder."
+                               : "Put .txt, .docx or .csv files in the /WiiWord folder.");
+        break;
+    }
+    case CMD_COMPAREWITH: { /* the file picked is the later version of what is open */
+        char p[300];
+        static char said[80];
+        if (arg < 0 || arg >= 100) break;
+        snprintf(p, sizeof p, DOC_DIR "/%s", text_list[arg]);
+        ck(0);
+        int tracking = doc_tracking;
+        doc_tracking = 0;
+        caret.p = D.n - 1, caret.i = D.p[D.n - 1].len, anchor = caret;
+        if (D.p[caret.p].tbl) doc_ins_para(D.n), caret.p = D.n - 1, caret.i = 0, anchor = caret;
+        ed_newline();
+        int first = caret.p;
+        int found = docx_insert(p) ? ed_compare(first) : -1;
+        if (found < 0) {
+            undo();
+            set_toast("That could not be compared: unreadable, or too long.");
+        } else {
+            snprintf(said, sizeof said, found ? "%d places differ. Review shows them as changes." : "No differences.",
+                     found);
+            set_toast(said);
+        }
+        doc_tracking = tracking;
+        doc_layout();
+        want_scroll = 1;
         break;
     }
     case CMD_TXTFILE: { /* the file's words, typed in at the caret */
@@ -2362,7 +2394,12 @@ static void ribbon_draw(void)
         if (btn(x + 88, y, 70, 18, "Next", 0, 11, 0, 1)) do_cmd(CMD_NEXTCHANGE, 0);
         if (btn(x + 88, y + 19, 70, 18, "Accept All", 0, 10, 0, 1)) do_cmd(CMD_ACCEPTALL, 0);
         if (btn(x + 88, y + 38, 70, 18, "Reject All", 0, 10, 0, 1)) do_cmd(CMD_REJECTALL, 0);
-        x += 162;
+        if (btn(x + 160, y, 74, 18, "Compare v", 0, 10, 0, 1)) {
+            do_cmd(CMD_COMPARE, 0);
+            px_ = x + 160;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+        x += 238;
         group_label(x0, x - x0, "Changes");
         vsep(x, y, 62);
         x += 6;
