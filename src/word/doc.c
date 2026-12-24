@@ -1296,7 +1296,8 @@ static int raw_split(Pos at)
     b->note = !a->len && rest ? a->note : 0;
     if (b->note) a->note = 0;
     b->mark = !a->len && rest ? a->mark : 0; /* a bookmark goes with the text it is on */
-    b->sect = a->sect, a->sect = 0;          /* and a section ends where its last line does */
+    b->box = a->box;
+    b->sect = a->sect, a->sect = 0; /* and a section ends where its last line does */
     if (b->mark) a->mark = 0;
     doc_modified = 1;
     return 1;
@@ -1314,6 +1315,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
         a->shade = b->shade;
         a->drop = b->drop;
         a->heads = 0;
+        a->box = b->box;
     }
     memcpy(a->t + a->len, b->t, b->len * 4);
     memcpy(a->f + a->len, b->f, b->len * 2);
@@ -1392,6 +1394,7 @@ static int raw_delete_range(Pos a, Pos b)
         pa->note = pb->note;
         pa->mark = pb->mark;
         pa->sect = pb->sect;
+        pa->box = pb->box;
         pa->heads = 0;
     }
     pa->len = a.i;

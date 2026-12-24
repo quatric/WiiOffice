@@ -365,6 +365,12 @@ typedef struct {
     Buf sect; /* and a section break within the text */
     Buf sdt;  /* what a fill-in box within a line says about itself */
     int sdt_depth, sdt_ready, sdt_on, in_line;
+    struct {
+        int from, to;
+        u16 box;
+    } boxed[256]; /* put on the paragraphs once all is read: a new line takes the box of the one before */
+    int nboxed;
+    int box, box_nest, box_from; /* the content box round the paragraphs being read, and where they start */
     int sect_depth, sect_done;
     struct {
         int para;
@@ -838,6 +844,19 @@ static u16 sect_keep(const char *xml)
         if (!strcmp(sects[i], xml)) return i + 1;
     if (nsects >= MAXSECT || !(sects[nsects] = strdup(xml))) return 0;
     return ++nsects;
+}
+
+/* Content boxes that hold whole paragraphs, such as a cover page or a list of contents: their settings as read */
+#define MAXBOX 500
+static char *boxes[MAXBOX];
+static int nboxes;
+
+static u16 box_keep(const char *xml)
+{
+    for (int i = 0; i < nboxes; i++)
+        if (!strcmp(boxes[i], xml)) return i + 1;
+    if (nboxes >= MAXBOX || !(boxes[nboxes] = strdup(xml))) return 0;
+    return ++nboxes;
 }
 
 /* The headers and footers of sections that end part way through, each kept as the part it was */
@@ -1387,7 +1406,8 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (s->in_body && !strcmp(el, "w:p")) s->in_line = 1;
-    if (s->in_body && s->in_line && !strcmp(el, "w:sdtPr")) {
+    if (s->in_body && !strcmp(el, "w:sdtContent") && !s->in_line && !s->sdt_ready && s->box) s->box_nest++;
+    if (s->in_body && !strcmp(el, "w:sdtPr") && (s->in_line || (!s->in_tbl && !s->box))) {
         s->sdt.n = 0, s->sdt.bad = 0;
         buf_s(&s->sdt, "<w:sdt><w:sdtPr>");
         s->sdt_depth = 1;
@@ -1395,8 +1415,13 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     }
     if (s->sdt_ready && !strcmp(el, "w:sdtContent")) {
         s->sdt_ready = 0;
-        int id = s->sdt.bad || s->sdt.n > 4000 ? 0 : sdt_keep((char *)s->sdt.b);
-        if (id) field_set(s, id), s->sdt_on = 1;
+        if (s->in_line) {
+            int id = s->sdt.bad || s->sdt.n > 4000 ? 0 : sdt_keep((char *)s->sdt.b);
+            if (id) field_set(s, id), s->sdt_on = 1;
+        } else { /* round whole paragraphs */
+            s->box = s->sdt.bad || s->sdt.n > 4000 ? 0 : box_keep((char *)s->sdt.b);
+            s->box_nest = 0, s->box_from = -1;
+        }
     }
     if (s->sect_depth) {
         if (!strcmp(el, "w:headerReference") || !strcmp(el, "w:footerReference"))
@@ -1950,7 +1975,21 @@ static void XMLCALL on_end(void *ud, const char *el)
         }
         return;
     }
-    if (!strcmp(el, "w:p")) s->in_line = 0;
+    if (!strcmp(el, "w:p")) {
+        s->in_line = 0;
+        if (s->box && s->box_from < 0 && s->in_body) s->box_from = caret.p;
+    }
+    if (s->box && !s->in_line && s->in_body && !strcmp(el, "w:sdtContent")) {
+        if (s->box_nest)
+            s->box_nest--;
+        else {
+            if (s->box_from >= 0 && s->nboxed < 256) {
+                s->boxed[s->nboxed].from = s->box_from, s->boxed[s->nboxed].to = caret.p;
+                s->boxed[s->nboxed++].box = (u16)s->box;
+            }
+            s->box = 0;
+        }
+    }
     if (s->sdt_on && !strcmp(el, "w:sdtContent")) {
         s->sdt_on = 0;
         field_set(s, 0);
@@ -2286,6 +2325,11 @@ int docx_load(const char *path)
     free(s.omml.b);
     free(s.sect.b);
     free(s.sdt.b);
+    for (int i = 0; i < D.n; i++)
+        D.p[i].box = 0;
+    for (int k = 0; k < s.nboxed; k++)
+        for (int i = s.boxed[k].from; i <= s.boxed[k].to && i < D.n; i++)
+            D.p[i].box = s.boxed[k].box;
     for (int i = 0; i < s.nbreaks; i++)
         if (s.breaks[i].para < D.n) D.p[s.breaks[i].para].sect = s.breaks[i].id;
     free(numxml);
@@ -2941,6 +2985,8 @@ static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocess
 int docx_save(const char *path)
 {
     memset(mark_done, 0, sizeof mark_done), mark_ids = 0;
+    static u8 box_done[MAXBOX + 1];
+    memset(box_done, 0, sizeof box_done);
     Buf doc = {0}, out = {0};
     notes_xml.n = 0, notes_xml.bad = 0;
     notes_n = 0;
@@ -2970,13 +3016,24 @@ int docx_save(const char *path)
         buf_s(&doc, t);
     } else
         buf_s(&doc, "><w:body>");
+    int box_end = -1; /* the last paragraph of the content box that is open */
     for (int i = 0; i < D.n;) {
+        int box = D.p[i].box;
+        if (box_end < 0 && box && box <= nboxes && !box_done[box]) {
+            box_end = i;
+            for (int k = i + 1; k < D.n && k - box_end <= 20; k++) /* lines pasted into it do not end it */
+                if (D.p[k].box == box) box_end = k;
+            box_done[box] = strstr(boxes[box - 1], "<w:id ") != NULL; /* one with a number of its own is once only */
+            buf_s(&doc, boxes[box - 1]);
+            buf_s(&doc, "<w:sdtContent>");
+        }
         if (D.p[i].tbl)
             i = write_table(&doc, i);
         else {
             write_para(&doc, &D.p[i], 0, D.p[i].len);
             i++;
         }
+        if (box_end >= 0 && i > box_end) buf_s(&doc, "</w:sdtContent></w:sdt>"), box_end = -1;
     }
     snprintf(
         t, sizeof t,
