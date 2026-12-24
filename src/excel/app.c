@@ -416,24 +416,74 @@ static void text_turned(int face, int px, const char *s, const CStyle *st, float
     }
 }
 
-static void text_wrapped(int face, int px, const char *t, float x, float y, float w, float h, int align, u32 col)
+/* one wrapped line of a cell with formatting on its words, from being where the line starts in the whole text; draws
+ * it from x when draw, and returns its width either way */
+static float rich_line(const RichRun *runs, int n, const char *line, int from, CStyle st, int px, float x, float base,
+                       u32 col, int draw)
 {
+    float pen = x;
+    int len = (int)strlen(line);
+    for (int i = 0; i < n; i++) {
+        int a = runs[i].start - from, b = a + runs[i].len;
+        if (a < 0) a = 0;
+        if (b > len) b = len;
+        if (a >= b) continue;
+        char part[128];
+        snprintf(part, sizeof part, "%.*s", b - a, line + a);
+        u8 look = runs[i].own ? runs[i].flags : st.flags;
+        int face = FACE(0, look & S_B, look & S_I);
+        float pw = gfx_text_w(face, px, part);
+        if (draw) {
+            u32 ink = runs[i].own && runs[i].color ? (runs[i].color << 8) | 255 : col;
+            gfx_text(face, px, part, pen, base, ink);
+            if (look & (S_U | S_DBLU)) gfx_rect(pen, base + 1.5f, pw, 1, ink);
+            if (look & S_STRIKE) gfx_rect(pen, base - px * 0.3f, pw, 1, ink);
+        }
+        pen += pw;
+    }
+    return pen - x;
+}
+
+/* the cell's own underline and strikethrough under one of its wrapped lines */
+static void line_marks(CStyle st, int px, float x, float base, float wide, u32 col)
+{
+    if (st.flags & (S_U | S_DBLU)) gfx_rect(x, base + 1.5f, wide, 1, col);
+    if (st.flags & S_DBLU) gfx_rect(x, base + 3.5f, wide, 1, col);
+    if (st.flags & S_STRIKE) gfx_rect(x, base - px * 0.3f, wide, 1, col);
+}
+
+static void text_wrapped(int face, int px, const char *t, float x, float y, float w, float h, int align, u32 col,
+                         int rich, CStyle st)
+{
+    RichRun runs[24];
+    const char *whole = t;
+    int nr = rich ? xlsx_rich_runs(rich, t, runs, 24) : 0;
     for (float ly = y + px; *t && ly < y + h + px; ly += px + 2) {
         char line[128];
+        const char *before = t;
         int n = wrap_line(face, px, &t, w - 6, line, sizeof line);
         line[n] = 0;
         if (align == AL_BOTH && *t && t[-1] != '\n') { /* not the last of a paragraph */
             text_spread(face, px, line, x + 3, ly, w - 6, col);
+            line_marks(st, px, x + 3, ly, w - 6, col);
             continue;
         }
         while (n && line[n - 1] == ' ')
             line[--n] = 0;
+        const char *found = nr ? strstr(before, line) : NULL;
+        int from = found ? (int)(found - whole) : 0;
+        float wide = found ? rich_line(runs, nr, line, from, st, px, 0, 0, col, 0) : gfx_text_w(face, px, line);
         float at = x + 3;
         if (align == AL_CENTER || align == AL_ACROSS)
-            at = x + (w - gfx_text_w(face, px, line)) / 2;
+            at = x + (w - wide) / 2;
         else if (align == AL_RIGHT)
-            at = x + w - 3 - gfx_text_w(face, px, line);
-        gfx_text(face, px, line, at, ly, col);
+            at = x + w - 3 - wide;
+        if (found)
+            rich_line(runs, nr, line, from, st, px, at, ly, col, 1);
+        else {
+            gfx_text(face, px, line, at, ly, col);
+            line_marks(st, px, at, ly, wide, col);
+        }
     }
 }
 
@@ -6456,12 +6506,16 @@ static void draw_grid(void)
                         continue;
                     }
                     if ((st.flags & S_WRAP) || (st.align == AL_BOTH && !num)) {
-                        text_wrapped(face, spx, t, x, y, w, h, st.align, col);
+                        CStyle marks = st;
+                        if (linked) marks.flags |= S_U;
+                        text_wrapped(face, spx, t, x, y, w, h, st.align, col, v.t == V_STR ? cell->rich : 0, marks);
                     } else if (!(cell->rich && v.t == V_STR && text_rich(cell->rich, t, st, spx, cx, tw, base, col)))
                         gfx_text(face, spx, t, cx, base, col);
-                    if ((st.flags & (S_U | S_DBLU)) || linked) gfx_rect(cx, base + 1.5f, tw, 1, col);
-                    if (st.flags & S_DBLU) gfx_rect(cx, base + 3.5f, tw, 1, col);
-                    if (st.flags & S_STRIKE) gfx_rect(cx, base - rh(r) * 0.2f, tw, 1, col);
+                    if (!((st.flags & S_WRAP) || (st.align == AL_BOTH && !num))) {
+                        if ((st.flags & (S_U | S_DBLU)) || linked) gfx_rect(cx, base + 1.5f, tw, 1, col);
+                        if (st.flags & S_DBLU) gfx_rect(cx, base + 3.5f, tw, 1, col);
+                        if (st.flags & S_STRIKE) gfx_rect(cx, base - rh(r) * 0.2f, tw, 1, col);
+                    }
                     gfx_clip(gx0, gy0, gw, gh);
                 }
             }
@@ -6496,7 +6550,7 @@ static void draw_grid(void)
         if (st.turn)
             text_turned(face, spx, t, &st, mx0, my0, mw, mh, ink);
         else if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM)
-            text_wrapped(face, spx, t, mx0, my0, mw, mh, st.align, ink);
+            text_wrapped(face, spx, t, mx0, my0, mw, mh, st.align, ink, v.t == V_STR ? cell->rich : 0, st);
         else {
             float base = st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f;
             if (!(cell->rich && v.t == V_STR && text_rich(cell->rich, t, st, spx, tx, tw, base, ink)))
