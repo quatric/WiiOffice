@@ -87,6 +87,8 @@ typedef struct {
     u8 fill[32];       /* each cell's own shading, as fill_add numbered it; 0 is none */
     u32 joinl, joinup; /* cells merged with the one to their left, or above: bit per column; honoured while empty */
     float rowh;        /* its height, set by layout */
+    u16 minh;          /* the least height the file gave the row, in twentieths of a point */
+    u32 vmid, vend;    /* cells whose text sits in the middle, or at the foot: bit per column */
     u8 heads;          /* on a table's first row: it is shown again at the top of each page the table runs onto */
     int repeat;        /* set by layout: 1 + the heading row to draw above this one, or 0 */
                        /* its size in points */

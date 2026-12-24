@@ -464,7 +464,7 @@ int cell_across(const Para *p, int col)
 /* the cells of a table row side by side, each wrapping in its own width */
 static void table_break(Para *p, float avail)
 {
-    float inner, tallest = 0;
+    float inner, tallest = 0, high[32];
     int at = 0;
     p->nln = 0;
     for (int col = 0; col < p->tbl && at <= p->len; col++) {
@@ -535,7 +535,14 @@ static void table_break(Para *p, float avail)
             start = i;
         } while (start < end || hard);
         if (yoff + CELL_PAD > tallest) tallest = yoff + CELL_PAD;
+        if (col < 32) high[col] = yoff + CELL_PAD;
         at = end + 1;
+    }
+    if (p->minh / 20.0f > tallest) tallest = p->minh / 20.0f;
+    for (int i = 0; i < p->nln; i++) { /* text set in the middle or at the foot of a cell moves down */
+        Ln *l = &p->ln[i];
+        if (l->col >= 32 || !((p->vmid | p->vend) >> l->col & 1)) continue;
+        l->yoff += (tallest - high[l->col]) * (p->vend >> l->col & 1 ? 1.0f : 0.5f);
     }
     p->rowh = tallest;
     p->dirty = 0;
@@ -2503,7 +2510,8 @@ void ed_table_row(int add)
         make_row(at, cols);
         int beside = add == 2 ? at + 1 : at - 1;
         if (beside >= 0 && beside < D.n && D.p[beside].tbl == cols)
-            memcpy(D.p[at].colw, D.p[beside].colw, sizeof D.p[at].colw);
+            memcpy(D.p[at].colw, D.p[beside].colw, sizeof D.p[at].colw),
+                D.p[at].minh = D.p[beside].minh, D.p[at].vmid = D.p[beside].vmid, D.p[at].vend = D.p[beside].vend;
         if (add == 2 && D.p[at + 1].heads) { /* put above a repeated heading, the new row is the heading now */
             D.p[at].heads = 1;
             D.p[at + 1].heads = 0;
@@ -2657,7 +2665,7 @@ void ed_table_col(int add)
             p->t[e] = '\t', p->f[e] = f;
             p->len++;
             p->tbl = cols + 1;
-            p->joinl = p->joinup = 0; /* the columns moved */
+            p->joinl = p->joinup = p->vmid = p->vend = 0; /* the columns moved */
             memset(p->colw, 0, sizeof p->colw);
             int new_col = add == 2 ? k : k + 1;
             if (new_col < 32) {
@@ -2673,7 +2681,7 @@ void ed_table_col(int add)
             memmove(p->f + from, p->f + to, (p->len - to) * sizeof *p->f);
             p->len -= to - from;
             p->tbl = cols - 1;
-            p->joinl = p->joinup = 0;
+            p->joinl = p->joinup = p->vmid = p->vend = 0;
             memset(p->colw, 0, sizeof p->colw);
             if (k < 32) {
                 memmove(p->fill + k, p->fill + k + 1, 31 - k);

@@ -334,9 +334,10 @@ typedef struct {
     const char *footxml, *endxml;
     const char *styles; /* styles.xml, for the tab stops a style sets */
     int first_para, cell_idx;
-    int dropped;       /* the paragraph just read was a drop cap: the next one continues it */
-    int head_row;      /* this table row asked to be repeated */
-    int span, vmerged; /* of the cell being read */
+    int dropped;          /* the paragraph just read was a drop cap: the next one continues it */
+    int head_row;         /* this table row asked to be repeated */
+    int row_high, valign; /* its least height; where the cell being read puts its text: 1 middle, 2 foot */
+    int span, vmerged;    /* of the cell being read */
     int in_tcpr;
     u16 grid[32];
     int ngrid;
@@ -799,8 +800,20 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
     if (!strcmp(el, "w:tr")) {
         s->cell_idx = 0;
         s->head_row = 0;
+        s->row_high = 0;
         s->row_new = 1;
         s->cell_pars = 0;
+        return;
+    }
+    if (!strcmp(el, "w:trHeight")) {
+        const char *v = attr(a, "w:val");
+        int t = v ? whole(v) : 0;
+        s->row_high = t > 0 ? t > 31680 ? 31680 : t : 0;
+        return;
+    }
+    if (!strcmp(el, "w:vAlign") && s->in_tcpr) {
+        const char *v = attr(a, "w:val");
+        s->valign = !v ? 0 : !strcmp(v, "center") ? 1 : !strcmp(v, "bottom") ? 2 : 0;
         return;
     }
     if (!strcmp(el, "w:tblHeader")) {
@@ -860,7 +873,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->rind = 0;
         }
         if (s->in_tbl && s->row_new) {
-            D.p[caret.p].joinl = D.p[caret.p].joinup = 0;
+            D.p[caret.p].joinl = D.p[caret.p].joinup = D.p[caret.p].vmid = D.p[caret.p].vend = 0;
             memset(D.p[caret.p].fill, 0, sizeof D.p[caret.p].fill);
             memset(D.p[caret.p].colw, 0, sizeof D.p[caret.p].colw);
             s->row_new = 0;
@@ -1212,7 +1225,10 @@ static void XMLCALL on_end(void *ud, const char *el)
             if (s->cell_idx >= 32) continue;
             if (k) D.p[caret.p].joinl |= 1u << s->cell_idx;
             if (s->vmerged) D.p[caret.p].joinup |= 1u << s->cell_idx;
+            if (s->valign == 1) D.p[caret.p].vmid |= 1u << s->cell_idx;
+            if (s->valign == 2) D.p[caret.p].vend |= 1u << s->cell_idx;
         }
+        s->valign = 0;
         if (s->in_tbl != 1) s->cell_idx++;
         return;
     }
@@ -1220,6 +1236,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         if (s->in_tbl == 1 && s->cell_idx > 0) {
             D.p[caret.p].tbl = s->cell_idx > 63 ? 63 : s->cell_idx;
             D.p[caret.p].heads = s->head_row;
+            D.p[caret.p].minh = s->row_high;
             if (s->ngrid == D.p[caret.p].tbl) memcpy(D.p[caret.p].colw, s->grid, s->ngrid * sizeof s->grid[0]);
             D.p[caret.p].before = D.p[caret.p].after = 0;
             D.p[caret.p].dirty = 1;
@@ -1968,7 +1985,16 @@ static int write_table(Buf *b, int first)
         const Para *p = &D.p[i];
         int at = 0;
         buf_s(b, "<w:tr>");
-        if (i == first && p->heads) buf_s(b, "<w:trPr><w:tblHeader/></w:trPr>");
+        int heading = i == first && p->heads;
+        if (heading || p->minh) {
+            buf_s(b, "<w:trPr>");
+            if (p->minh) {
+                snprintf(t, sizeof t, "<w:trHeight w:val=\"%d\"/>", p->minh);
+                buf_s(b, t);
+            }
+            if (heading) buf_s(b, "<w:tblHeader/>");
+            buf_s(b, "</w:trPr>");
+        }
         for (int k = 0; k < cols; k++) {
             int end = at < p->len ? at : p->len;
             while (end < p->len && (p->t[end] != '\t' || k == cols - 1))
@@ -1994,6 +2020,8 @@ static int write_table(Buf *b, int first)
                          cell_fill(p, k) & 0xFFFFFF);
                 buf_s(b, t);
             }
+            if (k < 32 && ((p->vmid | p->vend) >> k & 1))
+                buf_s(b, p->vend >> k & 1 ? "<w:vAlign w:val=\"bottom\"/>" : "<w:vAlign w:val=\"center\"/>");
             buf_s(b, "</w:tcPr>");
             write_para(b, p, at < p->len ? at : p->len, end);
             buf_s(b, "</w:tc>");
