@@ -1221,6 +1221,9 @@ static void mirrored(const float *in, int n, float *out)
 static struct {
     int way; /* as Obj.shade_way; 0 when nothing is shaded */
     u32 from, to;
+    int nmid;
+    u32 mid[4];
+    u8 mid_at[4];
     float at, span; /* the object's left or top, and its width or height */
 } shading;
 
@@ -1240,6 +1243,25 @@ static int cut(const float *in, int n, int axis, float level, float side, float 
     return m;
 }
 
+/* the colour a part of 31 along the shading, through whatever lies between its ends */
+static u32 shade_at(int step)
+{
+    float at = step * 100.0f / 31, lo = 0, hi = 100;
+    u32 a = shading.from, b = shading.to;
+    for (int k = 0; k < shading.nmid; k++) {
+        float s = shading.mid_at[k];
+        if (s <= at && s >= lo) lo = s, a = shading.mid[k];
+        if (s > at && s < hi) hi = s, b = shading.mid[k];
+    }
+    float f = hi > lo ? (at - lo) / (hi - lo) : 0;
+    u32 c = 0;
+    for (int bit = 0; bit < 32; bit += 8) {
+        int from = a >> bit & 255, end = b >> bit & 255;
+        c |= (u32)(from + (int)((end - from) * f)) << bit;
+    }
+    return c;
+}
+
 static void banded(const float *xy, int n)
 {
     int way = shading.way - 1, axis = way & 1;
@@ -1253,11 +1275,7 @@ static void banded(const float *xy, int n)
                 -1, band);
         if (k < 3 || k > 64) continue;
         int to = way >= 2 ? 31 - i : i;
-        u32 c = 0;
-        for (int bit = 0; bit < 32; bit += 8) {
-            int from = shading.from >> bit & 255, end = shading.to >> bit & 255;
-            c |= (u32)(from + (end - from) * to / 31) << bit;
-        }
+        u32 c = shade_at(to);
         mirrored(band, k, m);
         gfx_poly(m, k, c);
     }
@@ -1341,6 +1359,9 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     shading.way = hasfill && o->paint && o->fill == o->paint_for ? o->shade_way : 0;
     if (shading.way) {
         shading.from = fc, shading.to = (rgba(theme_color(o->shade_to, 1)) & ~255u) | (fc & 255); /* as see-through */
+        shading.nmid = o->paint == SHADE_OWN ? 0 : o->nmid; /* one chosen here has its two colours only */
+        for (int k = 0; k < shading.nmid; k++)
+            shading.mid_at[k] = o->mid_at[k], shading.mid[k] = (rgba(theme_color(o->mid[k], 1)) & ~255u) | (fc & 255);
         shading.at = shading.way & 1 ? x : y, shading.span = shading.way & 1 ? w : h;
     }
     switch (o->type) {
