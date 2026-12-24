@@ -66,6 +66,8 @@ typedef struct {
     u16 joinl[30], joinu[30]; /* cells merged with the one to their left, or above: bit per column, by row */
     u8 anim;                  /* in the show it appears on a click */
     u8 anim0;                 /* what anim was when the file was read */
+    u16 paint;                /* a shaded or patterned filling, as the file wrote it, and the colour that */
+    u32 paint_for;            /* stands for it here: once another is chosen it no longer goes */
     u8 shadow;                /* a filled shape casts one */
     u8 flip;                  /* 1 mirrored left to right, 2 top to bottom */
     u16 xid;                  /* its id in the file that was loaded */

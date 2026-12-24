@@ -183,6 +183,8 @@ typedef struct {
     int framing;     /* how deep in one of those we are */
     int margin, hang, level, have_margin;
     int in_run, bad_run, hide, run_t, styled;
+    Buf raw; /* a filling or outline of its own being kept as written */
+    int raw_depth, raw_coloured;
     u32 *tone, tone_of; /* the colour just read, which shades that follow it change */
 } P;
 
@@ -758,6 +760,27 @@ static void run_keep(P *p, SPara *s)
     s->rich = ++nrich;
 }
 
+/* one element of what is kept as written; theme colours go in as the colours they are in this file */
+static void raw_tag(Buf *b, const char *el, const char **a)
+{
+    u32 c = 0;
+    const char *which = !strcmp(el, "schemeClr") ? attr(a, "val") : NULL;
+    if (which && have_clr && strcmp(which, "phClr")) {
+        c = clr_solid(parse_clr(el, a), which);
+        if (!strcmp(which, "bg1") || !strcmp(which, "lt1")) c = 0xFFFFFF;
+        buf_f(b, "<a:srgbClr val=\"%06X\">", (unsigned)(c & 0xFFFFFF));
+        return;
+    }
+    buf_f(b, "<a:%.40s", el);
+    for (int k = 0; a[k]; k += 2) {
+        if (strchr(a[k], ':')) continue;
+        buf_f(b, " %.40s=\"", a[k]);
+        buf_esc(b, a[k + 1], strlen(a[k + 1]));
+        buf_s(b, "\"");
+    }
+    buf_s(b, ">");
+}
+
 static void sl_start(void *ud, const char *el0, const char **a)
 {
     P *p = ud;
@@ -765,6 +788,23 @@ static void sl_start(void *ud, const char *el0, const char **a)
     Obj *o = cur(p);
     if (p->skip) {
         p->skip++;
+        return;
+    }
+    if (!p->raw_depth && p->in_spPr && !p->in_ln && !p->in_tcpr && !p->in_rPr && o &&
+        (!strcmp(el, "gradFill") || !strcmp(el, "pattFill") || !strcmp(el, "custGeom"))) {
+        p->raw.n = 0, p->raw.bad = 0;
+        p->raw_coloured = !strcmp(el, "custGeom"); /* a filling's first colour stands for it */
+        raw_tag(&p->raw, el, a);
+        p->raw_depth = 1;
+        return;
+    }
+    if (p->raw_depth) {
+        raw_tag(&p->raw, el, a);
+        p->raw_depth++;
+        if (o && !p->raw_coloured && (!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr"))) {
+            o->fill = o->clearfill = parse_clr(el, a), o->clear = 0;
+            p->raw_coloured = 1;
+        }
         return;
     }
     if (p->in_p && !p->math_depth) run_start(p, el0, a);
@@ -1153,6 +1193,17 @@ static void sl_end(void *ud, const char *el0)
         p->skip--;
         return;
     }
+    if (p->raw_depth) {
+        /* a theme colour was put in as the colour itself */
+        buf_f(&p->raw, "</a:%.40s>", !strcmp(el, "schemeClr") && have_clr ? "srgbClr" : el);
+        if (!--p->raw_depth && o && !p->raw.bad && p->raw.n > 0 && p->raw.n < 8000) {
+            if (!strcmp(el, "custGeom"))
+                o->geom = keep_xml((char *)p->raw.b), o->geom_for = o->type;
+            else
+                o->paint = keep_xml((char *)p->raw.b), o->paint_for = o->fill;
+        }
+        return;
+    }
     if (!strncmp(el0, "m:", 2)) {
         math_part(p, el0, 0);
         if (strcmp(el0, "m:t")) return;
@@ -1218,7 +1269,7 @@ static void sl_end(void *ud, const char *el0)
             slide_del_obj(p->sl, p->cur);
             p->geom[0] = p->body[0] = p->fit[0] = 0;
         } else {
-            if (!p->in_geom) o->geom = keep_xml(p->geom);
+            if (!p->in_geom && p->geom[0]) o->geom = keep_xml(p->geom); /* a drawn outline was kept already */
             o->geom_for = o->type;
             if (p->body[0] || p->fit[0]) { /* two parts, split at a mark neither can hold */
                 char both[400];
@@ -1312,6 +1363,7 @@ static int parse_slide(const u8 *z, long zn, const char *part, Slide *out, int n
     free(x);
     free(p.runs.b);
     free(p.words.b);
+    free(p.raw.b);
     rels_free(&rl);
     return ok;
 }
@@ -2217,8 +2269,12 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         buf_s(b, kept_xml[o->geom - 1]);
     else
         buf_f(b, "<a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>", geoms[o->type]);
-    put_fill(b, o->fill);
-    if (o->clear && o->fill == o->clearfill && o->fill != COLOR_NONE && b->n > 14 && !b->bad) {
+    int painted = o->paint && o->paint <= nkept && o->fill == o->paint_for;
+    if (painted)
+        buf_s(b, kept_xml[o->paint - 1]);
+    else
+        put_fill(b, o->fill);
+    if (!painted && o->clear && o->fill == o->clearfill && o->fill != COLOR_NONE && b->n > 14 && !b->bad) {
         /* the colour element is reopened to take how see-through it is */
         long at = b->n - 14; /* "/></a:solidFill>" without its first two characters */
         while (at > 0 && memcmp(b->b + at, "/></a:solidFill>", 16))
