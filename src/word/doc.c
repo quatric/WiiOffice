@@ -1387,6 +1387,8 @@ static Fmt fmt_at_caret(void)
     Fmt f = fmt_of(p->f[caret.i > 0 ? caret.i - 1 : 0]);
     /* typing carries a link on only from inside it */
     if (f.link && (caret.i <= 0 || caret.i >= p->len || fmt_of(p->f[caret.i]).link != f.link)) f.link = 0;
+    /* and a field likewise: what is typed after it is not part of it */
+    if (f.rtl >> 2 && (caret.i <= 0 || caret.i >= p->len || fmt_of(p->f[caret.i]).rtl >> 2 != f.rtl >> 2)) f.rtl &= 3;
     if (f.foot) f.foot = 0, f.flags &= ~F_SUP;
     return f;
 }

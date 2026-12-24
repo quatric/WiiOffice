@@ -350,7 +350,9 @@ typedef struct {
     int style, align, list, pbbefore, pbdr, hr, keep, rind;
     int sp_before, sp_after; /* the paragraph's own, in twentieths of a point; -1 is what the style says */
     u32 shade;
-    int depth_skip;     /* inside w:instrText / drawing etc. */
+    int depth_skip;                        /* inside w:instrText / drawing etc. */
+    int field, nest, in_instr, collecting; /* the field whose result is being read */
+    char instr[160];
     const char *numxml; /* word/numbering.xml, for bullet vs. numbered lists */
     Buf text;
     const u8 *zip; /* the whole file, for the pictures in it */
@@ -724,6 +726,36 @@ static void part_text(const char *xml, char *out, int cap)
     out[len] = 0;
 }
 
+/* The fields kept: ones whose result Word can work out again from the document by itself. A cross-reference would
+ * need its bookmark, which is not kept, and would turn into an error message, so it stays as its words */
+#define MAXFIELD 250
+static char fields[MAXFIELD][160];
+static int nfields;
+
+static int field_keep(const char *instr)
+{
+    static const char *const kept[] = {"DATE",     "TIME",  "CREATEDATE", "SAVEDATE",  "PRINTDATE",
+                                       "AUTHOR",   "TITLE", "SUBJECT",    "FILENAME",  "NUMPAGES",
+                                       "NUMWORDS", "PAGE",  "SEQ",        "MERGEFIELD"};
+    if (!instr) return 0;
+    const char *w = instr + strspn(instr, " ");
+    size_t len = strcspn(w, " \\"), i = 0;
+    while (i < sizeof kept / sizeof *kept && (strlen(kept[i]) != len || strncasecmp(w, kept[i], len)))
+        i++;
+    if (i == sizeof kept / sizeof *kept || strlen(instr) >= sizeof fields[0]) return 0;
+    for (int k = 0; k < nfields; k++)
+        if (!strcmp(fields[k], instr)) return k + 1;
+    if (nfields >= MAXFIELD) return 0;
+    strcpy(fields[nfields], instr);
+    return ++nfields;
+}
+
+static void field_set(RS *s, int id)
+{
+    s->field = id;
+    s->rf.rtl = (s->rf.rtl & 3) | id << 2;
+}
+
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
@@ -732,6 +764,20 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (!strcmp(el, "w:tcPr")) s->in_tcpr = 1;
+    if (!strcmp(el, "w:fldSimple")) field_set(s, field_keep(attr(a, "w:instr")));
+    if (!strcmp(el, "w:instrText")) s->in_instr = 1;
+    if (!strcmp(el, "w:fldChar")) { /* begin, the instruction, separate, the result, end; fields may nest */
+        const char *t = attr(a, "w:fldCharType");
+        if (t && !strcmp(t, "begin")) {
+            if (!s->nest++) s->instr[0] = 0, s->collecting = 1;
+        } else if (t && !strcmp(t, "separate") && s->nest == 1) {
+            s->collecting = 0;
+            field_set(s, field_keep(s->instr));
+        } else if (t && !strcmp(t, "end") && s->nest && !--s->nest) {
+            s->collecting = 0;
+            field_set(s, 0);
+        }
+    }
     if (!strcmp(el, "w:tblGrid") && s->in_tbl == 1) s->ngrid = 0;
     if (!strcmp(el, "w:gridCol") && s->in_tbl == 1 && s->ngrid < 32) {
         const char *v = attr(a, "w:w");
@@ -1013,6 +1059,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->in_r = 1;
         s->rf = s->base;
         s->rf.link = s->link;
+        field_set(s, s->field);
         return;
     }
     if (!strcmp(el, "w:rPr") && s->in_r) {
@@ -1288,12 +1335,18 @@ static void XMLCALL on_end(void *ud, const char *el)
         return;
     }
     if (!strcmp(el, "w:hyperlink")) s->link = 0;
+    if (!strcmp(el, "w:fldSimple")) field_set(s, 0);
+    if (!strcmp(el, "w:instrText")) s->in_instr = 0;
 }
 
 static void XMLCALL on_chars(void *ud, const char *t, int n)
 {
     RS *s = ud;
     if (s->in_t) buf_put(&s->text, t, n);
+    if (s->in_instr && s->collecting && s->nest == 1) {
+        size_t have = strlen(s->instr);
+        if (have + n < sizeof s->instr) memcpy(s->instr + have, t, n), s->instr[have + n] = 0;
+    }
 }
 
 /* Word stores a text box twice (mc:Choice and mc:Fallback) in the middle of a paragraph. Here the
@@ -1871,7 +1924,8 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(&notes_xml, "</w:t></w:r></w:p></w:comment>");
     }
     int i = from;
-    int open = 0; /* the link the runs are inside */
+    int open = 0;    /* the link the runs are inside */
+    int infield = 0; /* and the field */
     while (i < to) {
         u16 fid = p->f[i];
         int j = i;
@@ -1879,6 +1933,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             j++;
         Fmt f = fmt_of(fid);
         if (f.foot && doc_feet[f.foot - 1]) { /* the number is Word's to make; only the reference goes */
+            if (infield) buf_s(b, "</w:fldSimple>"), infield = 0;
             if (open) buf_s(b, "</w:hyperlink>"), open = 0;
             while (j < to && fmt_of(p->f[j]).foot == f.foot)
                 j++;
@@ -1914,6 +1969,8 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             i = j;
             continue;
         }
+        int field = f.rtl >> 2 <= nfields ? f.rtl >> 2 : 0;
+        if (infield && (field != infield || f.link != open)) buf_s(b, "</w:fldSimple>"), infield = 0;
         if (f.link != open) {
             if (open) buf_s(b, "</w:hyperlink>");
             if (f.link) {
@@ -1922,6 +1979,12 @@ static void write_para(Buf *b, const Para *p, int from, int to)
                 buf_s(b, h);
             }
             open = f.link;
+        }
+        if (field && !infield) {
+            buf_s(b, "<w:fldSimple w:instr=\"");
+            buf_esc(b, fields[field - 1], strlen(fields[field - 1]));
+            buf_s(b, "\">");
+            infield = field;
         }
         /* split the run at tabs, soft breaks and the characters that are elements of their own */
         int k = i;
@@ -1964,6 +2027,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         i = j;
     }
+    if (infield) buf_s(b, "</w:fldSimple>");
     if (open) buf_s(b, "</w:hyperlink>");
     if (p->pic) write_pic(b, p);
     if (note) {
