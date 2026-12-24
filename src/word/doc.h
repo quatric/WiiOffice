@@ -278,6 +278,8 @@ int ed_sort_paras(
     int desc); /* the selected paragraphs A to Z, or Z to A, or all; 0 if a table or picture is in the way */
 int cell_joined(const Para *p, int col, int up); /* whether that cell is part of its neighbour */
 int cell_across(const Para *p, int col);         /* how many columns the cell covers */
+int ed_merge_cells(int down);   /* joins the caret's cell and the one to its right, or below; 0 when it can't */
+int ed_split_cell(void);        /* 0 when the caret's cell is not a merged one */
 float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
 float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
 int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */

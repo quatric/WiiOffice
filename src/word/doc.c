@@ -2076,6 +2076,123 @@ void ed_insert_table(int rows, int cols)
 }
 
 /* the selected lines become table rows, cells split at tabs, or at commas when there are no tabs; 0 when none can */
+static int cell_from(const Para *p, int col)
+{
+    int at = 0;
+    for (int k = 0; k < col; k++) {
+        while (at < p->len && p->t[at] != '\t')
+            at++;
+        if (at < p->len) at++;
+    }
+    return at;
+}
+
+static int cell_end(const Para *p, int col)
+{
+    int at = cell_from(p, col);
+    while (at < p->len && (p->t[at] != '\t' || col == p->tbl - 1))
+        at++;
+    return at;
+}
+
+/* the row and column of the merged cell the caret is in */
+static void cell_home(int *row, int *col)
+{
+    const Para *p = &D.p[caret.p];
+    int k = 0;
+    for (int i = 0; i < caret.i && i < p->len; i++)
+        if (p->t[i] == '\t' && k < p->tbl - 1) k++;
+    int r = caret.p;
+    while (r > 0 && D.p[r - 1].tbl == p->tbl && cell_joined(&D.p[r], k, 1))
+        r--;
+    while (cell_joined(&D.p[r], k, 0))
+        k--;
+    *row = r, *col = k;
+}
+
+/* the rows the cell at (r, k) runs down to */
+static int cell_bottom(int r, int k)
+{
+    while (r + 1 < D.n && D.p[r + 1].tbl == D.p[r].tbl && cell_joined(&D.p[r + 1], k, 1))
+        r++;
+    return r;
+}
+
+/* takes the words out of one cell and puts them at the end of another, on a new line of it */
+static int cell_pour(int from_row, int from_col, int to_row, int to_col)
+{
+    Para *s = &D.p[from_row];
+    int a = cell_from(s, from_col), n = cell_end(s, from_col) - a;
+    if (n <= 0) return 1;
+    u32 *t = malloc(n * sizeof *t);
+    u16 *f = malloc(n * sizeof *f);
+    if (!t || !f) {
+        free(t), free(f);
+        return 0;
+    }
+    memcpy(t, s->t + a, n * sizeof *t);
+    memcpy(f, s->f + a, n * sizeof *f);
+    memmove(s->t + a, s->t + a + n, (s->len - a - n) * sizeof *s->t);
+    memmove(s->f + a, s->f + a + n, (s->len - a - n) * sizeof *s->f);
+    s->len -= n;
+    Pos at = {to_row, cell_end(&D.p[to_row], to_col)};
+    if (at.i > cell_from(&D.p[to_row], to_col) && raw_insert(at, '\n', f[0])) at.i++;
+    for (int i = 0; i < n; i++, at.i++)
+        if (!raw_insert(at, t[i], f[i])) break;
+    free(t), free(f);
+    return 1;
+}
+
+int ed_merge_cells(int down)
+{
+    if (!D.p[caret.p].tbl) return 0;
+    int r, k;
+    cell_home(&r, &k);
+    int wide = cell_across(&D.p[r], k), last = cell_bottom(r, k);
+    if (down) {
+        int below = last + 1;
+        if (below >= D.n || D.p[below].tbl != D.p[r].tbl || cell_joined(&D.p[below], k, 0) ||
+            cell_across(&D.p[below], k) != wide || k + wide > 32)
+            return 0;
+        int end = cell_bottom(below, k);
+        if (!cell_pour(below, k, r, k)) return 0;
+        for (int j = k; j < k + wide; j++)
+            D.p[below].joinup |= 1u << j;
+        for (int i = r; i <= end; i++)
+            D.p[i].dirty = 1;
+    } else {
+        int next = k + wide;
+        if (next >= D.p[r].tbl || next >= 32 || last != r || cell_bottom(r, next) != r) return 0;
+        int more = cell_across(&D.p[r], next);
+        if (!cell_pour(r, next, r, k)) return 0;
+        for (int j = next; j < next + more && j < 32; j++)
+            D.p[r].joinl |= 1u << j;
+        D.p[r].dirty = 1;
+    }
+    caret = anchor = (Pos){r, cell_end(&D.p[r], k)};
+    doc_modified = 1;
+    return 1;
+}
+
+int ed_split_cell(void)
+{
+    if (!D.p[caret.p].tbl) return 0;
+    int r, k;
+    cell_home(&r, &k);
+    int wide = cell_across(&D.p[r], k), last = cell_bottom(r, k);
+    if (wide == 1 && last == r) return 0;
+    for (int i = r; i <= last; i++) {
+        for (int j = k; j < k + wide && j < 32; j++) {
+            if (j > k) D.p[i].joinl &= ~(1u << j);
+            if (i > r) D.p[i].joinup &= ~(1u << j);
+        }
+        D.p[i].dirty = 1;
+    }
+    caret = anchor = (Pos){r, cell_end(&D.p[r], k)};
+    doc_modified = 1;
+    return 1;
+}
+
 int ed_table_heading(void)
 {
     int first = caret.p, cols = D.p[first].tbl;
@@ -2171,6 +2288,10 @@ void ed_table_row(int add)
         caret.p = at;
     } else {
         if (D.n < 2) return;
+        if (caret.p + 1 < D.n && D.p[caret.p + 1].tbl == cols) { /* a merge that began here has no top now */
+            D.p[caret.p + 1].joinup &= D.p[caret.p].joinup;
+            D.p[caret.p + 1].dirty = 1;
+        }
         doc_del_para(caret.p);
         if (caret.p >= D.n) caret.p = D.n - 1;
     }

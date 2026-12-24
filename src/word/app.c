@@ -158,6 +158,8 @@ enum {
     CMD_HEADROW,
     CMD_READ,
     CMD_CELLSUM,
+    CMD_CELLMERGE,
+    CMD_CELLSPLIT,
     CMD_LINESP,
     CMD_INDENT,
     CMD_HANG,
@@ -1579,6 +1581,9 @@ static void do_cmd(int cmd, int arg)
             popup_add("Sort below heading", CMD_ROWSORT, 1, 0xFFFFFFFF, 0);
             popup_add("Repeat heading row", CMD_HEADROW, 0, 0xFFFFFFFF, 0);
             popup_add("Sum above", CMD_CELLSUM, 0, 0xFFFFFFFF, 0);
+            popup_add("Merge with the right", CMD_CELLMERGE, 0, 0xFFFFFFFF, 0);
+            popup_add("Merge with below", CMD_CELLMERGE, 1, 0xFFFFFFFF, 0);
+            popup_add("Split merged cell", CMD_CELLSPLIT, 0, 0xFFFFFFFF, 0);
         } else {
             for (int i = 0; i < 4; i++)
                 popup_add(sizes[i], CMD_TABLE, code[i], 0xFFFFFFFF, 0);
@@ -1611,6 +1616,14 @@ static void do_cmd(int cmd, int arg)
     case CMD_HEADROW:
         ck(0);
         set_toast(ed_table_heading() ? "The first row now repeats on each page." : "The first row no longer repeats.");
+        break;
+    case CMD_CELLMERGE:
+        ck(0);
+        if (!ed_merge_cells(arg)) set_toast("There is no cell there that would make a rectangle.");
+        break;
+    case CMD_CELLSPLIT:
+        ck(0);
+        if (!ed_split_cell()) set_toast("This cell is not a merged one.");
         break;
     case CMD_CELLSUM:
         ck(0);
