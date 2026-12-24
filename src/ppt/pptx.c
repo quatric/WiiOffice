@@ -160,6 +160,7 @@ typedef struct {
     int math_depth;
     int nopics, skip, kind, cur;
     int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end, in_lnSpc;
+    s32 rot;
     int quarter, flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
         p_has_text;
     int cx_set;
@@ -435,6 +436,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->cur = p->sl->n - 1;
         o->xid = 0;
         p->kind = t == OB_TEXT ? 1 : t == OB_LINE ? 2 : 3;
+        p->rot = 0;
         p->quarter = p->flipH = p->flipV = p->istx = p->arrow = p->geom_line = p->ctr = p->anchor_set = p->drop_obj = 0;
         o->fill = COLOR_NONE;
         o->line = COLOR_NONE;
@@ -468,6 +470,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         const char *v = attr(a, "rot");
         long rot = v ? strtol(v, NULL, 10) : 0;
         p->quarter = rot % 5400000 ? 0 : (int)(rot / 5400000 % 4 + 4) % 4;
+        p->rot = (s32)(rot % 21600000);
         v = attr(a, "flipH");
         p->flipH = v && v[0] == '1';
         v = attr(a, "flipV");
@@ -728,6 +731,7 @@ static void sl_end(void *ud, const char *el0)
                 o->w *= p->grp[p->ngrp].sx;
                 o->h *= p->grp[p->ngrp].sy;
             }
+            if (!(o->type == OB_PIC && p->quarter)) o->rot = p->rot;
             if (o->type == OB_PIC && p->quarter && o->w > NOXF / 2 && o->h > NOXF / 2) {
                 o->turn = p->quarter;
                 if (o->turn & 1) { /* the file gives the box before turning, about the same middle */
@@ -1222,6 +1226,8 @@ int pptx_load(const char *path)
                                 s->speed = 1;
                             else if (!memcmp(sx + k, "spd=\"slow\"", 10))
                                 s->speed = 2;
+                            else if (!memcmp(sx + k, "advClick=\"0\"", 12))
+                                s->noclick = 1;
                             else if (!memcmp(sx + k, "advTm=\"", 7)) {
                                 long ms = 0;
                                 for (long d = k + 7; d < bn && sx[d] >= '0' && sx[d] <= '9' && ms < 1000000; d++)
@@ -1363,6 +1369,7 @@ static void put_xfrm(Buf *b, const Obj *o)
             x = cx - w / 2, y = cy - h / 2;
         }
     }
+    if (!rot[0] && o->rot) snprintf(rot, sizeof rot, " rot=\"%ld\"", (long)o->rot);
     buf_f(b, "<a:xfrm%s%s%s><a:off x=\"%ld\" y=\"%ld\"/><a:ext cx=\"%ld\" cy=\"%ld\"/></a:xfrm>", rot,
           fh ? " flipH=\"1\"" : "", fv ? " flipV=\"1\"" : "", (long)(x * EMU), (long)(y * EMU), (long)(w * EMU),
           (long)(h * EMU));
@@ -1513,6 +1520,15 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         "rect",    "rect",          "roundRect",        "ellipse", "triangle", "line", "straightConnector1",
         "rect",    "diamond",       "pentagon",         "hexagon", "star5",    "rect", "rightArrow",
         "chevron", "parallelogram", "wedgeRectCallout", "plus",    "heart"};
+    char named[900] = ""; /* a description goes before the rest of the name element */
+    if (o->type != OB_PIC && o->alt[0]) {
+        Buf d = {0};
+        buf_s(&d, " descr=\"");
+        buf_esc(&d, o->alt, strlen(o->alt));
+        buf_s(&d, "\"");
+        if (d.b && d.n < (long)sizeof named - 1) memcpy(named, d.b, d.n + 1);
+        free(d.b);
+    }
     if (o->type == OB_PIC) {
         if (!o->img) return;
         buf_f(b, "<p:pic><p:nvPicPr><p:cNvPr id=\"%d\" name=\"Picture %d\"", id, id);
@@ -1534,8 +1550,8 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     if (o->type == OB_LINE || o->type == OB_ARROW) {
         buf_f(
             b,
-            "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"%d\" name=\"Line %d\"%s<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>",
-            id, id, tail);
+            "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"%d\" name=\"Line %d\"%s%s<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>",
+            id, id, named, tail);
         put_xfrm(b, o);
         buf_f(b, "<a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom><a:ln w=\"%ld\">",
               (long)(o->linew * EMU));
@@ -1545,7 +1561,7 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         buf_s(b, "</a:ln></p:spPr></p:cxnSp>");
         return;
     }
-    buf_f(b, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape %d\"%s", id, id, tail);
+    buf_f(b, "<p:sp><p:nvSpPr><p:cNvPr id=\"%d\" name=\"Shape %d\"%s%s", id, id, named, tail);
     if (o->ph) {
         const char *t = o->ph == PH_TITLE      ? "type=\"title\""
                         : o->ph == PH_SUBTITLE ? "type=\"subTitle\" idx=\"1\""
@@ -1922,6 +1938,7 @@ int pptx_save(const char *path)
             static const char *const kind[7] = {"fade", "push", "wipe", "cover", "zoom", "split", "blinds"};
             static const char *const spd[3] = {"", " spd=\"med\"", " spd=\"slow\""};
             buf_f(&b, "<p:transition%s", spd[s->speed % 3]);
+            if (s->after && s->noclick) buf_s(&b, " advClick=\"0\"");
             if (s->after) buf_f(&b, " advTm=\"%d\"", s->after * 1000);
             if (s->trans && s->trans <= 7)
                 buf_f(&b, "><p:%s/></p:transition>", kind[s->trans - 1]);

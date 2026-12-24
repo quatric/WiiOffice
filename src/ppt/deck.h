@@ -64,8 +64,9 @@ typedef struct {
     char label[32];
     u8 link;       /* what a click on it does in the show: 0 nothing, 1 next, 2 back, 3 first, 4 last slide, 5 ends it,
                       LINK_WEB and up: a web address, see deck_url */
+    s32 rot;       /* the angle the file gave that is not shown here, in 60000ths of a degree; saving keeps it */
     u8 turn;       /* quarter turns clockwise a picture is shown at; x, y, w, h is the box it fills */
-    char alt[200]; /* a picture's description, for those who cannot see it */
+    char alt[200]; /* its description, for those who cannot see it */
     int crop[4];   /* what is cut off a picture: left, top, right, bottom before turning, in 100000ths */
 } Obj;
 
@@ -73,11 +74,12 @@ typedef struct {
     Obj *o;
     int n, cap;
     u32 bg;
-    u8 fade;   /* the background shades downwards into fade_colour() */
-    u8 trans;  /* slide show transition into this slide: TR_* */
-    u8 speed;  /* and how long it takes: 0 fast, 1 medium, 2 slow */
-    u8 after;  /* seconds before the show moves on by itself; 0 waits for a click */
-    u8 hidden; /* left out of the show */
+    u8 fade;    /* the background shades downwards into fade_colour() */
+    u8 trans;   /* slide show transition into this slide: TR_* */
+    u8 speed;   /* and how long it takes: 0 fast, 1 medium, 2 slow */
+    u8 after;   /* seconds before the show moves on by itself; 0 waits for a click */
+    u8 hidden;  /* left out of the show */
+    u8 noclick; /* the file says only the timer moves on from it; kept for saving */
     char *notes;
     char section[48]; /* the name of the section that starts at this slide; empty when none does */
 } Slide;
