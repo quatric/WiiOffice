@@ -10,10 +10,12 @@ typedef struct {
     u8 hl;   /* which colour F_HL marks in, an index into hl_colors; 0 is yellow */
     u8 foot; /* 1 + the footnote this is the number of, or 0; see doc_feet. Also keeps the struct free of gaps */
     u32 color;
-    s16 track; /* extra room after each letter, in twentieths of a point */
-    u8 uline;  /* which kind of underline F_U is, an index into the names in docx.c; 0 is single */
-    u8 spare;  /* keeps the struct free of gaps */
-} Fmt;         /* size2 = half-points */
+    s16 track;  /* extra room after each letter, in twentieths of a point */
+    u8 uline;   /* which kind of underline F_U is, an index into the names in docx.c; 0 is single */
+    u8 effects; /* kept for the file only: bits in the order of effect_names in docx.c */
+    u16 scale;  /* letter width in percent, 0 is the usual; kept for the file only */
+    u16 spare;  /* keeps the struct free of gaps */
+} Fmt;          /* size2 = half-points */
 enum {
     F_B = 1,
     F_I = 2,
@@ -69,6 +71,7 @@ typedef struct {
     u8 indent;   /* steps of half an inch */
     u8 hr;       /* 1 a line across the page under it, 2 a box round it */
     u8 drop;     /* its first letter stands three lines tall */
+    u16 firstw;  /* how far in the first line starts, in twentieths of a point, when the file said; 0 is half an inch */
     u8 first;    /* 1 its first line starts half an inch in, 2 all the lines after it do */
     u32 shade;   /* 0xRRGGBB behind it, with the top byte set; 0 is none */
     u8 note;     /* 1 + its comment in doc_notes, or 0 */

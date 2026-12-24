@@ -143,6 +143,7 @@ static void para_copy_props(Para *d, const Para *s)
     d->spread = s->spread;
     d->indent = s->indent;
     d->first = s->first;
+    d->firstw = s->firstw;
     d->drop = s->drop;
     d->tabs = s->tabs;
 
@@ -529,7 +530,9 @@ static void para_break(Para *p)
         float x = 0, brkx = 0;
         /* the first line's indent, or a hanging one on the lines after it */
         float big = drop_size(p);
-        float lead = !big && !p->list && (p->first == 1 ? !start : p->first == 2 && start) ? 36 : 0;
+        float lead = !big && !p->list && (p->first == 1 ? !start : p->first == 2 && start)
+                         ? p->first == 1 && p->firstw ? p->firstw / 20.0f : 36
+                         : 0;
         if (big && (p->nln == 1 || p->nln == 2)) lead = adv_at(p, 0, 0); /* beside the tall letter */
         float room = avail - lead > 20 ? avail - lead : 20;
         int brk = -1;
@@ -1883,7 +1886,7 @@ void ed_line_spacing(int tenths)
 }
 static void fn_hang(Para *p, int on)
 {
-    if (!p->tbl && !p->list && !p->pic) p->first = on;
+    if (!p->tbl && !p->list && !p->pic) p->first = on, p->firstw = 0;
 }
 
 void ed_hanging(void)
@@ -1951,6 +1954,7 @@ int ed_first_line(int on)
     Para *p = &D.p[caret.p];
     if (caret.i || ed_has_sel() || p->tbl || p->list || p->pic || p->first == on) return 0;
     p->first = on;
+    p->firstw = 0;
     touch(caret.p);
     return 1;
 }

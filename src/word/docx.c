@@ -19,6 +19,7 @@ const char *font_names[4] = {"Calibri", "Times New Roman", "Arial", "Cambria"};
 static const char *const ulines[] = {
     "single",        "words",   "thick",        "dotted",     "dottedHeavy",     "dash", "dashedHeavy", "dashLong",
     "dashLongHeavy", "dotDash", "dashDotHeavy", "dotDotDash", "dashDotDotHeavy", "wave", "wavyHeavy",   "wavyDouble"};
+static const char *const effect_names[4] = {"outline", "shadow", "emboss", "imprint"};
 #define NULINES ((int)(sizeof ulines / sizeof ulines[0]))
 
 
@@ -749,7 +750,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->dropped = 0;
             Para *np = &D.p[caret.p];
             np->drop = 1;
-            np->spread = np->indent = np->first = 0;
+            np->spread = np->indent = np->first = np->firstw = 0;
             np->align = AL_LEFT;
             np->after = 8;
         } else if (!s->first_para) {
@@ -765,7 +766,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->hr = 0;
             np->tbl = np->heads = 0;
             np->spread = np->indent = 0;
-            np->first = 0;
+            np->first = np->firstw = 0;
         }
         if (s->in_tbl && s->row_new) {
             D.p[caret.p].joinl = D.p[caret.p].joinup = 0;
@@ -835,7 +836,8 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             if (right && whole(right) > 0) s->rind = whole(right) > 31680 ? 31680 : whole(right);
             D.p[caret.p].indent = tw >= 360 ? (tw + 360) / 720 > 8 ? 8 : (tw + 360) / 720 : 0;
             const char *first = attr(a, "w:firstLine"), *hang = attr(a, "w:hanging");
-            D.p[caret.p].first = first && whole(first) >= 360;
+            D.p[caret.p].first = first && whole(first) > 0;
+            D.p[caret.p].firstw = first && whole(first) > 0 && whole(first) <= 8640 ? whole(first) : 0;
             if (hang && !s->list && whole(hang) >= 360) { /* w:left is where the later lines start */
                 D.p[caret.p].first = 2;
                 if (D.p[caret.p].indent) D.p[caret.p].indent--;
@@ -930,6 +932,15 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->rf.flags |= F_DSTRIKE;
             else
                 s->rf.flags &= ~F_DSTRIKE;
+        } else if (!strcmp(el, "w:outline") || !strcmp(el, "w:shadow") || !strcmp(el, "w:emboss") ||
+                   !strcmp(el, "w:imprint")) {
+            for (int i = 0; i < 4; i++)
+                if (!strcmp(el + 2, effect_names[i]))
+                    s->rf.effects = onoff(a) ? s->rf.effects | 1 << i : s->rf.effects & ~(1 << i);
+        } else if (!strcmp(el, "w:w")) {
+            const char *v = attr(a, "w:val");
+            int pct = v ? whole(v) : 0;
+            s->rf.scale = pct >= 1 && pct <= 600 && pct != 100 ? pct : 0;
         } else if (!strcmp(el, "w:vanish")) {
             if (onoff(a))
                 s->rf.flags |= F_HIDDEN;
@@ -1249,8 +1260,8 @@ static void make_room(void)
     caret.p += after;
     Para *p = &D.p[caret.p];
     p->style = ST_NORMAL;
-    p->align = p->list = p->pagebreak = p->keep = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->note =
-        0;
+    p->align = p->list = p->pagebreak = p->keep = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first =
+        p->firstw = p->note = 0;
     p->before = 0;
     p->after = 8;
     caret.i = 0;
@@ -1482,9 +1493,18 @@ static void put_rpr(Buf *b, Fmt f)
     if (f.flags & F_SMALL) buf_s(b, "<w:smallCaps/>");
     if (f.flags & F_S) buf_s(b, "<w:strike/>");
     if (f.flags & F_DSTRIKE) buf_s(b, "<w:dstrike/>");
+    for (int i = 0; i < 4; i++)
+        if (f.effects & 1 << i) {
+            snprintf(t, sizeof t, "<w:%s/>", effect_names[i]);
+            buf_s(b, t);
+        }
     if (f.flags & F_HIDDEN) buf_s(b, "<w:vanish/>");
     if (f.track) {
         snprintf(t, sizeof t, "<w:spacing w:val=\"%d\"/>", f.track);
+        buf_s(b, t);
+    }
+    if (f.scale) {
+        snprintf(t, sizeof t, "<w:w w:val=\"%d\"/>", f.scale);
         buf_s(b, t);
     }
     if (f.flags & F_DBLU)
@@ -1626,10 +1646,12 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     }
     buf_s(b, "/>");
     if (p->indent || p->first || p->rind) {
+        char lead[32];
+        snprintf(lead, sizeof lead, " w:firstLine=\"%d\"", p->firstw ? p->firstw : 720);
         int hang = p->first == 2 && !p->list;
         snprintf(t, sizeof t, "<w:ind w:left=\"%d\"%s/>", (p->indent + hang) * 720 + (p->list ? 720 : 0),
                  hang                   ? " w:hanging=\"720\""
-                 : p->first && !p->list ? " w:firstLine=\"720\""
+                 : p->first && !p->list ? lead
                                         : "");
         if (p->rind) { /* into the element just written */
             char *end = strstr(t, "/>");
