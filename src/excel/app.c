@@ -105,6 +105,7 @@ enum {
     CMD_TRIM,
     CMD_SPILL,
     CMD_TRACE,
+    CMD_WATCH,
     CMD_SUBTOTAL,
     CMD_SUMMARY,
     CMD_AUTOSUM,
@@ -223,6 +224,8 @@ static int pdf_export(const char *file);
 static int whole_book;     /* the next export takes every sheet */
 static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
+static int nwatch; /* cells in the watch window */
+static void watch_toggle(void);
 static float zoom = 1.0f;
 static int show_formulas;
 static int show_trace; /* outline what the current cell reads, and what reads it */
@@ -649,6 +652,7 @@ static void sheet_zoom(void);
 static int load_from(const char *p)
 {
     int ok = !strcasecmp(ext_of(p), ".csv") ? csv_load(p) : xlsx_load(p);
+    nwatch = 0;
     if (ok) {
         recent_add(DOC_DIR, p);
         if (p != path) snprintf(path, sizeof path, "%s", p);
@@ -2626,6 +2630,7 @@ static void perform(int act, int arg)
     switch (act) {
     case A_NEW:
         book_reset();
+        nwatch = 0;
         path[0] = 0;
         ar = ac = sr = sc = top_row = left_col = 0;
         sel_chart = -1;
@@ -4659,6 +4664,9 @@ static void do_cmd(int cmd, int arg)
         }
         break;
     }
+    case CMD_WATCH:
+        watch_toggle();
+        break;
     case CMD_TRACE:
         show_trace = !show_trace;
         ui_toast(show_trace ? "Blue: what this cell reads. Red: what reads it." : "Trace off.");
@@ -5728,6 +5736,7 @@ static void ribbon_draw(void)
         if (ui_btn(x + 138, y, 56, 24, "Spill Out", 0, 11, 0, 1)) do_cmd(CMD_SPILL, 0);
         if (ui_btn(x + 138, y + 28, 56, 24, "Trace", 0, 11, show_trace, 1)) do_cmd(CMD_TRACE, 0);
         if (ui_btn(x + 198, y, 52, 24, "Iterate", 0, 11, B.iterate != 0, 1)) do_cmd(CMD_ITERATE, 0);
+        if (ui_btn(x + 198, y + 28, 52, 24, "Watch", 0, 11, nwatch > 0, 1)) do_cmd(CMD_WATCH, 0);
         x += 254;
         ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
@@ -6512,6 +6521,89 @@ static int text_rich(int rich, const char *t, CStyle st, int spx, float x, float
     return 1;
 }
 
+/* Watch Window: cells pinned to a panel over the corner of the grid, wherever one has got to. Kept by the sheet's
+ * name, for as long as the workbook is open */
+#define MAXWATCH 6
+static struct {
+    char sheet[64];
+    int r, c;
+} watched[MAXWATCH];
+static int nwatch;
+
+static int watch_sheet(int i)
+{
+    for (int k = 0; k < B.n; k++)
+        if (!strcmp(B.s[k]->name, watched[i].sheet)) return k;
+    return -1;
+}
+
+static void watch_toggle(void)
+{
+    for (int i = 0; i < nwatch; i++)
+        if (watched[i].r == ar && watched[i].c == ac && watch_sheet(i) == B.active) {
+            memmove(watched + i, watched + i + 1, (--nwatch - i) * sizeof *watched);
+            ui_toast("No longer watched.");
+            return;
+        }
+    if (nwatch == MAXWATCH) {
+        ui_toast("The watch window is full; take one out first.");
+        return;
+    }
+    snprintf(watched[nwatch].sheet, sizeof watched[0].sheet, "%s", SH()->name);
+    watched[nwatch].r = ar, watched[nwatch++].c = ac;
+}
+
+#define WATCH_W   232
+#define WATCH_ROW 17
+static void watch_box(float *x, float *y)
+{
+    *x = grid_x0() + grid_w() - WATCH_W - 4;
+    *y = grid_y0() + grid_h() - (nwatch + 1) * WATCH_ROW - 4;
+}
+
+static void draw_watches(void)
+{
+    if (!nwatch) return;
+    float x, y;
+    watch_box(&x, &y);
+    gfx_rect(x - 1, y - 1, WATCH_W + 2, (nwatch + 1) * WATCH_ROW + 2, RGB(120, 120, 120));
+    gfx_rect(x, y, WATCH_W, (nwatch + 1) * WATCH_ROW, RGB(255, 255, 255));
+    gfx_rect(x, y, WATCH_W, WATCH_ROW, RGB(228, 240, 232));
+    gfx_text(0, 11, "Watch Window", x + 6, y + 12, RGB(30, 90, 55));
+    for (int i = 0; i < nwatch; i++) {
+        float ry = y + (i + 1) * WATCH_ROW;
+        int k = watch_sheet(i);
+        char at[16], where[96], value[64] = "(sheet gone)";
+        ref_str(watched[i].r, watched[i].c, at);
+        snprintf(where, sizeof where, "%.12s!%s", watched[i].sheet, at);
+        if (k >= 0) cell_display(B.s[k], watched[i].r, watched[i].c, value, 18);
+        gfx_text(0, 11, where, x + 6, ry + 12, RGB(60, 60, 60));
+        gfx_text(0, 11, value, x + 116, ry + 12, RGB(0, 0, 0));
+        gfx_text(0, 11, "x", x + WATCH_W - 12, ry + 12, RGB(150, 40, 40));
+    }
+}
+
+/* a click on the panel: the cross takes a line out, the rest of the line goes to its cell */
+static int watch_click(float mx, float my)
+{
+    if (!nwatch) return 0;
+    float x, y;
+    watch_box(&x, &y);
+    if (mx < x || mx >= x + WATCH_W || my < y || my >= y + (nwatch + 1) * WATCH_ROW) return 0;
+    int i = (int)((my - y) / WATCH_ROW) - 1;
+    if (i < 0) return 1;
+    if (mx >= x + WATCH_W - 20)
+        memmove(watched + i, watched + i + 1, (--nwatch - i) * sizeof *watched);
+    else if (watch_sheet(i) >= 0) {
+        char to[96], at[16];
+        ref_str(watched[i].r, watched[i].c, at);
+        snprintf(to, sizeof to, "'%s'!%s", watched[i].sheet, at);
+        if (editing) end_edit(1, 0, 0);
+        follow_link(to); /* which knows sheet names */
+    }
+    return 1;
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -7202,6 +7294,10 @@ static void split_dropped(void)
 }
 static void grid_pointer(void)
 {
+    if (ui.click && ui.cursor_on && watch_click(ui.mx, ui.my)) {
+        ui_consume();
+        return;
+    }
     Sheet *sh = SH();
     float mx = ui.mx, my = ui.my;
     int gx0 = grid_x0(), gy0 = grid_y0(), gw = grid_w(), gh = grid_h();
@@ -8442,6 +8538,7 @@ int main(int argc, char **argv)
         } else {
             ui_layers_content(ui_overlay_active() || help_open);
             draw_grid();
+            draw_watches();
             grid_pointer();
             /* vertical scroll over rows */
             float off = ui_vscroll(gfx_w() - SB_W, grid_y0(), SB_W, grid_h(), (float)top_row, 200.0f + SH()->maxr, 20,
