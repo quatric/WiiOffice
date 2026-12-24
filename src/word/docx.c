@@ -523,6 +523,44 @@ static int num_kind(const char *nx, const char *id)
     return strncmp(p, "bullet", 6) ? 2 : 1;
 }
 
+/* things said about the letters that are of no use here, each run's together as written */
+#define MAXEXTRA 64
+static char extras[MAXEXTRA][240];
+static int nextras;
+
+static u16 extra_add(u16 had, const char *el, const char **a)
+{
+    char all[240];
+    snprintf(all, sizeof all, "%s", had && had <= nextras ? extras[had - 1] : "");
+    size_t n = strlen(all);
+    n += snprintf(all + n, sizeof all - n, "<%s", el);
+    for (int k = 0; a[k] && n < sizeof all; k += 2)
+        if (!strncmp(a[k], "w:", 2) && !strpbrk(a[k + 1], "<>&\""))
+            n += snprintf(all + n, sizeof all - n, " %s=\"%s\"", a[k], a[k + 1]);
+    if (n < sizeof all) n += snprintf(all + n, sizeof all - n, "/>");
+    if (n >= sizeof all) return had; /* all or nothing */
+    for (int i = 0; i < nextras; i++)
+        if (!strcmp(extras[i], all)) return i + 1;
+    if (nextras >= MAXEXTRA) return had;
+    strcpy(extras[nextras], all);
+    return ++nextras;
+}
+
+/* one of them, in the place the file format wants it */
+static void put_extra(Buf *b, u16 id, const char *name)
+{
+    if (!id || id > nextras) return;
+    char find[24];
+    snprintf(find, sizeof find, "<w:%s", name);
+    for (const char *at = extras[id - 1]; (at = strstr(at, find)) != NULL; at++) {
+        char after = at[strlen(find)];
+        if (after != ' ' && after != '/') continue;
+        const char *end = strchr(at, '>');
+        if (end) buf_put(b, at, end - at + 1);
+        return;
+    }
+}
+
 /* the language settings of runs, as the attributes of their w:lang */
 #define MAXLANG 64
 static char langs[MAXLANG][96];
@@ -1217,6 +1255,9 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             for (int i = 0; i < 4; i++)
                 if (!strcmp(el + 2, effect_names[i]))
                     s->rf.effects = onoff(a) ? s->rf.effects | 1 << i : s->rf.effects & ~(1 << i);
+        } else if (!strcmp(el, "w:position") || !strcmp(el, "w:kern") || !strcmp(el, "w:bdr") || !strcmp(el, "w:shd") ||
+                   !strcmp(el, "w:em") || !strcmp(el, "w:noProof") || !strcmp(el, "w:webHidden")) {
+            s->rf.extra = extra_add(s->rf.extra, el, a);
         } else if (!strcmp(el, "w:lang")) {
             s->rf.lang = lang_keep(a);
         } else if (!strcmp(el, "w:rtl")) {
@@ -1745,6 +1786,15 @@ int docx_load(const char *path)
             PG.border = strstr(sect, "<w:pgBorders") != NULL;
             PG.linenums = strstr(sect, "<w:lnNumType") != NULL;
             PG.titlepg = strstr(sect, "<w:titlePg") != NULL;
+            const char *gut = strstr(sect, "w:gutter=\""), *va = strstr(sect, "<w:vAlign w:val=\"");
+            int wide = gut ? atoi(gut + 10) : 0;
+            PG.gutter = wide > 0 && wide < 30000 ? (u16)wide : 0;
+            PG.valign[0] = 0;
+            if (va) {
+                va += strlen("<w:vAlign w:val=\"");
+                size_t len = strcspn(va, "\"<>&");
+                if (va[len] == '"' && len < sizeof PG.valign) memcpy(PG.valign, va, len), PG.valign[len] = 0;
+            }
             PG.numfmt = PG.numfrom = 0;
             char *nt = strstr(sect, "<w:pgNumType"), *ne = nt ? strchr(nt, '>') : NULL;
             if (ne) {
@@ -1849,7 +1899,9 @@ static void put_rpr(Buf *b, Fmt f)
             snprintf(t, sizeof t, "<w:%s/>", effect_names[i]);
             buf_s(b, t);
         }
+    put_extra(b, f.extra, "noProof");
     if (f.flags & F_HIDDEN) buf_s(b, "<w:vanish/>");
+    put_extra(b, f.extra, "webHidden");
     if (f.color) {
         snprintf(t, sizeof t, "<w:color w:val=\"%06X\"/>", (unsigned)(f.color & 0xFFFFFF));
         buf_s(b, t);
@@ -1862,6 +1914,8 @@ static void put_rpr(Buf *b, Fmt f)
         snprintf(t, sizeof t, "<w:w w:val=\"%d\"/>", f.scale);
         buf_s(b, t);
     }
+    put_extra(b, f.extra, "kern");
+    put_extra(b, f.extra, "position");
     snprintf(t, sizeof t, "<w:sz w:val=\"%d\"/><w:szCs w:val=\"%d\"/>", f.size2, f.size2);
     buf_s(b, t);
     if (f.flags & F_HL) {
@@ -1875,9 +1929,12 @@ static void put_rpr(Buf *b, Fmt f)
         snprintf(t, sizeof t, "<w:u w:val=\"%s\"/>", ulines[f.uline < NULINES ? f.uline : 0]);
         buf_s(b, t);
     }
+    put_extra(b, f.extra, "bdr");
+    put_extra(b, f.extra, "shd");
     if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
     if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");
     if (f.rtl & 1) buf_s(b, "<w:rtl/>");
+    put_extra(b, f.extra, "em");
     if (f.lang && f.lang <= nlangs) {
         buf_s(b, "<w:lang");
         buf_s(b, langs[f.lang - 1]);
@@ -2347,10 +2404,10 @@ int docx_save(const char *path)
     }
     snprintf(
         t, sizeof t,
-        "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/>",
+        "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"%d\"/>",
         PG.header[0] || PG.mark ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
         PG.pagenum || PG.footer[0] ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20),
-        (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20));
+        (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20), PG.gutter);
     buf_s(&doc, t);
     if (PG.border) {
         buf_s(&doc, "<w:pgBorders w:offsetFrom=\"page\">");
@@ -2373,6 +2430,10 @@ int docx_save(const char *path)
         buf_s(&doc, "/>");
     }
     if (PG.two) buf_s(&doc, "<w:cols w:num=\"2\" w:space=\"480\"/>");
+    if (PG.valign[0]) {
+        snprintf(t, sizeof t, "<w:vAlign w:val=\"%s\"/>", PG.valign);
+        buf_s(&doc, t);
+    }
     if (PG.titlepg) buf_s(&doc, "<w:titlePg/>");
     buf_s(&doc, "</w:sectPr></w:body></w:document>");
 

@@ -18,6 +18,8 @@ typedef struct {
     u16 lang;   /* 1 + the language the file gave it, kept for the file only; see docx.c */
     u16 rtl;    /* kept for the file only: 1 marked as reading right to left, 2 on a break that is a column break;
                    the rest is 1 + the field the text came out of, or 0, shifted up by two; see docx.c */
+    u16 extra;  /* 1 + other things the file said about the letters, written back as they were */
+    u16 spare;  /* keeps the struct free of gaps */
 } Fmt;          /* size2 = half-points */
 enum {
     F_B = 1,
@@ -123,6 +125,8 @@ typedef struct {
     int titlepg;      /* the first page is a title page: no header, footer or number on it */
     int numfmt;       /* how page numbers are written: 0 1,2 1 i,ii 2 I,II 3 a,b 4 A,B */
     int numfrom;      /* 1 + the number of the first page, or 0 to start at one */
+    u16 gutter;       /* extra room at the binding, in twentieths of a point, and */
+    char valign[8];   /* how a page's text sits from top to bottom: both kept for the file */
 } Page;
 #define NWATERMARKS 4
 extern const char *const WATERMARKS[NWATERMARKS];
