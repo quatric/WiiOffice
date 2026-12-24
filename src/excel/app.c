@@ -224,7 +224,8 @@ static int pdf_export(const char *file);
 static int whole_book;     /* the next export takes every sheet */
 static int ar, ac, sr, sc; /* active cell, selection anchor */
 static int top_row, left_col;
-static int nwatch; /* cells in the watch window */
+#define nwatch  B.nwatch /* the watch window's cells, kept with the workbook so they move with it */
+#define watched B.watch
 static void watch_toggle(void);
 static float zoom = 1.0f;
 static int show_formulas;
@@ -652,7 +653,6 @@ static void sheet_zoom(void);
 static int load_from(const char *p)
 {
     int ok = !strcasecmp(ext_of(p), ".csv") ? csv_load(p) : xlsx_load(p);
-    nwatch = 0;
     if (ok) {
         recent_add(DOC_DIR, p);
         if (p != path) snprintf(path, sizeof path, "%s", p);
@@ -2630,7 +2630,6 @@ static void perform(int act, int arg)
     switch (act) {
     case A_NEW:
         book_reset();
-        nwatch = 0;
         path[0] = 0;
         ar = ac = sr = sc = top_row = left_col = 0;
         sel_chart = -1;
@@ -6523,12 +6522,6 @@ static int text_rich(int rich, const char *t, CStyle st, int spx, float x, float
 
 /* Watch Window: cells pinned to a panel over the corner of the grid, wherever one has got to. Kept by the sheet's
  * name, for as long as the workbook is open */
-#define MAXWATCH 6
-static struct {
-    char sheet[64];
-    int r, c;
-} watched[MAXWATCH];
-static int nwatch;
 
 static int watch_sheet(int i)
 {
@@ -6550,6 +6543,8 @@ static void watch_toggle(void)
         return;
     }
     snprintf(watched[nwatch].sheet, sizeof watched[0].sheet, "%s", SH()->name);
+    static int ids;
+    watched[nwatch].id = ++ids;
     watched[nwatch].r = ar, watched[nwatch++].c = ac;
 }
 

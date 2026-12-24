@@ -4513,6 +4513,17 @@ static void shift_names(int sheet, int is_row, int at, int by)
         if (n->sheet == sheet && !shift_span(is_row ? &n->r1 : &n->c1, is_row ? &n->r2 : &n->c2, at, by))
             name_remove(i);
     }
+    for (int i = B.nwatch - 1; i >= 0; i--) { /* and the watched cells follow theirs */
+        Watch *q = &B.watch[i];
+        if (strcmp(q->sheet, B.s[sheet]->name)) continue;
+        s16 one = (s16)(is_row ? q->r : q->c), two = one;
+        if (!shift_span(&one, &two, at, by))
+            memmove(q, q + 1, (--B.nwatch - i) * sizeof *q);
+        else if (is_row)
+            q->r = one;
+        else
+            q->c = one;
+    }
 }
 
 static void shift_extras(Sheet *sh, int is_row, int at, int by)
@@ -5228,6 +5239,8 @@ typedef struct {
     int ncells;
 } SnapSheet;
 struct BookSnap {
+    Watch watch[MAXWATCH];
+    int nwatch;
     SnapSheet *s;
     int n, active;
     Name names[MAXNAMES];
@@ -5242,6 +5255,7 @@ BookSnap *book_snap(void)
     b->active = B.active;
     memcpy(b->names, B.names, sizeof b->names);
     b->nnames = B.nnames;
+    memcpy(b->watch, B.watch, sizeof b->watch), b->nwatch = B.nwatch;
     b->s = calloc(B.n ? B.n : 1, sizeof(SnapSheet));
     if (!b->s) {
         free(b);
@@ -5326,7 +5340,9 @@ void book_snap_restore(BookSnap *b)
     if (!b) return;
     for (int i = 0; i < B.n; i++)
         sheet_free(B.s[i]);
-    int iterate = B.iterate;
+    int iterate = B.iterate, nwatch = B.nwatch;
+    Watch watch[MAXWATCH];
+    memcpy(watch, B.watch, sizeof watch);
     memset(&B, 0, sizeof B);
     B.iterate = iterate;
     for (int i = 0; i < b->n; i++) {
@@ -5391,6 +5407,10 @@ void book_snap_restore(BookSnap *b)
     B.active = b->active < B.n ? b->active : 0;
     memcpy(B.names, b->names, sizeof B.names);
     B.nnames = b->nnames;
+    memcpy(B.watch, watch, sizeof B.watch), B.nwatch = nwatch;
+    for (int i = 0; i < B.nwatch; i++) /* undo moves watched cells back, but does not add or drop any */
+        for (int k = 0; k < b->nwatch; k++)
+            if (b->watch[k].id == B.watch[i].id) B.watch[i] = b->watch[k];
     sheet_gen++;
     book_modified = 1;
 }

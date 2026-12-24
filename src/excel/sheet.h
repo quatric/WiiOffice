@@ -234,11 +234,20 @@ typedef struct {
     s16 sheet, r1, c1, r2, c2;
 } Name;
 
+/* a cell pinned to the watch window; id tells it from the others when undo puts positions back */
+#define MAXWATCH 6
+typedef struct {
+    char sheet[64];
+    int r, c, id;
+} Watch;
+
 typedef struct {
     Sheet *s[MAXSHEETS];
     int n, active;
     Name names[MAXNAMES];
     int nnames;
+    Watch watch[MAXWATCH];
+    int nwatch;
     int iterate; /* circular formulas are allowed this many times round, as the file asked; 0 is not at all */
 } Book;
 
