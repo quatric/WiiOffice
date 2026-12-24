@@ -853,6 +853,11 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->tbl = np->heads = 0;
             np->spread = np->indent = np->inw = np->hangw = 0;
             np->first = np->firstw = 0;
+            /* Enter passes these on, but a paragraph in a file has only what it says itself */
+            np->shade = 0;
+            np->tabs = 0;
+            np->keep = 0;
+            np->rind = 0;
         }
         if (s->in_tbl && s->row_new) {
             D.p[caret.p].joinl = D.p[caret.p].joinup = 0;
