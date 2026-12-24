@@ -2851,15 +2851,20 @@ int csv_save(const char *path)
                 t = x->text ? x->text : ""; /* whole, where a Val holds 255 characters */
             else {
                 Val v = cell_value(sh, r, c);
-                /* a date or time goes out as one, so long as writing it that way loses nothing */
-                int nf = 0, as = x ? style_get(x->style).numfmt : 0;
-                if (v.t == V_NUM && (as == NF_DATE || as == NF_LONGDATE) && v.n == floor(v.n) && v.n >= 1 &&
-                    v.n < 2958466)
-                    nf = NF_DATE;
-                else if (v.t == V_NUM && as == NF_TIME && v.n >= 0 && v.n < 1 &&
-                         fabs(v.n * 1440 - floor(v.n * 1440 + 0.5)) < 1e-6)
-                    nf = NF_TIME;
-                val_text(&v, nf, num, sizeof num);
+                /* a date or time goes out as one, written as it would be typed, so that nothing is lost */
+                int as = x ? style_get(x->style).numfmt : 0;
+                if (x && !x->isf && v.t == V_NUM && (as == NF_DATE || as == NF_LONGDATE || as == NF_TIME))
+                    cell_input_text(sh, r, c, num, sizeof num);
+                else {
+                    int nf = 0; /* a formula's result: only when whole days or whole minutes say it all */
+                    if (v.t == V_NUM && (as == NF_DATE || as == NF_LONGDATE) && v.n == floor(v.n) && v.n >= 1 &&
+                        v.n < 2958466)
+                        nf = NF_DATE;
+                    else if (v.t == V_NUM && as == NF_TIME && v.n >= 0 && v.n < 1 &&
+                             fabs(v.n * 1440 - floor(v.n * 1440 + 0.5)) < 1e-6)
+                        nf = NF_TIME;
+                    val_text(&v, nf, num, sizeof num);
+                }
             }
             if (c) buf_s(&b, ",");
             if (strpbrk(t, ",\"\r\n")) {
