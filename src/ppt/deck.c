@@ -783,6 +783,20 @@ static int pface(const SPara *p)
     return FACE(p->font & 1, p->flags & F_B, p->flags & F_I);
 }
 
+/* the run a byte of the paragraph is in, NULL where the paragraph's own format holds */
+static const SRun *run_at(const SRun *r, int n, int k)
+{
+    for (int i = 0; i < n; i++)
+        if (k >= r[i].start && k < r[i].start + r[i].len) return &r[i];
+    return NULL;
+}
+
+static int face_at(const SPara *p, const SRun *r, int n, int k)
+{
+    const SRun *run = run_at(r, n, k);
+    return run ? FACE(p->font & 1, run->flags & F_B, run->flags & F_I) : pface(p);
+}
+
 static void layout_at(const Obj *o, float scale, TLayout *L)
 {
     L->n = 0;
@@ -799,6 +813,8 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
         float asc = gfx_ascent_em(face) * pt, desc = gfx_descent_em(face) * pt;
         float lh = (asc + desc) * 1.08f * (p->spread ? p->spread / 10.f : 1);
         int len = p->s ? (int)strlen(p->s) : 0, start = 0;
+        int nr;
+        const SRun *rr = deck_runs(p, &nr);
         if (pi > 0) y += pt * 0.18f; /* space before */
         do {
             float x = 0, brkx = 0;
@@ -811,7 +827,7 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
                     hard = 1;
                     break;
                 }
-                float adv = font_adv(face, c, pt);
+                float adv = font_adv(face_at(p, rr, nr, i), c, pt);
                 if (x + adv > wmax && i > start && c != ' ') {
                     if (brk >= 0) {
                         end = brk;
@@ -832,11 +848,11 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
             float w = 0;
             for (int k = start, nx; k < end; k = nx) {
                 u32 c = cp_at(p->s, k, &nx);
-                if (c != '\n') w += font_adv(face, c, pt);
+                if (c != '\n') w += font_adv(face_at(p, rr, nr, k), c, pt);
             }
             int e2 = end;
             while (e2 > start && p->s[e2 - 1] == ' ') {
-                w -= font_adv(face, ' ', pt);
+                w -= font_adv(face_at(p, rr, nr, e2 - 1), ' ', pt);
                 e2--;
             }
             if (L->n < 256) {
@@ -905,12 +921,14 @@ int obj_hit_text(const Obj *o, float lx, float ly, int *para, int *idx)
     TLine *l = &L.ln[li];
     const SPara *p = &o->p[l->para];
     float pt = p->size2 / 2.0f * L.scale;
-    int face = pface(p);
+    int nr;
+    const SRun *rr = deck_runs(p, &nr);
     float x = l->x;
     int k = l->start;
     for (int nx; k < l->end; k = nx) {
         if (p->s[k] == '\n') break;
-        float a = font_adv(face, cp_at(p->s, k, &nx), pt) + (p->s[k] == ' ' && k < l->jend ? l->sp : 0);
+        float a =
+            font_adv(face_at(p, rr, nr, k), cp_at(p->s, k, &nx), pt) + (p->s[k] == ' ' && k < l->jend ? l->sp : 0);
         if (lx < x + a / 2) break;
         x += a;
     }
@@ -926,7 +944,8 @@ int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h)
     if (para < 0 || para >= o->np) return 0;
     const SPara *p = &o->p[para];
     float pt = p->size2 / 2.0f * L.scale;
-    int face = pface(p);
+    int nr;
+    const SRun *rr = deck_runs(p, &nr);
     for (int i = 0; i < L.n; i++) {
         TLine *l = &L.ln[i];
         if (l->para != para) continue;
@@ -934,7 +953,8 @@ int obj_caret_pos(const Obj *o, int para, int idx, float *x, float *y, float *h)
         if (idx < l->end || last) {
             float cx = l->x;
             for (int k = l->start, nx; k < idx && k < l->end; k = nx)
-                cx += font_adv(face, cp_at(p->s, k, &nx), pt) + (p->s[k] == ' ' && k < l->jend ? l->sp : 0);
+                cx += font_adv(face_at(p, rr, nr, k), cp_at(p->s, k, &nx), pt) +
+                      (p->s[k] == ' ' && k < l->jend ? l->sp : 0);
             *x = cx;
             *y = l->y;
             *h = l->h;
@@ -1303,6 +1323,8 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             } else
                 gfx_glyph(face, (int)(px + 0.5f), 0x2022, at, base, col);
         }
+        int nr;
+        const SRun *rr = deck_runs(p, &nr);
         float pen = lx;
         /* the unknown words of this line, one at a time, once Spelling has been used */
         int from = 0, to = 0;
@@ -1311,11 +1333,16 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         for (int c = l->start, nx; c < l->end; c = nx) {
             u32 ch = cp_at(p->s, c, &nx);
             if (ch == '\n') continue;
-            float adv = (font_adv(face, ch, pt) + (ch == ' ' && c < l->jend ? l->sp : 0)) * k;
+            const SRun *run = run_at(rr, nr, c);
+            int fa = run ? FACE(p->font & 1, run->flags & F_B, run->flags & F_I) : face;
+            u32 ink = run ? rgba(theme_color(run->color, 0)) : col;
+            u8 look_as = run ? run->flags : p->flags;
+            float adv = (font_adv(fa, ch, pt) + (ch == ' ' && c < l->jend ? l->sp : 0)) * k;
             if (ch != ' ')
-                gfx_glyph(face, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), col);
-            if (p->flags & F_U) gfx_rect(pen, base + 1.5f, adv, 1, col);
-            if (p->flags & F_S) gfx_rect(pen, base - px * 0.28f, adv, 1, col);
+                gfx_glyph(fa, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), ink);
+            if (look_as & F_U)
+                gfx_rect(pen, (float)(int)(base + 2.5f), adv, 1, ink); /* on a whole pixel, or it can vanish */
+            if (look_as & F_S) gfx_rect(pen, base - px * 0.28f, adv, 1, ink);
             while (look && c >= to)
                 look = spell_next(p->s, to, &from, &to, word);
             /* not under the word still being typed */

@@ -128,6 +128,14 @@ void slide_del_obj(Slide *s, int i);
 void slide_to_front(Slide *s, int i);
 void slide_to_back(Slide *s, int i);
 SPara *obj_add_para(Obj *o, const char *text);
+/* a stretch of a paragraph with a format of its own, from the file */
+typedef struct {
+    u16 start, len; /* bytes of the text */
+    u8 flags;       /* F_B, F_I, F_U, F_S */
+    u32 color;      /* as SPara.color */
+} SRun;
+/* the stretches of a paragraph that still is what the file formatted; NULL and 0 otherwise */
+const SRun *deck_runs(const SPara *p, int *n);
 /* typeface names for SPara.face: 0 for none or when the table is full; names last for the whole run */
 int deck_face(const char *name);
 const char *deck_face_name(int face);

@@ -274,6 +274,8 @@ static void math_part(P *p, const char *el, int opening)
 static struct {
     u32 sig;
     char *xml;
+    SRun *runs; /* the same, read for drawing when first asked for */
+    int nruns;  /* -1 once it has turned out there is nothing to show */
 } rich[MAXRICH];
 static int nrich;
 
@@ -296,7 +298,7 @@ static u32 para_sig(const SPara *s)
 static void rich_clear(void)
 {
     while (nrich)
-        free(rich[--nrich].xml);
+        --nrich, free(rich[nrich].xml), free(rich[nrich].runs);
 }
 
 static void run_start(P *p, const char *el, const char **a)
@@ -338,6 +340,91 @@ static void run_end(P *p, const char *el)
     buf_f(&p->runs, "</%.40s>", el);
 }
 
+/* the value of an attribute within [from, to), 0 when it is not there */
+static int run_attr(const char *from, const char *to, const char *name, char *out, int cap)
+{
+    const char *v = strstr(from, name);
+    if (!v || v >= to) return 0;
+    v += strlen(name);
+    int n = 0;
+    while (v < to && *v != '"' && n < cap - 1)
+        out[n++] = *v++;
+    out[n] = 0;
+    return 1;
+}
+
+static int read_runs(const char *xml, int len, u32 color, SRun *out, int max)
+{
+    int n = 0, at = 0;
+    const char *p = xml;
+    while (*p) {
+        if (!strncmp(p, "<a:br", 5)) {
+            at++;
+            p += 5;
+            continue;
+        }
+        if (strncmp(p, "<a:r>", 5) && strncmp(p, "<a:r ", 5) && strncmp(p, "<a:fld", 6)) {
+            p++;
+            continue;
+        }
+        const char *end = strstr(p, p[3] == 'f' ? "</a:fld>" : "</a:r>"), *t = strstr(p, "<a:t>");
+        if (!end || !t || t > end || n >= max) return 0;
+        const char *close = strstr(t, "</a:t>");
+        if (!close || close > end) return 0;
+        SRun *r = &out[n];
+        r->flags = 0;
+        r->color = color;
+        const char *pr = strstr(p, "<a:rPr"), *stop = pr ? strstr(pr, "</a:rPr>") : NULL;
+        if (pr && stop && stop < end) {
+            const char *open = strchr(pr, '>');
+            char v[16];
+            if (run_attr(pr, open, " b=\"", v, sizeof v) && (v[0] == '1' || v[0] == 't')) r->flags |= F_B;
+            if (run_attr(pr, open, " i=\"", v, sizeof v) && (v[0] == '1' || v[0] == 't')) r->flags |= F_I;
+            if (run_attr(pr, open, " u=\"", v, sizeof v) && strcmp(v, "none")) r->flags |= F_U;
+            if (run_attr(pr, open, " strike=\"", v, sizeof v) && strcmp(v, "noStrike")) r->flags |= F_S;
+            const char *line = strstr(open, "<a:ln"), *fill = strstr(open, "<a:solidFill><a:srgbClr val=\"");
+            if (fill && line && line < fill) { /* an outline's colour is not the words' */
+                const char *after = strstr(line, "</a:ln>");
+                fill = after ? strstr(after, "<a:solidFill><a:srgbClr val=\"") : NULL;
+            }
+            if (fill && fill < stop) r->color = strtoul(fill + 29, NULL, 16) & 0xFFFFFF;
+        }
+        int took = 0;
+        for (const char *q = t + 5; q < close; took++) {
+            if (*q == '&') {
+                const char *semi = memchr(q, ';', close - q);
+                if (!semi) return 0;
+                q = semi + 1;
+            } else
+                q++;
+        }
+        r->start = at;
+        r->len = took;
+        at += took;
+        if (at > len) return 0;
+        n++;
+        p = end;
+    }
+    return at == len ? n : 0;
+}
+
+const SRun *deck_runs(const SPara *s, int *n)
+{
+    *n = 0;
+    if (!s->rich || s->rich > nrich || !s->s || rich[s->rich - 1].sig != para_sig(s)) return NULL;
+    int i = s->rich - 1;
+    if (!rich[i].nruns) {
+        SRun got[40];
+        int k = read_runs(rich[i].xml, (int)strlen(s->s), s->color, got, 40);
+        rich[i].runs = k ? malloc(k * sizeof *got) : NULL;
+        if (rich[i].runs) memcpy(rich[i].runs, got, k * sizeof *got);
+        rich[i].nruns = rich[i].runs ? k : -1;
+    }
+    if (rich[i].nruns < 0) return NULL;
+    *n = rich[i].nruns;
+    return rich[i].runs;
+}
+
 /* at the end of a paragraph: keep its runs if they say the same words it ended up with */
 static void run_keep(P *p, SPara *s)
 {
@@ -346,6 +433,8 @@ static void run_keep(P *p, SPara *s)
     char *x = strdup((char *)p->runs.b);
     if (!x) return;
     rich[nrich].xml = x;
+    rich[nrich].runs = NULL;
+    rich[nrich].nruns = 0;
     rich[nrich].sig = para_sig(s);
     s->rich = ++nrich;
 }
