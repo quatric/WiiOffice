@@ -3219,8 +3219,22 @@ int doc_word_count(void)
 /* ------------------------------------------------------------- mail merge */
 enum { MERGE_COLS = 32, MERGE_CELL = 200, MERGE_ROWS = 200, MERGE_PARAS = 4000 };
 
+/* what parts the columns, going by the heading row: whichever of comma, semicolon and tab it has most of */
+static char csv_sep(const char *p)
+{
+    int commas = 0, semis = 0, tabs = 0, quoted = 0;
+    while (*p == '\r' || *p == '\n')
+        p++;
+    for (; *p && (quoted || (*p != '\r' && *p != '\n')); p++) {
+        if (*p == '"') quoted = !quoted;
+        if (quoted) continue;
+        commas += *p == ',', semis += *p == ';', tabs += *p == '\t';
+    }
+    return tabs > commas && tabs > semis ? '\t' : semis > commas ? ';' : ',';
+}
+
 /* the next row of a CSV file into cells; returns how many, 0 at the end */
-static int csv_row(const char **at, char cell[MERGE_COLS][MERGE_CELL])
+static int csv_row(const char **at, char sep, char cell[MERGE_COLS][MERGE_CELL])
 {
     const char *p = *at;
     while (*p == '\r' || *p == '\n') /* blank lines are not records */
@@ -3235,10 +3249,10 @@ static int csv_row(const char **at, char cell[MERGE_COLS][MERGE_CELL])
             quoted = !quoted;
             p++;
             continue;
-        } else if (!c || (!quoted && (c == ',' || c == '\r' || c == '\n'))) {
+        } else if (!c || (!quoted && (c == sep || c == '\r' || c == '\n'))) {
             if (n < MERGE_COLS) cell[n][len] = 0, n++;
             len = 0, quoted = 0;
-            if (c != ',') break;
+            if (c != sep) break;
             p++;
             continue;
         }
@@ -3323,8 +3337,9 @@ int ed_mail_merge(const char *csv)
     static char head[MERGE_COLS][MERGE_CELL], value[MERGE_COLS][MERGE_CELL];
     if (!strncmp(csv, "\xEF\xBB\xBF", 3)) csv += 3;
     const char *at = csv;
-    int cols = csv_row(&at, head), rows = 0, len = D.n, fields = 0;
-    for (const char *p = at; cols && rows <= MERGE_ROWS && csv_row(&p, value);)
+    char sep = csv_sep(at);
+    int cols = csv_row(&at, sep, head), rows = 0, len = D.n, fields = 0;
+    for (const char *p = at; cols && rows <= MERGE_ROWS && csv_row(&p, sep, value);)
         rows++;
     if (!cols || !rows) return MERGE_NO_ROWS;
     if (rows > MERGE_ROWS || (long)rows * len > MERGE_PARAS) return MERGE_TOO_BIG;
@@ -3348,7 +3363,7 @@ int ed_mail_merge(const char *csv)
         D.p[made * len].pagebreak = 1;
     }
     for (int r = 0; r < made; r++) {
-        int given = csv_row(&at, value);
+        int given = csv_row(&at, sep, value);
         for (int i = 0; i < len; i++)
             merge_fill(r * len + i, head, value, cols, given);
     }
