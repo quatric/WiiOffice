@@ -954,6 +954,7 @@ static void poly_outline(const float *xy, int n, float w, u32 c, int closed)
 /* a shape's outline and fill, mirrored within its box when it is flipped */
 static int mirror;
 static float mirror_x, mirror_y; /* twice the box's centre */
+static float turn_c = 1, turn_s; /* and the angle the shape is turned about that centre */
 
 static void mirrored(const float *in, int n, float *out)
 {
@@ -962,6 +963,11 @@ static void mirrored(const float *in, int n, float *out)
         int at = reverse ? n - 1 - i : i;
         out[at * 2] = mirror & 1 ? mirror_x - in[i * 2] : in[i * 2];
         out[at * 2 + 1] = mirror & 2 ? mirror_y - in[i * 2 + 1] : in[i * 2 + 1];
+        if (turn_s != 0 || turn_c != 1) {
+            float dx = out[at * 2] - mirror_x / 2, dy = out[at * 2 + 1] - mirror_y / 2;
+            out[at * 2] = mirror_x / 2 + dx * turn_c - dy * turn_s;
+            out[at * 2 + 1] = mirror_y / 2 + dx * turn_s + dy * turn_c;
+        }
     }
 }
 static void spoly(const float *xy, int n, u32 c)
@@ -1008,6 +1014,10 @@ static void soutline(const float *xy, int n, float w, u32 c, int closed)
 }
 static void srect(float x, float y, float w, float h, u32 c)
 {
+    if (turn_s != 0 || turn_c != 1) {
+        spoly((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, c);
+        return;
+    }
     gfx_rect(mirror & 1 ? mirror_x - x - w : x, mirror & 2 ? mirror_y - y - h : y, w, h, c);
 }
 
@@ -1027,6 +1037,9 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     }
     mirror = o->type == OB_LINE || o->type == OB_ARROW || o->type == OB_PIC || o->type == OB_TABLE ? 0 : o->flip;
     mirror_x = 2 * x + w, mirror_y = 2 * y + h;
+    int turns = o->rot && o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC && o->type != OB_TABLE;
+    float angle = turns ? o->rot / 60000.0f * (float)(M_PI / 180) : 0;
+    turn_c = turns ? cosf(angle) : 1, turn_s = turns ? sinf(angle) : 0;
     dashing = o->dash;
     switch (o->type) {
     case OB_RECT:
@@ -1228,7 +1241,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         }
         return;
     }
-    mirror = 0;
+    mirror = 0, turn_c = 1, turn_s = 0; /* words stay upright */
     if (!o->np) return;
     TLayout L;
     obj_layout(o, &L);

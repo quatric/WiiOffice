@@ -110,6 +110,7 @@ enum {
     CMD_HIDESLIDE,
     CMD_ANIM,
     CMD_ALIGNMENU,
+    CMD_ROTATE,
     CMD_PICKMENU,
     CMD_PICKOBJ,
     CMD_PLACE,
@@ -2783,6 +2784,14 @@ static void do_cmd(int cmd, int arg)
                 o->flip ^= arg;
         }
         break;
+    case CMD_ROTATE:
+        if (o && o->type != OB_PIC && o->type != OB_TABLE && o->type != OB_LINE && o->type != OB_ARROW) {
+            ckpt();
+            o->rot = arg ? (o->rot + arg * 900000 + 21600000) % 21600000 : 0;
+            deck_modified = 1;
+            want_thumb = 1;
+        }
+        break;
     case CMD_SHADOW:
         if (o && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_TABLE) {
             ckpt();
@@ -3242,6 +3251,14 @@ static void do_cmd(int cmd, int arg)
                 ui_popup_add("Same height", CMD_PLACE, 9, 0xFFFFFFFF, 0);
                 ui_popup_add("Group", CMD_GROUP, 0, 0xFFFFFFFF, 0);
                 ui_popup_add("Ungroup", CMD_UNGROUP, 0, 0xFFFFFFFF, 0);
+            }
+        }
+        if (sel >= 0 && sel < CS()->n) {
+            const Obj *t = &CS()->o[sel];
+            if (t->type != OB_LINE && t->type != OB_ARROW && t->type != OB_PIC && t->type != OB_TABLE) {
+                ui_popup_add("Rotate right 15 degrees", CMD_ROTATE, 1, 0xFFFFFFFF, 0);
+                ui_popup_add("Rotate left 15 degrees", CMD_ROTATE, -1, 0xFFFFFFFF, 0);
+                if (t->rot) ui_popup_add("Set upright", CMD_ROTATE, 0, 0xFFFFFFFF, 0);
             }
         }
         ui_popup_add("Pick an object...", CMD_PICKMENU, 0, 0xFFFFFFFF, 0);
