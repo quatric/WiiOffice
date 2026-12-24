@@ -1041,7 +1041,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:lang")) {
             s->rf.lang = lang_keep(a);
         } else if (!strcmp(el, "w:rtl")) {
-            s->rf.rtl = onoff(a);
+            s->rf.rtl = onoff(a) ? s->rf.rtl | 1 : s->rf.rtl & ~1;
         } else if (!strcmp(el, "w:w")) {
             const char *v = attr(a, "w:val");
             int pct = v ? whole(v) : 0;
@@ -1135,8 +1135,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             curfmt = s->rf;
             if (t && !strcmp(t, "page"))
                 ed_pagebreak();
-            else
+            else {
+                if (t && !strcmp(t, "column")) curfmt.rtl |= 2;
                 ed_insert_cp('\n');
+            }
         }
     }
 }
@@ -1652,7 +1654,7 @@ static void put_rpr(Buf *b, Fmt f)
     }
     if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
     if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");
-    if (f.rtl) buf_s(b, "<w:rtl/>");
+    if (f.rtl & 1) buf_s(b, "<w:rtl/>");
     if (f.lang && f.lang <= nlangs) {
         buf_s(b, "<w:lang");
         buf_s(b, langs[f.lang - 1]);
@@ -1904,6 +1906,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
                     buf_s(b, p->t[k] == '\t'     ? "<w:tab/>"
                              : p->t[k] == 0xAD   ? "<w:softHyphen/>"
                              : p->t[k] == 0x2011 ? "<w:noBreakHyphen/>"
+                             : f.rtl & 2         ? "<w:br w:type=\"column\"/>"
                                                  : "<w:br/>");
                 buf_s(b, "</w:r>");
                 k++;

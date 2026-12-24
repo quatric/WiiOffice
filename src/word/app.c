@@ -3664,6 +3664,7 @@ static void click_in_doc(void)
         if (D.p[caret.p].len) {
             Para *pp = &D.p[caret.p];
             curfmt = fmt_of(pp->f[caret.i > 0 ? caret.i - 1 : 0]);
+            curfmt.rtl &= 1; /* a new break typed after a column break is an ordinary one */
         }
     }
     if (moving) {

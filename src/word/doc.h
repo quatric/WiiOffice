@@ -16,7 +16,7 @@ typedef struct {
     u16 scale;  /* letter width in percent, 0 is the usual; kept for the file only */
     u16 face;   /* 1 + the typeface the file named, where font is only the nearest of ours; see docx.c */
     u16 lang;   /* 1 + the language the file gave it, kept for the file only; see docx.c */
-    u16 rtl;    /* marked as reading right to left, likewise */
+    u16 rtl;    /* kept for the file only: 1 marked as reading right to left, 2 on a break that is a column break */
 } Fmt;          /* size2 = half-points */
 enum {
     F_B = 1,
