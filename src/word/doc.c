@@ -3118,6 +3118,60 @@ void ed_cross_ref(int heading)
     ed_insert_utf8(line);
 }
 
+void uline_draw(int kind, int blank, float x, float w, float y, float k, float thin, BoxFn box, void *ud)
+{
+    /* the names in docx.c: single words thick dotted dottedHeavy dash dashedHeavy dashLong dashLongHeavy dotDash
+     * dashDotHeavy dotDotDash dashDotDotHeavy wave wavyHeavy wavyDouble */
+    static const u8 heavy[16] = {0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0};
+    static const u8 runs[16][6] = {{0},
+                                   {0},
+                                   {0},
+                                   {2, 2},
+                                   {2, 2},
+                                   {6, 4},
+                                   {6, 4},
+                                   {12, 4},
+                                   {12, 4},
+                                   {2, 2, 6, 2},
+                                   {2, 2, 6, 2},
+                                   {2, 2, 2, 2, 6, 2},
+                                   {2, 2, 2, 2, 6, 2}}; /* on, off, ... in half points */
+    if (kind < 0 || kind > 15) kind = 0;
+    if (kind == 1 && blank) return; /* words only */
+    float h = heavy[kind] ? thin * 2 : thin;
+    if (kind >= 13) { /* wavy: short steps up and down, in time with the page rather than the letter */
+        float step = k, end = x + w;
+        for (float at = x; at < end - 0.01f;) {
+            int n = (int)floorf(at / step + 0.001f);
+            float next = fminf((n + 1) * step, end);
+            int ph = ((n % 4) + 4) % 4;
+            float dy = (ph == 0 ? -1 : ph == 2 ? 1 : 0) * k;
+            box(ud, at, y + dy, next - at, h);
+            if (kind == 15) box(ud, at, y + dy + 3 * k, next - at, h);
+            at = next > at ? next : end;
+        }
+        return;
+    }
+    float period = 0;
+    for (int i = 0; i < 6; i++)
+        period += runs[kind][i] * k / 2;
+    if (period <= 0) {
+        box(ud, x, y, w, h);
+        return;
+    }
+    for (float start = floorf(x / period) * period; start < x + w; start += period) {
+        float at = start;
+        for (int i = 0; i < 6; i++) {
+            float len = runs[kind][i] * k / 2;
+            if (!(i & 1)) {
+                float a = fmaxf(at, x), b = fminf(at + len, x + w);
+                if (b > a) box(ud, a, y, b - a, h);
+            }
+            at += len;
+        }
+    }
+}
+
 /* ------------------------------------------------------------ spelling */
 /* a letter that can be part of a word; a curly apostrophe counts as a straight one */
 static int word_letter(u32 c)

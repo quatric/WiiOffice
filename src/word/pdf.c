@@ -14,6 +14,16 @@
 
 #define PUT PDFW_PUT
 
+typedef struct {
+    PdfOut *o;
+    u32 col;
+} PdfInk;
+static void pdf_box(void *ud, float x, float y, float w, float h)
+{
+    PdfInk *k = ud;
+    pdfw_box(k->o, x, y, w, h, k->col);
+}
+
 static int face_no(Fmt f)
 {
     return (f.font & 1) * 4 + (f.flags & F_B ? 1 : 0) + (f.flags & F_I ? 2 : 0);
@@ -54,7 +64,10 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             continue;
         }
         if ((f.flags & F_HL) && cp != '\n') pdfw_box(o, x, top, adv, l->h, hl_colors[f.hl < HL_COUNT ? f.hl : 0]);
-        if (((f.flags & F_U) || f.link) && cp != '\n') pdfw_box(o, x, base + 1.5f, adv, 0.7f, col);
+        if (((f.flags & F_U) || f.link) && cp != '\n') {
+            PdfInk ink = {o, col};
+            uline_draw(f.link ? 0 : f.uline, cp == ' ' || cp == '\t', x, adv, base + 1.5f, 1, 0.7f, pdf_box, &ink);
+        }
         if ((f.flags & F_DBLU) && cp != '\n') {
             pdfw_box(o, x, base + 1.5f, adv, 0.6f, col);
             pdfw_box(o, x, base + 3.5f, adv, 0.6f, col);

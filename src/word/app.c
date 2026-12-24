@@ -202,6 +202,10 @@ static unsigned tab_click_frame;
 static int backstage, bs_page; /* bs_page: 0 info, 1 open */
 static char path[256];
 static float zoom = 1.0f;
+static void uline_box(void *ud, float x, float y, float w, float h)
+{
+    gfx_rect(x, y, w, h, *(const u32 *)ud);
+}
 static int show_marks; /* spaces, tabs and paragraph ends drawn */ /* pixels per point */
 static float scroll_y, scroll_x;
 static int want_scroll;
@@ -2447,11 +2451,11 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             gfx_rect(pen, base + 1.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
             gfx_rect(pen, base + 3.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
         }
-        if (((f.flags & F_U) || f.link) && cp != '\n')
-            gfx_rect(pen, base + 1.5f, adv * zoom, 1,
-                     f.link    ? RGB(5, 99, 193)
-                     : f.color ? ((f.color << 8) | 255)
-                               : RGB(0, 0, 0));
+        if (((f.flags & F_U) || f.link) && cp != '\n') {
+            u32 ink = f.link ? RGB(5, 99, 193) : f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
+            uline_draw(f.link ? 0 : f.uline, cp == ' ' || cp == '\t', pen, adv * zoom, base + 1.5f, zoom, 1, uline_box,
+                       &ink);
+        }
         if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
         while (wrong < nwrong && i >= wrong_to[wrong])
             wrong++;
