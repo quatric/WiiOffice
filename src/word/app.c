@@ -2353,8 +2353,8 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
     float xcur = 0, pen = x0;
     if (p->shade) {
         float in = p->indent * 36 * zoom;
-        gfx_rect(plx + (PG.ml + l->cx0) * zoom + in, y, col_width() * zoom - in, l->h * zoom + 0.5f,
-                 ((p->shade & 0xFFFFFF) << 8) | 255);
+        gfx_rect(plx + (PG.ml + l->cx0) * zoom + in, y, col_width() * zoom - in - p->rind / 20.0f * zoom,
+                 l->h * zoom + 0.5f, ((p->shade & 0xFFFFFF) << 8) | 255);
     }
     /* selection background first */
     if (has_sel) {

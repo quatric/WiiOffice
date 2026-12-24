@@ -319,7 +319,7 @@ typedef struct {
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
     u8 link; /* the hyperlink being read */
-    int style, align, list, pbbefore, pbdr, hr, keep;
+    int style, align, list, pbbefore, pbdr, hr, keep, rind;
     int sp_before, sp_after; /* the paragraph's own, in twentieths of a point; -1 is what the style says */
     u32 shade;
     int depth_skip;     /* inside w:instrText / drawing etc. */
@@ -772,7 +772,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->align = AL_LEFT;
         s->list = 0;
         s->pbbefore = 0;
-        s->keep = 0;
+        s->keep = s->rind = 0;
         s->sp_before = s->sp_after = -1;
         s->pbdr = s->hr = 0;
         s->shade = 0;
@@ -814,15 +814,18 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else if (!strcmp(el, "w:jc")) {
             const char *v = attr(a, "w:val");
             if (v)
-                s->align = !strcmp(v, "center")                         ? AL_CENTER
-                           : (!strcmp(v, "right") || !strcmp(v, "end")) ? AL_RIGHT
-                           : !strcmp(v, "both")                         ? AL_JUSTIFY
-                                                                        : AL_LEFT;
+                s->align = !strcmp(v, "center")                             ? AL_CENTER
+                           : (!strcmp(v, "right") || !strcmp(v, "end"))     ? AL_RIGHT
+                           : !strcmp(v, "both") || !strcmp(v, "distribute") ? AL_JUSTIFY
+                                                                            : AL_LEFT;
         } else if (!strcmp(el, "w:ind")) {
             const char *v = attr(a, "w:left");
             if (!v) v = attr(a, "w:start");
             int tw = v ? whole(v) : 0;
             if (s->list) tw -= 720;
+            const char *right = attr(a, "w:right");
+            if (!right) right = attr(a, "w:end");
+            if (right && whole(right) > 0) s->rind = whole(right) > 31680 ? 31680 : whole(right);
             D.p[caret.p].indent = tw >= 360 ? (tw + 360) / 720 > 8 ? 8 : (tw + 360) / 720 : 0;
             const char *first = attr(a, "w:firstLine"), *hang = attr(a, "w:hanging");
             D.p[caret.p].first = first && whole(first) >= 360;
@@ -1101,6 +1104,7 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->list = s->list;
         p->pagebreak = s->pbbefore;
         p->keep = s->keep;
+        p->rind = s->rind;
         if (s->sp_before >= 0) p->before = s->sp_before / 20.0f; /* over what the style just gave it */
         if (s->sp_after >= 0) p->after = s->sp_after / 20.0f;
         p->hr = s->hr;
@@ -1601,12 +1605,16 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(b, t);
     }
     buf_s(b, "/>");
-    if (p->indent || p->first) {
+    if (p->indent || p->first || p->rind) {
         int hang = p->first == 2 && !p->list;
         snprintf(t, sizeof t, "<w:ind w:left=\"%d\"%s/>", (p->indent + hang) * 720 + (p->list ? 720 : 0),
                  hang                   ? " w:hanging=\"720\""
                  : p->first && !p->list ? " w:firstLine=\"720\""
                                         : "");
+        if (p->rind) { /* into the element just written */
+            char *end = strstr(t, "/>");
+            if (end) snprintf(end, sizeof t - (end - t), " w:right=\"%d\"/>", p->rind);
+        }
         buf_s(b, t);
     }
     if (p->align) {

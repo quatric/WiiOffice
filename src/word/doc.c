@@ -502,7 +502,7 @@ static void table_break(Para *p, float avail)
 
 static void para_break(Para *p)
 {
-    float avail = col_width() - para_indent(p);
+    float avail = col_width() - para_indent(p) - p->rind / 20.0f;
     if (avail < 20) avail = 20;
     p->nln = 0;
     if (p->tbl) {
@@ -2957,7 +2957,7 @@ int ed_insert_cover(const char *date)
         Para *p = &D.p[i];
         p->style = ST_NORMAL;
         p->before = p->after = 0;
-        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = p->keep = 0;
+        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = p->keep = p->rind = 0;
     }
     D.p[n - spare].pagebreak = 1;
     D.p[n - spare].dirty = 1;
@@ -3014,7 +3014,7 @@ int ed_insert_caption(const char *words)
     if (!doc_ins_para(++at)) return 0;
     Para *p = &D.p[at];
     p->style = ST_NORMAL;
-    p->list = p->tbl = p->pic = p->pagebreak = p->indent = p->keep = 0;
+    p->list = p->tbl = p->pic = p->pagebreak = p->indent = p->keep = p->rind = 0;
     p->align = D.p[at - 1].pic ? D.p[at - 1].align : AL_LEFT;
     const char *kind = table ? "Table" : "Figure";
     char line[NOTELEN];

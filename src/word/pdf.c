@@ -26,7 +26,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
     if (p->pic) return;
     if (p->shade) {
         float in = p->indent * 36;
-        pdfw_box(o, PG.ml + l->cx0 + in, top, col_width() - in, l->h, p->shade & 0xFFFFFF);
+        pdfw_box(o, PG.ml + l->cx0 + in, top, col_width() - in - p->rind / 20.0f, l->h, p->shade & 0xFFFFFF);
     }
     u8 run[256];
     int n = 0, face = 0;

@@ -62,6 +62,7 @@ typedef struct {
     float pw, ph;
     int crop[4]; /* what is cut off the picture: left, top, right, bottom, in 100000ths */
     u8 spread;   /* line spacing in tenths; 0 is single */
+    u16 rind;    /* how far its lines stop short of the right margin, in twentieths of a point */
     u8 indent;   /* steps of half an inch */
     u8 hr;       /* 1 a line across the page under it, 2 a box round it */
     u8 drop;     /* its first letter stands three lines tall */
