@@ -62,6 +62,7 @@ enum {
     CMD_ALIGN,
     CMD_FILLMENU,
     CMD_FILL,
+    CMD_SHADE,
     CMD_LINEMENU,
     CMD_DASH,
     CMD_LINE,
@@ -2738,6 +2739,27 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Theme Accent", CMD_FILL, COLOR_ACCENT, THEMES[DK.theme].accent[0], 0);
         for (int i = 0; i < 10; i++)
             ui_popup_add(palette_names[i], CMD_FILL, palette[i], palette[i], 0);
+        ui_popup_add("Shade downwards", CMD_SHADE, 2, 0xFFFFFFFF, 0);
+        ui_popup_add("Shade across", CMD_SHADE, 1, 0xFFFFFFFF, 0);
+        break;
+    case CMD_SHADE: /* from the colour it has to white, down or across */
+        if (o) {
+            int done = 0;
+            ckpt();
+            for (int i = 0; i < CS()->n; i++) {
+                Obj *t = &CS()->o[i];
+                if (!chosen(i) || (t->type != OB_RECT && t->type != OB_TEXT)) continue;
+                if (t->fill == COLOR_NONE) t->fill = COLOR_ACCENT;
+                t->paint = SHADE_OWN, t->paint_for = t->fill;
+                t->shade_way = (u8)arg, t->shade_to = 0xFFFFFF;
+                t->clear = 0;
+                done = 1;
+            }
+            if (done)
+                deck_modified = 1;
+            else
+                ui_toast("Rectangles and text boxes can be shaded.");
+        }
         break;
     case CMD_FILL:
         if (o) {
@@ -2748,7 +2770,7 @@ static void do_cmd(int cmd, int arg)
                     t->p[tcell].filled = arg != COLOR_NONE;
                     t->p[tcell].cfill = arg;
                 } else if (chosen(i) && t->type != OB_LINE && t->type != OB_ARROW && t->type != OB_PIC)
-                    t->fill = arg;
+                    t->fill = arg, t->paint = 0, t->shade_way = 0; /* a plain colour again */
             }
             deck_modified = 1;
         }

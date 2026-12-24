@@ -36,6 +36,8 @@ enum { TR_NONE, TR_FADE, TR_PUSH, TR_WIPE, TR_COVER, TR_ZOOM, TR_SPLIT, TR_BLIND
 enum { NUM_ARABIC, NUM_ALPHA_LC, NUM_ALPHA_UC, NUM_ROMAN_LC, NUM_ROMAN_UC };
 enum { NUM_PERIOD, NUM_PAREN, NUM_BOTH, NUM_PLAIN };
 
+#define SHADE_OWN 0xFFFF /* Obj.paint of a shading chosen here, which saving writes out itself */
+
 typedef struct {
     char *s;
     u8 flags, align, font, bullet;

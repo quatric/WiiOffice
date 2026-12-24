@@ -2303,8 +2303,15 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         buf_s(b, kept_xml[o->geom - 1]);
     else
         buf_f(b, "<a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>", geoms[o->type]);
-    int painted = o->paint && o->paint <= nkept && o->fill == o->paint_for;
-    if (painted)
+    int own = o->paint == SHADE_OWN && o->shade_way && o->fill == o->paint_for && o->fill != COLOR_NONE;
+    int painted = own || (o->paint && o->paint <= nkept && o->fill == o->paint_for);
+    if (own) { /* from the filling's colour to the other, the way it was asked for */
+        buf_s(b, "<a:gradFill rotWithShape=\"1\"><a:gsLst><a:gs pos=\"0\">");
+        put_color(b, o->fill);
+        buf_s(b, "</a:gs><a:gs pos=\"100000\">");
+        put_color(b, o->shade_to);
+        buf_f(b, "</a:gs></a:gsLst><a:lin ang=\"%d\" scaled=\"0\"/></a:gradFill>", (o->shade_way - 1) * 5400000);
+    } else if (painted)
         buf_s(b, kept_xml[o->paint - 1]);
     else
         put_fill(b, o->fill);
