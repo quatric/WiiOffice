@@ -746,6 +746,38 @@ void ed_foot_set(int id, const char *text)
     doc_modified = 1;
 }
 
+/* what a heading needs under it on the same page: any headings after it, then two lines of what they head */
+static float heading_keeps(int pi)
+{
+    float need = 0;
+    for (int i = pi; i < D.n && i < pi + 6; i++) {
+        Para *p = &D.p[i];
+        if (i > pi && (p->pagebreak || p->tbl)) return i == pi + 1 ? 0 : need;
+        if (p->dirty || !p->nln) para_break(p);
+        int head = p->style >= ST_H1 && p->style <= ST_H3;
+        if (i > pi) need += p->before;
+        /* text of three lines or fewer cannot be split, so all of it has to follow */
+        for (int li = 0; li < p->nln && (head || li < 2 || p->nln <= 3); li++)
+            need += p->ln[li].h;
+        if (!head) return need;
+        need += p->after;
+    }
+    return need;
+}
+
+/* The line to start the next column before, going on from line li at height y; past the last when the rest fits.
+ * No line of a paragraph is left alone at the foot or the head of a column, as Word does by default. */
+static int column_break(const Para *p, int li, float y, float high)
+{
+    int k = li;
+    while (k < p->nln && !(y + p->ln[k].h > high + 0.01f && y > 0))
+        y += p->ln[k++].h;
+    if (k == p->nln) return k;
+    if (p->nln - k < 2) k = p->nln - 2; /* take one more over, so that two go together */
+    if (k - li < 2) return li;          /* too few would be left: take them all over */
+    return k;
+}
+
 void doc_layout(void)
 {
     ed_number_feet();
@@ -794,9 +826,21 @@ void doc_layout(void)
         /* a drop cap and the three lines beside it stay together, even when the paragraph is shorter */
         float tall = drop_size(p) ? 3 * drop_line(p) : 0, used = 0;
         if (tall && y > 0 && y + tall > contentH + 0.01f) NEXT_COLUMN();
+        if (y > 0 && p->style >= ST_H1 && p->style <= ST_H3) {
+            float need = heading_keeps(pi);
+            if (need <= contentH && y + need > contentH + 0.01f) NEXT_COLUMN();
+        }
+        int brk = tall || p->pic ? p->nln : column_break(p, 0, y, contentH);
+        if (!brk && y > 0) { /* none of it may stay behind */
+            NEXT_COLUMN();
+            brk = column_break(p, 0, y, contentH);
+        }
         for (int li = 0; li < p->nln; li++) {
             Ln *l = &p->ln[li];
-            if (y + l->h > contentH + 0.01f && y > 0) NEXT_COLUMN();
+            if (y > 0 && (li == brk || y + l->h > contentH + 0.01f)) {
+                NEXT_COLUMN();
+                brk = tall || p->pic ? p->nln : column_break(p, li, y, contentH);
+            }
             l->cx0 = column * across;
             l->absy = page * (PG.h + PAGE_GAP) + PG.mt + y;
             y += l->h;
