@@ -295,8 +295,27 @@ static int month_named(const char *w)
 }
 
 /* 28-Mar-2024, 28 March 24 or March 28, 2024 */
+static void serial_to_ymd(double serial, int *y, int *m, int *d);
+
+/* 1 May, 1-May or May 1: a day of this year */
+static int day_of_this_year(const char *s, int *y, int *m, int *d)
+{
+    char word[16];
+    int used = 0;
+    if (sscanf(s, "%2d%*1[- ]%9[A-Za-z]%n", d, word, &used) != 2 || !used || s[used]) {
+        used = 0;
+        if (sscanf(s, "%9[A-Za-z]%*1[- ]%2d%n", word, d, &used) != 2 || !used || s[used]) return 0;
+    }
+    if (!isdigit((unsigned char)s[used - 1]) && !isdigit((unsigned char)*s)) return 0;
+    if (!(*m = month_named(word))) return 0;
+    int mm, dd;
+    serial_to_ymd(floor(date_serial_today()), y, &mm, &dd);
+    return 1;
+}
+
 static int named_date(const char *s, int *y, int *m, int *d)
 {
+    if (day_of_this_year(s, y, m, d)) return 1;
     char word[16];
     int used = 0, digits;
     if (sscanf(s, "%2d%*1[- ]%9[A-Za-z]%*1[- ]%n%4d", d, word, &digits, y) == 3)
