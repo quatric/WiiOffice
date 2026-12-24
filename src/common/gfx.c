@@ -290,6 +290,13 @@ void gfx_frame(float x, float y, float w, float h, u32 c)
         pdfw_frame(to_pdf, x, y, w, h, c);
         return;
     }
+    if (spin_deg != 0) { /* four thin bars, which turn */
+        gfx_rect(x, y, w, 1, c);
+        gfx_rect(x, y + h - 1, w, 1, c);
+        gfx_rect(x, y, 1, h, c);
+        gfx_rect(x + w - 1, y, 1, h, c);
+        return;
+    }
     GRRLIB_Rectangle(x, y, w, h, c, false);
 }
 void gfx_line(float x1, float y1, float x2, float y2, u32 c)

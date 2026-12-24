@@ -4138,6 +4138,24 @@ static void handles(const Obj *o, float hx[8], float hy[8], int *n)
     *n = 4;
 }
 
+/* how far round a shape's box and handles are drawn and grabbed, in degrees: as far as the shape itself */
+static float box_turn(const Obj *o)
+{
+    Obj box;
+    if (!o || !o->rot || edit_obj >= 0 || o->type == OB_PIC || o->type == OB_TABLE || o->type == OB_LINE ||
+        o->type == OB_ARROW || group_box(&box))
+        return 0;
+    return o->rot / 60000.0f;
+}
+
+/* turns a point deg degrees clockwise about cx,cy */
+static void turn_about(float *x, float *y, float cx, float cy, float deg)
+{
+    float c = cosf(deg * (float)(M_PI / 180)), s = sinf(deg * (float)(M_PI / 180)), dx = *x - cx, dy = *y - cy;
+    *x = cx + dx * c - dy * s;
+    *y = cy + dx * s + dy * c;
+}
+
 static void canvas_draw_and_point(void)
 {
     float sx, sy, k;
@@ -4248,6 +4266,8 @@ static void canvas_draw_and_point(void)
         float x, y, w, h;
         ob_bounds(so, &x, &y, &w, &h);
         u32 c = edit_obj >= 0 ? RGB(80, 150, 240) : C_ORANGE;
+        float spin = box_turn(so);
+        if (spin != 0) gfx_spin(sx + (x + w / 2) * k, sy + (y + h / 2) * k, spin);
         if (so->type != OB_LINE && so->type != OB_ARROW) {
             gfx_frame(sx + x * k - 1, sy + y * k - 1, w * k + 2, h * k + 2, c);
         }
@@ -4261,6 +4281,7 @@ static void canvas_draw_and_point(void)
             gfx_rect(sx + hx[i] * k - 4, sy + hy[i] * k - 4, 8, 8, C_WHITE);
             gfx_frame(sx + hx[i] * k - 4, sy + hy[i] * k - 4, 8, 8, c);
         }
+        if (spin != 0) gfx_spin(0, 0, 0);
     }
     gfx_unclip();
     /* pointer */
@@ -4270,9 +4291,13 @@ static void canvas_draw_and_point(void)
     if (ui.click && in_canvas) {
         ui_consume();
         int hh = -1;
-        if (so && edit_obj < 0)
+        if (so && edit_obj < 0) {
+            float qx = mx, qy = my, x, y, w, h;
+            ob_bounds(so, &x, &y, &w, &h);
+            turn_about(&qx, &qy, sx + (x + w / 2) * k, sy + (y + h / 2) * k, -box_turn(so));
             for (int i = 0; i < nh; i++)
-                if (fabsf(mx - (sx + hx[i] * k)) < 7 && fabsf(my - (sy + hy[i] * k)) < 7) hh = i;
+                if (fabsf(qx - (sx + hx[i] * k)) < 7 && fabsf(qy - (sy + hy[i] * k)) < 7) hh = i;
+        }
         if (hh >= 0) {
             ckpt();
             drag = D_SIZE;
@@ -4481,7 +4506,10 @@ static void canvas_draw_and_point(void)
                     y += h;
                     h = -h;
                 }
-                float x2 = x + w, y2 = y + h, nx = floorf(px + 0.5f), ny = floorf(py + 0.5f);
+                /* a turned shape is sized along its own sides: the pointer is turned back into its frame */
+                float spin = nsizing ? 0 : box_turn(o), cx0 = x + w / 2, cy0 = y + h / 2, lx = px, ly = py;
+                turn_about(&lx, &ly, cx0, cy0, -spin);
+                float x2 = x + w, y2 = y + h, nx = floorf(lx + 0.5f), ny = floorf(ly + 0.5f);
                 switch (drag_h) {
                 case 0:
                     x = fminf(nx, x2 - 12);
@@ -4511,10 +4539,16 @@ static void canvas_draw_and_point(void)
                     else
                         y2 = y + nh;
                 }
-                o->x = x;
-                o->y = y;
                 o->w = x2 - x;
                 o->h = y2 - y;
+                if (spin != 0) { /* so that the corner opposite the one dragged stays where it is on the slide */
+                    float mx2 = x + o->w / 2, my2 = y + o->h / 2;
+                    turn_about(&mx2, &my2, cx0, cy0, spin);
+                    x = mx2 - o->w / 2;
+                    y = my2 - o->h / 2;
+                }
+                o->x = x;
+                o->y = y;
             }
             float kx = nsizing && d_ow > 0.5f ? whole.w / d_ow : 1, ky = nsizing && d_oh > 0.5f ? whole.h / d_oh : 1;
             for (int i = 0; i < nsizing; i++) {

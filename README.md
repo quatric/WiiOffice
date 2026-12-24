@@ -41,6 +41,6 @@ Copy a folder from `dist/apps/` to `/apps/` on the SD card.
 ## Limitations
 
 - Tested in Dolphin only; not checked against real Office.
-- PowerPoint: mixed formatting in a paragraph shows bold, italic, colour, underline and strikethrough (not size or typeface). It follows your typing, and is dropped if you change the whole paragraph's format or replace most of its words. Charts and most animations are dropped (tables, appear-on-click and slide transitions are kept). The selection box of a rotated shape does not turn, its text is upright while being edited. PNG and JPEG pictures are drawn, other kinds are kept but shown as placeholders.
+- PowerPoint: mixed formatting in a paragraph shows bold, italic, colour, underline and strikethrough (not size or typeface). It follows your typing, and is dropped if you change the whole paragraph's format or replace most of its words. Charts and most animations are dropped (tables, appear-on-click and slide transitions are kept). A rotated shape's text is upright while being edited. PNG and JPEG pictures are drawn, other kinds are kept but shown as placeholders.
 - Excel: formatting on part of a cell's text shows bold, italic, colour, underline and strikethrough (not size or typeface, and not in turned or justified cells), and follows your edits to the words, unless you replace most of them. Right-to-left sheets are kept in the file but not acted on. Iterative calculation (Formulas tab, Iterate) runs up to 100 rounds.
 - Excel: most common functions are there; unsupported ones evaluate to an error.
