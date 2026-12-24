@@ -162,6 +162,8 @@ typedef struct {
     int math_depth;
     int nopics, skip, kind, cur;
     int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end, in_lnSpc;
+    int in_tcpr, in_edge, filled, cellv; /* a table cell's properties */
+    u32 cfill;
     s32 rot;
     int quarter, flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
         p_has_text;
@@ -831,11 +833,25 @@ static void sl_start(void *ud, const char *el0, const char **a)
     } else if ((!strcmp(el, "tailEnd") || !strcmp(el, "headEnd")) && p->in_ln) {
         const char *t = attr(a, "type");
         if (t && strcmp(t, "none")) p->arrow = 1;
+    } else if (!strcmp(el, "tcPr")) {
+        p->in_tcpr = 1;
+        const char *v = attr(a, "anchor");
+        p->cellv = v ? !strcmp(v, "ctr") ? 1 : !strcmp(v, "b") ? 2 : 0 : 0;
+    } else if (p->in_tcpr && !strncmp(el, "ln", 2)) {
+        p->in_edge = 1; /* a border, whose colour is not the cell's */
     } else if (!strcmp(el, "solidFill")) {
-        p->fctx = p->in_rPr ? 3 : p->in_end ? 3 : p->in_ln ? 2 : p->in_bg ? 5 : p->in_spPr ? 1 : 0;
+        p->fctx = p->in_tcpr   ? p->in_edge ? 0 : 6
+                  : p->in_rPr  ? 3
+                  : p->in_end  ? 3
+                  : p->in_ln   ? 2
+                  : p->in_bg   ? 5
+                  : p->in_spPr ? 1
+                               : 0;
     } else if ((!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr")) && p->fctx) {
         u32 c = parse_clr(el, a);
-        if (p->fctx == 1)
+        if (p->fctx == 6)
+            p->cfill = c, p->filled = 1;
+        else if (p->fctx == 1)
             o->fill = o->clearfill = c, o->clear = 0;
         else if (p->fctx == 2)
             o->line = c;
@@ -998,6 +1014,10 @@ static void sl_end(void *ud, const char *el0)
         p->in_bg = 0;
     else if (!strcmp(el, "solidFill"))
         p->fctx = 0;
+    else if (!strcmp(el, "tcPr"))
+        p->in_tcpr = 0;
+    else if (p->in_tcpr && !strncmp(el, "ln", 2))
+        p->in_edge = 0;
     else if (!strcmp(el, "spPr")) {
         p->in_spPr = 0;
         p->in_ln = 0;
@@ -1287,6 +1307,7 @@ static void read_cell(Obj *table, const char *tc, long n)
         while (len && cell->s[len - 1] == '\n')
             cell->s[--len] = 0;
     }
+    if (cell) cell->filled = p.filled, cell->cfill = p.cfill, cell->cellv = p.cellv;
     if (c) obj_free(c);
     free(tmp.o);
 }
@@ -1831,6 +1852,8 @@ static const char *NS =
 #define GRPHDR                                                                                                         \
     "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
 
+static void put_fill(Buf *b, u32 c);
+
 static void put_table(Buf *b, const Obj *o, int id)
 {
     buf_f(
@@ -1869,7 +1892,15 @@ static void put_table(Buf *b, const Obj *o, int id)
                 put_para(b, &o->p[i]);
             else
                 buf_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
-            buf_s(b, "</a:txBody><a:tcPr/></a:tc>");
+            const SPara *cell = i < o->np ? &o->p[i] : NULL;
+            buf_s(b, "</a:txBody><a:tcPr");
+            if (cell && cell->cellv) buf_s(b, cell->cellv == 1 ? " anchor=\"ctr\"" : " anchor=\"b\"");
+            if (cell && cell->filled) {
+                buf_s(b, ">");
+                put_fill(b, cell->cfill);
+                buf_s(b, "</a:tcPr></a:tc>");
+            } else
+                buf_s(b, "/></a:tc>");
         }
         buf_s(b, "</a:tr>");
     }

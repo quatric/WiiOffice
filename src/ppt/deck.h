@@ -44,11 +44,13 @@ typedef struct {
     u16 face;  /* 1 + the typeface the file named, where font is only the nearest of ours */
     u16 size2;
     u32 color;
-    u8 level;       /* how deep in the list, 0 to 8 */
-    u16 frame;      /* 1 + the list and spacing settings the file gave it; see pptx.c */
-    u16 mark, from; /* the bullet character, 0 for a dot; the number a list starts at, 0 for one */
-    u8 numbering;   /* NUM_ kind in the low three bits, NUM_ punctuation above */
-} SPara;            /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
+    u8 level;         /* how deep in the list, 0 to 8 */
+    u16 frame;        /* 1 + the list and spacing settings the file gave it; see pptx.c */
+    u16 mark, from;   /* the bullet character, 0 for a dot; the number a list starts at, 0 for one */
+    u8 numbering;     /* NUM_ kind in the low three bits, NUM_ punctuation above */
+    u8 filled, cellv; /* a table cell: whether it has a colour of its own, and 0 top, 1 middle, 2 foot */
+    u32 cfill;        /* that colour, as Obj.fill */
+} SPara;              /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
 
 typedef struct {
     int type, ph;
@@ -151,6 +153,8 @@ const char *deck_face_name(int face);
 /* how far across (or down) a table its column c (row r) starts, from 0 to 1 */
 float table_left(const Obj *o, int c);
 float table_top(const Obj *o, int r);
+/* the colour of lettering that shows on a cell of this one */
+u32 table_ink(u32 back);
 /* how many rows and columns the cell at (r, c) covers; 0 and 0 if it is under another */
 void table_span(const Obj *o, int r, int c, int *rows, int *cols);
 /* the cell showing at this place, both from 0 to 1 */

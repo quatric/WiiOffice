@@ -2744,7 +2744,11 @@ static void do_cmd(int cmd, int arg)
             ckpt();
             for (int i = 0; i < CS()->n; i++) {
                 Obj *t = &CS()->o[i];
-                if (chosen(i) && t->type != OB_LINE && t->type != OB_ARROW && t->type != OB_PIC) t->fill = arg;
+                if (t == table_sel() && tcell < t->np) { /* in a table it is the cell being worked in */
+                    t->p[tcell].filled = arg != COLOR_NONE;
+                    t->p[tcell].cfill = arg;
+                } else if (chosen(i) && t->type != OB_LINE && t->type != OB_ARROW && t->type != OB_PIC)
+                    t->fill = arg;
             }
             deck_modified = 1;
         }
@@ -4204,7 +4208,9 @@ static void canvas_draw_and_point(void)
             char before[200];
             snprintf(before, sizeof before, "%.*s", (int)(p->s + at - line), line);
             gfx_rect(bx + 6 * k + gfx_text_w(0, px, before), ly - px * 0.8f, 1.5f, px,
-                     tcell < t->cols ? RGB(255, 255, 255) : RGB(0, 0, 0));
+                     t->p[tcell].filled ? table_ink(theme_color(t->p[tcell].cfill, 1))
+                     : tcell < t->cols  ? RGB(255, 255, 255)
+                                        : RGB(0, 0, 0));
         }
     }
     for (int i = 0; i < s->n; i++) {

@@ -322,6 +322,12 @@ float table_top(const Obj *o, int r)
     return share(o->trh, o->rows, r);
 }
 
+u32 table_ink(u32 back)
+{
+    int light = (back >> 16 & 255) * 3 + (back >> 8 & 255) * 6 + (back & 255);
+    return light > 1300 ? RGB(30, 30, 30) : RGB(255, 255, 255);
+}
+
 void table_span(const Obj *o, int r, int c, int *rows, int *cols)
 {
     *rows = *cols = 0;
@@ -1270,7 +1276,13 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                 if (!rs) continue;
                 float cx = x + table_left(o, c) * w, cy = y + table_top(o, r) * h;
                 float cw = x + table_left(o, c + cs) * w - cx, rh = y + table_top(o, r + rs) * h - cy;
-                if (!r)
+                const SPara *own = i < o->np && o->p[i].filled && o->p[i].cfill != COLOR_NONE ? &o->p[i] : NULL;
+                u32 ink = r == 0 ? RGB(255, 255, 255) : RGB(30, 30, 30);
+                if (own) {
+                    u32 back = theme_color(own->cfill, 1);
+                    ink = table_ink(back);
+                    srect(cx, cy, cw, rh, rgba(back));
+                } else if (!r)
                     srect(cx, cy, cw, rh, head);
                 else if (!(r & 1))
                     srect(cx, cy, cw, rh, RGB(235, 238, 245));
@@ -1284,11 +1296,18 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
                 if (px < 2) continue;
                 gfx_clip((int)cx + 2, (int)cy + 1, (int)cw - 3, (int)rh - 1);
                 float ly = cy + px + 4 * k;
+                if (p->cellv) { /* in the middle of the cell, or at its foot */
+                    int lines = 1;
+                    for (const char *t = p->s; *t; t++)
+                        lines += *t == '\n';
+                    float room = rh - lines * px * 1.15f - 8 * k;
+                    if (room > 0) ly += p->cellv == 2 ? room : room / 2;
+                }
                 for (const char *t = p->s; t; ly += px * 1.15f) {
                     const char *e = strchr(t, '\n');
                     char line[200];
                     snprintf(line, sizeof line, "%.*s", e ? (int)(e - t) : (int)strlen(t), t);
-                    gfx_text(0, px, line, cx + 6 * k, ly, r == 0 ? RGB(255, 255, 255) : RGB(30, 30, 30));
+                    gfx_text(0, px, line, cx + 6 * k, ly, ink);
                     t = e ? e + 1 : NULL;
                 }
                 gfx_unclip();
