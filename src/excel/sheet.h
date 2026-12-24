@@ -53,6 +53,7 @@ typedef struct {
     u8 valign; /* 0 bottom, 1 top, 2 middle */
     u8 indent; /* steps in from the side the text is aligned to */
     u8 turn;   /* how a file angles the text; written back, not drawn here */
+    u8 code;   /* 1 + a number format of the workbook's own, or 0; numfmt is then the nearest built-in one */
 } CStyle;      /* colors 0xRRGGBB; color 0 = auto */
 enum { BD_L = 1, BD_T = 2, BD_R = 4, BD_B = 8, BD_ALL = 15, BD_DBL = 16 /* the bottom one is two lines */ };
 
@@ -198,6 +199,15 @@ extern int book_dropped; /* cells and sheets a loaded file has beyond the limits
 
 u16 style_intern(CStyle s);
 CStyle style_get(u16 id);
+#define NF_OWN   128 /* and up: a format of the workbook's own */
+#define MAXCODES 64
+int code_add(const char *code, int nearest); /* what goes in CStyle.code; 0 when there is no room */
+const char *code_text(int code);             /* the format as written, or NULL */
+int code_count(void);
+static inline int style_nf(CStyle s) /* what to show a number with */
+{
+    return s.code ? NF_OWN + s.code - 1 : s.numfmt;
+}
 int style_count(void);
 
 void book_reset(void);

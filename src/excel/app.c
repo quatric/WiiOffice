@@ -635,6 +635,7 @@ static void tpl_style(int r, int c1, int c2, int flags, u32 fill, u32 color, int
     s.fill = fill;
     s.color = color;
     s.numfmt = numfmt;
+    s.code = 0;
     u16 id = style_intern(s);
     for (int c = c1; c <= c2; c++)
         sheet_set_style(SH(), r, c, id);
@@ -2627,6 +2628,7 @@ static void stamp_today(void)
     sheet_set_input(SH(), ar, ac, t);
     CStyle st = style_get(SH()->cells[ar][ac] ? SH()->cells[ar][ac]->style : 0);
     st.numfmt = NF_DATE;
+    st.code = 0;
     sheet_set_style(SH(), ar, ac, style_intern(st));
     if (SH()->colw[ac] < 84) SH()->colw[ac] = 84; /* wide enough to read it */
     sheet_extent(SH());
@@ -2861,7 +2863,7 @@ static void fit_turned(void)
             CStyle st = style_get(x->style);
             char t[128];
             Val v = cell_value(sh, r, c);
-            val_text(&v, st.numfmt, t, sizeof t);
+            val_text(&v, style_nf(st), t, sizeof t);
             if (!st.turn || !t[0]) continue;
             int px = cell_px(&st, 14), letters = 0;
             float w = gfx_text_w(FACE(0, st.flags & S_B, st.flags & S_I), px, t), need;
@@ -2940,6 +2942,7 @@ static void merge_cells(void)
 static void st_numfmt(CStyle *s, int a)
 {
     s->numfmt = a;
+    s->code = 0;
 }
 static void st_dec(CStyle *s, int a)
 {
@@ -2950,6 +2953,7 @@ static void st_dec(CStyle *s, int a)
                                        NF_PERCENT0, NF_DATE,     NF_INT,       NF_THOUSANDS, NF_TIME,
                                        NF_SCI,      NF_LONGDATE, NF_FRACTION,  NF_NEGRED};
     s->numfmt = a > 0 ? more[s->numfmt] : less[s->numfmt];
+    s->code = 0;
 }
 
 /* ------------------------------------------------------------ clipboard */
@@ -5149,7 +5153,7 @@ static void ribbon_draw(void)
         x += 4;
 
         x0 = x;
-        if (ui_btn(x, y, 132, 22, nf_names[cs.numfmt], 0, 11, 0, 1)) {
+        if (ui_btn(x, y, 132, 22, cs.code ? "Custom" : nf_names[cs.numfmt], 0, 11, 0, 1)) {
             px_ = x;
             py_ = y + 22;
             do_cmd(CMD_NUMMENU, 0);
@@ -6128,7 +6132,7 @@ static void draw_grid(void)
                 if (st.border) draw_borders(x, y, w, h, st.border);
                 char t[128];
                 Val v = cell_value(sh, r, c);
-                val_text(&v, st.numfmt, t, sizeof t);
+                val_text(&v, style_nf(st), t, sizeof t);
                 if (sh->no_zero && v.t == V_NUM && v.n == 0) t[0] = 0;
                 if (show_formulas && cell->isf) {
                     cell_input_text(sh, r, c, t, sizeof t);
@@ -6226,7 +6230,7 @@ static void draw_grid(void)
         if (!cell) continue;
         char t[128];
         Val v = cell_value(sh, m->r1, m->c1);
-        val_text(&v, st.numfmt, t, sizeof t);
+        val_text(&v, style_nf(st), t, sizeof t);
         if (sh->no_zero && v.t == V_NUM && v.n == 0 && !show_formulas) t[0] = 0;
         const int spx = cell_px(&st, fpx);
         int face = FACE(0, st.flags & S_B, st.flags & S_I);
@@ -6297,7 +6301,7 @@ static void draw_grid(void)
             if (act && !editing) {
                 char t[128];
                 Val v = cell_value(sh, ar, ac);
-                val_text(&v, style_get(act->style).numfmt, t, sizeof t);
+                val_text(&v, style_nf(style_get(act->style)), t, sizeof t);
                 CStyle st = style_get(act->style);
                 int num = v.t == V_NUM;
                 float tw = gfx_text_w(0, fpx, t);

@@ -321,8 +321,8 @@ typedef struct {
     int nborders;
     struct {
         int id;
-        char code[48];
-    } nfm[32];
+        char code[64];
+    } nfm[64];
     int nnf;
     XXf xf[MAXXF];
     int nxf;
@@ -345,9 +345,9 @@ static void st_start(void *ud, const char *el, const char **a)
     const char *l = local(el);
     if (!strcmp(l, "numFmt")) {
         const char *id = attr(a, "numFmtId"), *c = attr(a, "formatCode");
-        if (id && c && s->nnf < 32) {
+        if (id && c && s->nnf < 64) {
             s->nfm[s->nnf].id = atoi(id);
-            snprintf(s->nfm[s->nnf].code, 48, "%s", c);
+            snprintf(s->nfm[s->nnf].code, 64, "%s", c);
             s->nnf++;
         }
     } else if (!strcmp(l, "fonts"))
@@ -1569,6 +1569,11 @@ int xlsx_load(const char *path)
             cs.indent = x->indent;
             cs.turn = x->turn;
             cs.numfmt = map_numfmt(st, x->numfmt);
+            for (int i = 0; i < st->nnf; i++) { /* a format of the file's own is kept as written */
+                const char *c = st->nfm[i].code;
+                if (st->nfm[i].id != x->numfmt || x->numfmt < 50 || strlen(c) >= 63) continue;
+                if (strcmp(c, "\"$\"#,##0.00") && strcmp(c, "d mmmm yyyy")) cs.code = code_add(c, cs.numfmt);
+            }
             xf2style[i] = style_intern(cs);
         }
         nxf = st->nxf;
@@ -2031,9 +2036,16 @@ int xlsx_save(const char *path)
     buf_s(
         &stx,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
-    buf_s(
-        &stx,
-        "<numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"&quot;$&quot;#,##0.00\"/><numFmt numFmtId=\"165\" formatCode=\"d mmmm yyyy\"/></numFmts>");
+    buf_f(&stx, "<numFmts count=\"%d\">", 2 + code_count());
+    buf_s(&stx, "<numFmt numFmtId=\"164\" formatCode=\"&quot;$&quot;#,##0.00\"/>"
+                "<numFmt numFmtId=\"165\" formatCode=\"d mmmm yyyy\"/>");
+    for (int i = 1; i <= code_count(); i++) {
+        const char *c = code_text(i);
+        buf_f(&stx, "<numFmt numFmtId=\"%d\" formatCode=\"", 199 + i);
+        buf_esc(&stx, c, strlen(c));
+        buf_s(&stx, "\"/>");
+    }
+    buf_s(&stx, "</numFmts>");
     buf_f(&stx, "<fonts count=\"%d\">", nst);
     for (int i = 0; i < nst; i++) {
         CStyle s = style_get(i);
@@ -2090,7 +2102,8 @@ int xlsx_save(const char *path)
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
-            nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0, any_border ? s.border & (BD_ALL | BD_DBL) : 0);
+            s.code ? 199 + s.code : nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0,
+            any_border ? s.border & (BD_ALL | BD_DBL) : 0);
         if (s.align || s.valign || s.indent || s.turn || (s.flags & (S_WRAP | S_SHRINK))) {
             buf_s(&stx, "<alignment");
             if (s.align || s.indent) /* an indent has to say which side it is from */

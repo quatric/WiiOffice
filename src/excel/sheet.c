@@ -60,6 +60,31 @@ u16 style_intern(CStyle s)
     stab[nsty] = s;
     return nsty++;
 }
+/* number formats of the workbook's own. Kept for the whole run: copied cells may outlive their workbook. */
+static struct {
+    char code[64];
+    u8 nearest;
+} codes[MAXCODES];
+static int ncodes;
+int code_add(const char *code, int nearest)
+{
+    if (strlen(code) >= sizeof codes[0].code) return 0;
+    for (int i = 0; i < ncodes; i++)
+        if (!strcmp(codes[i].code, code)) return i + 1;
+    if (ncodes >= MAXCODES) return 0;
+    strcpy(codes[ncodes].code, code);
+    codes[ncodes].nearest = (u8)nearest;
+    return ++ncodes;
+}
+const char *code_text(int code)
+{
+    return code > 0 && code <= ncodes ? codes[code - 1].code : NULL;
+}
+int code_count(void)
+{
+    return ncodes;
+}
+
 CStyle style_get(u16 id)
 {
     return id < nsty ? stab[id] : stab[0];
@@ -367,6 +392,7 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
         if (!style_get(x->style).numfmt) {
             CStyle s = style_get(x->style);
             s.numfmt = NF_TIME;
+            s.code = 0;
             x->style = style_intern(s);
         }
     } else if (parse_date(txt, &v)) {
@@ -375,6 +401,7 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
         if (!style_get(x->style).numfmt) {
             CStyle s = style_get(x->style);
             s.numfmt = NF_DATE;
+            s.code = 0;
             x->style = style_intern(s);
         }
         if (sh->colw[c] < 84) sh->colw[c] = 84; /* wide enough to read it */
@@ -384,6 +411,7 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
         if (pct && !style_get(x->style).numfmt) {
             CStyle s = style_get(x->style);
             s.numfmt = NF_PERCENT0;
+            s.code = 0;
             x->style = style_intern(s);
         }
     } else if ((nf = parse_amount(txt, &v))) {
@@ -392,6 +420,7 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
         if (!style_get(x->style).numfmt) {
             CStyle s = style_get(x->style);
             s.numfmt = nf;
+            s.code = 0;
             x->style = style_intern(s);
         }
     } else {
@@ -463,8 +492,118 @@ static void group_thousands(char *buf, size_t bufsz)
     snprintf(buf, bufsz, "%s", out);
 }
 
+/* A number as a format such as #,##0.0" kg" or 000;(000);"-" shows it. 0 when the format asks for something not
+ * done here (dates, fractions, powers of ten, conditions, digits split by signs). */
+static int own_format(double v, const char *code, char *out, int n)
+{
+    const char *part[4] = {code};
+    int parts = 1, quoted = 0;
+    for (const char *p = code; *p; p++) {
+        if (*p == '"')
+            quoted = !quoted;
+        else if (!quoted && *p == '\\' && p[1])
+            p++;
+        else if (!quoted && *p == ';' && parts < 4)
+            part[parts++] = p + 1;
+    }
+    int use = v < 0 && parts > 1 ? 1 : v == 0 && parts > 2 ? 2 : 0;
+    int minus = v < 0 && parts == 1;
+    v = fabs(v);
+    char before[64] = "", after[64] = "", pat[40] = "";
+    int nb = 0, na = 0, np = 0, done = 0, percent = 0;
+    for (const char *p = part[use]; *p && *p != ';'; p++) {
+        const char *lit = p;
+        int len = 1;
+        if (*p == '"') {
+            lit = ++p;
+            while (*p && *p != '"')
+                p++;
+            len = (int)(p - lit);
+            if (!*p) return 0;
+        } else if (*p == '\\' && p[1])
+            lit = ++p;
+        else if (*p == '_' && p[1]) {
+            p++;
+            lit = " ";
+        } else if (*p == '*' && p[1]) {
+            p++;
+            continue;
+        } else if (*p == '[') {
+            const char *e = strchr(p, ']');
+            if (!e || p[1] == '<' || p[1] == '>' || p[1] == '=') return 0;
+            if (p[1] == '$') { /* a currency sign, with its language after a dash */
+                lit = p + 2;
+                const char *dash = memchr(lit, '-', (size_t)(e - lit));
+                len = (int)((dash ? dash : e) - lit);
+            } else
+                len = 0; /* a colour */
+            p = e;
+        } else if (*p == '0' || *p == '#' || ((*p == '.' || *p == ',') && (np || p[1] == '0' || p[1] == '#'))) {
+            if (done || np >= (int)sizeof pat - 1) return 0;
+            pat[np++] = *p;
+            continue;
+        } else if (strchr("ymdhsYMDHSeE?/@Gg", *p))
+            return 0;
+        else if (*p == '%')
+            percent = 1;
+        if (np) done = 1;
+        char *to = np ? after : before;
+        int *at = np ? &na : &nb;
+        if (*at + len >= 63) return 0;
+        memcpy(to + *at, lit, (size_t)len);
+        *at += len;
+        to[*at] = 0;
+    }
+    while (np && pat[np - 1] == ',') { /* commas at the end count in thousands */
+        v /= 1000;
+        pat[--np] = 0;
+    }
+    if (percent) v *= 100;
+    char num[128] = "";
+    if (np) {
+        const char *dot = strchr(pat, '.');
+        int whole = 0, group = 0, most = 0, least = 0;
+        for (const char *p = pat; *p && p != dot; p++) {
+            whole += *p == '0';
+            group |= *p == ',';
+        }
+        for (const char *p = dot ? dot + 1 : ""; *p; p++) {
+            most++;
+            if (*p == '0') least = most;
+        }
+        if (v >= 1e15 || most > 15 || whole > 30) return 0;
+        char t[64];
+        double scale = pow(10, most); /* halves go up, as Excel rounds them */
+        if (v * scale < 1e15) v = floor(v * scale + 0.5000001) / scale;
+        snprintf(t, sizeof t, "%.*f", most, v);
+        char *d = strchr(t, '.');
+        char frac[20] = "";
+        if (d) {
+            snprintf(frac, sizeof frac, "%s", d + 1);
+            *d = 0;
+        }
+        int nf = (int)strlen(frac);
+        while (nf > least && frac[nf - 1] == '0')
+            frac[--nf] = 0;
+        if (!strspn(t, "123456789") && !strspn(frac + strspn(frac, "0"), "123456789")) minus = 0;
+        char w[96];
+        int have = !strcmp(t, "0") ? 0 : (int)strlen(t);
+        snprintf(w, sizeof w, "%.*s%s", whole > have ? whole - have : 0, "0000000000000000000000000000000",
+                 have ? t : "");
+        if (group) group_thousands(w, sizeof w);
+        snprintf(num, sizeof num, "%s%s%s", w, dot ? "." : "", frac);
+    }
+    snprintf(out, n, "%s%s%s%s", minus ? "-" : "", before, num, after);
+    return 1;
+}
+
 static void fmt_num(double v, int nf, char *out, int n)
 {
+    if (nf >= NF_OWN) {
+        int i = nf - NF_OWN;
+        if (i < ncodes && own_format(v, codes[i].code, out, n)) return;
+        nf = i < ncodes ? codes[i].nearest : NF_GENERAL;
+    }
     char t[128];
     switch (nf) {
     case NF_2DEC:
@@ -3371,7 +3510,7 @@ void cell_display(Sheet *sh, int r, int c, char *out, int n)
         return;
     }
     Val v = cell_value(sh, r, c);
-    val_text(&v, style_get(x->style).numfmt, out, n);
+    val_text(&v, style_nf(style_get(x->style)), out, n);
 }
 
 int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply)
