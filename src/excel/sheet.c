@@ -283,11 +283,41 @@ static int parse_time(const char *s, double *out)
     return 1;
 }
 
+/* a month by its name or first three letters */
+static int month_named(const char *w)
+{
+    static const char *const name[12] = {"january", "february", "march",     "april",   "may",      "june",
+                                         "july",    "august",   "september", "october", "november", "december"};
+    size_t len = strlen(w);
+    for (int i = 0; i < 12; i++)
+        if ((len == 3 && !strncasecmp(w, name[i], 3)) || !strcasecmp(w, name[i])) return i + 1;
+    return 0;
+}
+
+/* 28-Mar-2024, 28 March 24 or March 28, 2024 */
+static int named_date(const char *s, int *y, int *m, int *d)
+{
+    char word[16];
+    int used = 0, digits;
+    if (sscanf(s, "%2d%*1[- ]%9[A-Za-z]%*1[- ]%n%4d", d, word, &digits, y) == 3)
+        sscanf(s, "%2d%*1[- ]%9[A-Za-z]%*1[- ]%4d%n", d, word, y, &used);
+    else if (sscanf(s, "%9[A-Za-z] %2d, %n%4d", word, d, &digits, y) == 3)
+        sscanf(s, "%9[A-Za-z] %2d, %4d%n", word, d, y, &used);
+    else
+        return 0;
+    if (!used || s[used] || !(*m = month_named(word))) return 0;
+    int len = used - digits;
+    if (len != 2 && len != 4) return 0;
+    if (len == 2) *y += *y < 30 ? 2000 : 1900;
+    return 1;
+}
+
 /* 12/25/2026, 12/25/26 or 2026-12-25, as the day number a spreadsheet counts with */
 static int parse_date(const char *s, double *out)
 {
     int y, m, d, used = 0;
-    if (sscanf(s, "%4d-%2d-%2d%n", &y, &m, &d, &used) != 3 || used != (int)strlen(s) || s[4] != '-') {
+    if (named_date(s, &y, &m, &d)) {
+    } else if (sscanf(s, "%4d-%2d-%2d%n", &y, &m, &d, &used) != 3 || used != (int)strlen(s) || s[4] != '-') {
         used = 0;
         if (sscanf(s, "%2d/%2d/%4d%n", &m, &d, &y, &used) != 3 || used != (int)strlen(s)) return 0;
         int digits = (int)strlen(strrchr(s, '/') + 1);
