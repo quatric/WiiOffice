@@ -10,6 +10,7 @@
 #include "filesave.h"
 #include "sheet.h"
 #include "xlsx.h"
+#include "follow.h"
 
 static const char *attr(const char **a, const char *name)
 {
@@ -257,20 +258,21 @@ static int iso_serial(const char *s, double *out)
  * saving a cell whose words are unchanged gives them back */
 #define MAXRICH 600
 static struct {
-    char *plain, *xml;
+    char *plain, *xml; /* the words and runs as read */
+    u32 now;           /* the words now_xml was worked out for */
+    char *now_xml;
 } rich[MAXRICH];
 static int nrich;
 
 static void rich_clear(void)
 {
     while (nrich)
-        nrich--, free(rich[nrich].plain), free(rich[nrich].xml);
+        nrich--, free(rich[nrich].plain), free(rich[nrich].xml), free(rich[nrich].now_xml);
 }
 
-int xlsx_rich_runs(int id, const char *text, RichRun *out, int max)
+static int parse_runs(const char *xml, const char *text, RichRun *out, int max)
 {
-    if (id <= 0 || id > nrich || strcmp(rich[id - 1].plain, text)) return 0;
-    const char *p = rich[id - 1].xml;
+    const char *p = xml;
     int n = 0, at = 0, len = (int)strlen(text);
     while (n < max && (p = strstr(p, "<r>")) != NULL) {
         const char *end = strstr(p, "</r>"), *t = strstr(p, "<t");
@@ -311,6 +313,62 @@ int xlsx_rich_runs(int id, const char *text, RichRun *out, int max)
         p = end + 4;
     }
     return at == len ? n : 0;
+}
+
+/* The runs to use for a cell whose words are text now: as read while they are unchanged; after an edit, what is
+ * still there keeps its format and what was typed takes that of the letter before it. NULL if there are none */
+static const char *rich_xml(int id, const char *text)
+{
+    if (id <= 0 || id > nrich) return NULL;
+    int e = id - 1, nn = (int)strlen(text), nw = (int)strlen(rich[e].plain);
+    if (!strcmp(rich[e].plain, text)) return rich[e].xml;
+    u32 key = 2166136261u;
+    for (int i = 0; i < nn; i++)
+        key = (key ^ (u8)text[i]) * 16777619u;
+    key |= 1;
+    if (rich[e].now == key) return rich[e].now_xml;
+    rich[e].now = key;
+    free(rich[e].now_xml);
+    rich[e].now_xml = NULL;
+    enum { RUNS = 40 };
+    RichRun was[RUNS];
+    int nr = nn && nn < 6000 ? parse_runs(rich[e].xml, rich[e].plain, was, RUNS) : 0;
+    const char *open[RUNS];
+    int len[RUNS], k = 0;
+    for (const char *p = rich[e].xml; k < nr && (p = strstr(p, "<r>")) != NULL; p++) {
+        const char *t = strstr(p, "<t"), *gt = t ? strchr(t, '>') : NULL;
+        if (!gt) break;
+        open[k] = p;
+        len[k++] = (int)(gt + 1 - p);
+    }
+    int *map = nr && k == nr ? matched(rich[e].plain, nw, text, nn) : NULL;
+    if (!map) return NULL;
+    Buf x = {0};
+    for (int at = 0, start = 0, src = 0; at <= nn; at++) {
+        int mine = src;
+        if (at < nn && ((u8)text[at] & 0xC0) != 0x80 && map[at] >= 0)
+            for (int r = 0; r < nr; r++)
+                if (map[at] >= was[r].start && map[at] < was[r].start + was[r].len) mine = r;
+        if (at > start && (at == nn || mine != src)) { /* a stretch in one format has ended */
+            buf_put(&x, open[src], len[src]);
+            buf_esc(&x, text + start, at - start);
+            buf_s(&x, "</t></r>");
+            start = at;
+        }
+        src = mine;
+    }
+    free(map);
+    if (x.n > 0 && x.n < 12000)
+        rich[e].now_xml = (char *)x.b;
+    else
+        free(x.b);
+    return rich[e].now_xml;
+}
+
+int xlsx_rich_runs(int id, const char *text, RichRun *out, int max)
+{
+    const char *xml = rich_xml(id, text);
+    return xml ? parse_runs(xml, text, out, max) : 0;
 }
 
 typedef struct {
@@ -359,6 +417,8 @@ static void runs_end(Runs *r, const char *l)
 static u16 runs_keep(const Runs *r, const char *plain)
 {
     if (!r->styled || !plain || nrich >= MAXRICH || r->xml.n <= 0 || r->xml.n > 6000) return 0;
+    rich[nrich].now = 0;
+    rich[nrich].now_xml = NULL;
     rich[nrich].plain = strdup(plain);
     rich[nrich].xml = strdup((char *)r->xml.b);
     if (!rich[nrich].plain || !rich[nrich].xml) return 0;
@@ -2690,9 +2750,10 @@ int xlsx_save(const char *path)
                     buf_f(&sx, "><v>%.17g</v></c>", x->num);
                 else if (x->type == V_STR) {
                     const char *t = x->text ? x->text : "";
-                    if (x->rich && x->rich <= nrich && !strcmp(rich[x->rich - 1].plain, t)) {
+                    const char *runs = x->rich ? rich_xml(x->rich, t) : NULL;
+                    if (runs) {
                         buf_s(&sx, " t=\"inlineStr\"><is>");
-                        buf_s(&sx, rich[x->rich - 1].xml);
+                        buf_s(&sx, runs);
                         buf_s(&sx, "</is></c>");
                         continue;
                     }
