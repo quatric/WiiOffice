@@ -370,6 +370,7 @@ typedef struct {
         u16 box;
     } boxed[256]; /* put on the paragraphs once all is read: a new line takes the box of the one before */
     int nboxed;
+    int ins, del;                /* the tracked change being read, in doc_revs */
     int box, box_nest, box_from; /* the content box round the paragraphs being read, and where they start */
     int sect_depth, sect_done;
     struct {
@@ -1764,9 +1765,19 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->link = (u8)load_link(s, attr(a, "r:id"));
         return;
     }
+    if (!s->in_rpr &&
+        (!strcmp(el, "w:ins") || !strcmp(el, "w:moveTo") || !strcmp(el, "w:del") || !strcmp(el, "w:moveFrom"))) {
+        const char *who = attr(a, "w:author"), *when = attr(a, "w:date");
+        int id = doc_rev_keep(who ? who : "", when ? when : "");
+        if (el[2] == 'i' || !strcmp(el, "w:moveTo"))
+            s->ins = id;
+        else
+            s->del = id;
+    }
     if (!strcmp(el, "w:r")) {
         s->in_r = 1;
         s->rf = s->base;
+        ed_rev = (u16)(s->ins | s->del << 8);
         s->rf.link = s->link;
         field_set(s, s->field);
         return;
@@ -1870,7 +1881,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (s->in_r) {
-        if (!strcmp(el, "w:t")) {
+        if (!strcmp(el, "w:t") || !strcmp(el, "w:delText")) {
             s->in_t = 1;
             s->text.n = 0;
             if (s->text.b) s->text.b[0] = 0;
@@ -2084,7 +2095,9 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->shade = s->shade;
         return;
     }
-    if (!strcmp(el, "w:t")) {
+    if (!strcmp(el, "w:ins") || !strcmp(el, "w:moveTo")) s->ins = 0;
+    if (!strcmp(el, "w:del") || !strcmp(el, "w:moveFrom")) s->del = 0;
+    if (!strcmp(el, "w:t") || !strcmp(el, "w:delText")) {
         s->in_t = 0;
         curfmt = s->rf;
         ed_insert_utf8((char *)s->text.b ? (char *)s->text.b : "");
@@ -2093,6 +2106,7 @@ static void XMLCALL on_end(void *ud, const char *el)
     }
     if (!strcmp(el, "w:r")) {
         s->in_r = 0;
+        ed_rev = 0;
         return;
     }
     if (!strcmp(el, "w:hyperlink")) s->link = 0;
@@ -2241,6 +2255,7 @@ static void make_room(void)
 
 int docx_load(const char *path)
 {
+    int marking = doc_tracking; /* switched on only once all is read, so nothing read counts as typed */
     long zn;
     u8 *z = file_read(path, &zn);
     if (!z) return 0;
@@ -2282,6 +2297,10 @@ int docx_load(const char *path)
             s.bold_head[i] = b && end && b < end;
         }
         s.styles = (const char *)st;
+        long pn = 0;
+        u8 *prefs = zip_extract(z, zn, "word/settings.xml", &pn);
+        marking = prefs && strstr((const char *)prefs, "<w:trackRevisions") != NULL;
+        free(prefs);
         long tn = 0;
         u8 *th = zip_extract(z, zn, "word/theme/theme1.xml", &tn);
         s.dflt = fmt_default();
@@ -2325,6 +2344,7 @@ int docx_load(const char *path)
     free(s.omml.b);
     free(s.sect.b);
     free(s.sdt.b);
+    doc_tracking = marking, ed_rev = 0;
     for (int i = 0; i < D.n; i++)
         D.p[i].box = 0;
     for (int k = 0; k < s.nboxed; k++)
@@ -2628,6 +2648,23 @@ static int field_target_there(const char *instr)
     return mark_find(w, (int)strcspn(w, " \\")) >= 0;
 }
 
+static int rev_ids; /* numbers for the changes written */
+
+static void open_rev(Buf *b, const char *tag, int id)
+{
+    if (id > doc_nrevs) id = 0;
+    const Rev *r = id ? &doc_revs[id - 1] : NULL;
+    char t[48];
+    snprintf(t, sizeof t, "<%s w:id=\"%d\" w:author=\"", tag, ++rev_ids + 20000);
+    buf_s(b, t);
+    if (r) buf_esc(b, r->who, strlen(r->who));
+    if (r && r->when[0]) {
+        buf_s(b, "\" w:date=\"");
+        buf_esc(b, r->when, strlen(r->when));
+    }
+    buf_s(b, "\">");
+}
+
 static void write_para(Buf *b, const Para *p, int from, int to)
 {
     char t[160];
@@ -2846,6 +2883,8 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             open_field(b, field);
             infield = field;
         }
+        if (f.rev & 255) open_rev(b, "w:ins", f.rev & 255);
+        if (f.rev >> 8) open_rev(b, "w:del", f.rev >> 8);
         /* split the run at tabs, soft breaks and the characters that are elements of their own */
         int k = i;
         while (k < j) {
@@ -2879,12 +2918,14 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             if (tx.bad) b->bad = 1;
             buf_s(b, "<w:r>");
             put_rpr(b, f);
-            buf_s(b, "<w:t xml:space=\"preserve\">");
+            buf_s(b, f.rev >> 8 ? "<w:delText xml:space=\"preserve\">" : "<w:t xml:space=\"preserve\">");
             if (tx.b) buf_esc(b, (char *)tx.b, tx.n);
-            buf_s(b, "</w:t></w:r>");
+            buf_s(b, f.rev >> 8 ? "</w:delText></w:r>" : "</w:t></w:r>");
             free(tx.b);
             k = m;
         }
+        if (f.rev >> 8) buf_s(b, "</w:del>");
+        if (f.rev & 255) buf_s(b, "</w:ins>");
         i = j;
     }
     if (infield) close_field(b, infield);
@@ -2984,7 +3025,7 @@ static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocess
 
 int docx_save(const char *path)
 {
-    memset(mark_done, 0, sizeof mark_done), mark_ids = 0;
+    memset(mark_done, 0, sizeof mark_done), mark_ids = 0, rev_ids = 0;
     static u8 box_done[MAXBOX + 1];
     memset(box_done, 0, sizeof box_done);
     Buf doc = {0}, out = {0};
@@ -3104,10 +3145,14 @@ int docx_save(const char *path)
         "<Relationship Id=\"rId91\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>"
         "<Relationship Id=\"rId90\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>"
         "<Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>";
-    static const char settings[] =
+    static const char quiet[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                                "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                                "<w:displayBackgroundShape/></w:settings>";
+    static const char marking[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
-        "<w:displayBackgroundShape/></w:settings>";
+        "<w:displayBackgroundShape/><w:trackRevisions/></w:settings>";
+    const char *settings = doc_tracking ? marking : quiet;
     Buf dr = {0}, hd = {0}, ftr = {0};
     buf_s(&ftr, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
                 "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
@@ -3287,7 +3332,7 @@ int docx_save(const char *path)
              zip_add(&out, ents, &ne, "word/footer1.xml", ftr.b, ftr.n) &&
              (buf_s(&notes_xml, "</w:comments>"), !notes_xml.bad) &&
              zip_add(&out, ents, &ne, "word/comments.xml", notes_xml.b, notes_xml.n) &&
-             zip_add(&out, ents, &ne, "word/settings.xml", settings, sizeof settings - 1) &&
+             zip_add(&out, ents, &ne, "word/settings.xml", settings, strlen(settings)) &&
              zip_add(&out, ents, &ne, "word/header1.xml", hd.b, hd.n);
     for (int i = 0; ok && i < doc_npics; i++) {
         snprintf(t, sizeof t, "word/media/image%d.%s", i + 1, pic_is_png(i) ? "png" : "jpg");

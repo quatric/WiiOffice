@@ -92,6 +92,12 @@ enum {
     CMD_COMMENT,
     CMD_NEXTCOMMENT,
     CMD_NOCOMMENTS,
+    CMD_TRACK,
+    CMD_NEXTCHANGE,
+    CMD_ACCEPT,
+    CMD_REJECT,
+    CMD_ACCEPTALL,
+    CMD_REJECTALL,
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
     CMD_CHECKBOX,
@@ -763,6 +769,7 @@ static const HelpRow help_rows[] = {
     {"F5", "Go to page"},
     {"Shift+F5", "Back to the last change"},
     {"F7", "Spelling"},
+    {"Ctrl+Shift+E", "Track changes"},
     {"Ctrl+Shift+G", "Word count"},
     {"F9", "Update the contents list"},
     {"F11 / Shift+F11", "Next, previous form field"},
@@ -1315,6 +1322,24 @@ static void do_cmd(int cmd, int arg)
             D.p[i].note = 0;
         doc_modified = 1;
         set_toast("All comments deleted.");
+        break;
+    }
+    case CMD_TRACK:
+        doc_tracking = !doc_tracking;
+        doc_modified = 1;
+        set_toast(doc_tracking ? "Typing and deleting are now marked as changes." : "Changes are no longer marked.");
+        break;
+    case CMD_NEXTCHANGE:
+        if (!ed_change_next()) set_toast("There are no tracked changes.");
+        break;
+    case CMD_ACCEPT:
+    case CMD_REJECT:
+    case CMD_ACCEPTALL:
+    case CMD_REJECTALL: {
+        ck(0);
+        int all = cmd == CMD_ACCEPTALL || cmd == CMD_REJECTALL;
+        if (!ed_changes_resolve(cmd == CMD_ACCEPT || cmd == CMD_ACCEPTALL, all))
+            set_toast(all ? "There are no tracked changes." : "Put the cursor in a change, or select some.");
         break;
     }
     case CMD_NEXTCOMMENT:
@@ -2328,6 +2353,17 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 6;
         x0 = x;
+        if (btn(x, y, 86, 18, "Track Changes", 0, 10, doc_tracking, 1)) do_cmd(CMD_TRACK, 0);
+        if (btn(x, y + 19, 86, 18, "Accept", 0, 11, 0, 1)) do_cmd(CMD_ACCEPT, 0);
+        if (btn(x, y + 38, 86, 18, "Reject", 0, 11, 0, 1)) do_cmd(CMD_REJECT, 0);
+        if (btn(x + 88, y, 70, 18, "Next", 0, 11, 0, 1)) do_cmd(CMD_NEXTCHANGE, 0);
+        if (btn(x + 88, y + 19, 70, 18, "Accept All", 0, 10, 0, 1)) do_cmd(CMD_ACCEPTALL, 0);
+        if (btn(x + 88, y + 38, 70, 18, "Reject All", 0, 10, 0, 1)) do_cmd(CMD_REJECTALL, 0);
+        x += 162;
+        group_label(x0, x - x0, "Changes");
+        vsep(x, y, 62);
+        x += 6;
+        x0 = x;
         static const char *en[3] = {"Find", "Replace", "Select All"};
         static const int ec[3] = {CMD_FIND, CMD_REPLACE, CMD_SELALL};
         for (int i = 0; i < 3; i++) {
@@ -2535,7 +2571,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         nwrong = ed_misspelt(p, l->start, l->end, wrong_from, wrong_to, 24);
     for (int i = l->start; i < l->end; i++) {
         u32 cp = p->t[i];
-        Fmt f = fmt_of(p->f[i]);
+        Fmt f = fmt_shown(fmt_of(p->f[i]));
         int face = fmt_face(f);
         float pt = char_pt(cp, f);
         float full = f.size2 / 2.0f;
@@ -2574,7 +2610,8 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             uline_draw(f.link ? 0 : f.uline, cp == ' ' || cp == '\t', pen, adv * zoom, base + 1.5f, zoom, 1, uline_box,
                        &ink);
         }
-        if (f.flags & F_S) gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, RGB(0, 0, 0));
+        if (f.flags & F_S)
+            gfx_rect(pen, base - pt * zoom * 0.3f, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));
         while (wrong < nwrong && i >= wrong_to[wrong])
             wrong++;
         /* a red zigzag, but not under the word still being typed */
@@ -3470,7 +3507,10 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_ALIGN, AL_LEFT);
             return;
         case 'e':
-            do_cmd(CMD_ALIGN, AL_CENTER);
+            if (shift)
+                do_cmd(CMD_TRACK, 0);
+            else
+                do_cmd(CMD_ALIGN, AL_CENTER);
             return;
         case 'r':
             do_cmd(CMD_ALIGN, AL_RIGHT);

@@ -3,6 +3,7 @@
 #include <strings.h>
 #include <math.h>
 #include "doc.h"
+#include <time.h>
 #include "docx.h"
 #include "spell.h"
 #include "autofix.h"
@@ -236,6 +237,7 @@ static int doc_generation; /* goes up with every new or opened document */
 
 void doc_reset(void)
 {
+    doc_tracking = 0, ed_rev = 0;
     ntabsets = 0;
     while (nlinks)
         free(links[--nlinks]);
@@ -1411,11 +1413,19 @@ static int raw_delete_range(Pos a, Pos b)
     return 1;
 }
 
+static int strike(Pos a, Pos b);
+
 void ed_delete_sel(void)
 {
     if (!ed_has_sel()) return;
     Pos a, b;
     ed_sel_range(&a, &b);
+    if (doc_tracking) {
+        int gone = strike(a, b);
+        b.i -= gone;
+        caret = anchor = b; /* what was struck out is still there, so typing goes after it */
+        return;
+    }
     if (!raw_delete_range(a, b)) return;
     if (a.p >= D.n) a = (Pos){D.n - 1, D.p[D.n - 1].len}; /* the rows it began in are gone */
     if (a.i > D.p[a.p].len) a.i = D.p[a.p].len;
@@ -1435,13 +1445,143 @@ static Fmt fmt_at_caret(void)
     return f;
 }
 
+Rev doc_revs[MAXREV];
+int doc_nrevs, doc_tracking;
+u16 ed_rev;
+
+u16 doc_rev_keep(const char *who, const char *when)
+{
+    for (int i = 0; i < doc_nrevs; i++)
+        if (!strcmp(doc_revs[i].who, who) && !strncmp(doc_revs[i].when, when, sizeof doc_revs[i].when - 1))
+            return i + 1;
+    if (doc_nrevs == MAXREV) return MAXREV; /* a very long history shares its last entry */
+    snprintf(doc_revs[doc_nrevs].who, sizeof doc_revs[0].who, "%s", who);
+    snprintf(doc_revs[doc_nrevs].when, sizeof doc_revs[0].when, "%s", when);
+    return ++doc_nrevs;
+}
+
+#define ME "WiiWord"
+/* the mark for what is typed or struck out now */
+static u16 cur_mark(void)
+{
+    if (!doc_tracking) return ed_rev;
+    char day[24] = "";
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    if (tm) strftime(day, sizeof day, "%Y-%m-%dT00:00:00Z", tm);
+    return doc_rev_keep(ME, day);
+}
+
+static void set_rev(Para *p, int i, u16 rev)
+{
+    Fmt f = fmt_of(p->f[i]);
+    f.rev = rev;
+    p->f[i] = fmt_intern(f);
+    p->dirty = 1;
+    doc_modified = 1;
+}
+
+/* takes letter i of a paragraph out, with nothing recorded */
+static void drop_letter(Para *p, int i)
+{
+    memmove(p->t + i, p->t + i + 1, (p->len - i - 1) * sizeof *p->t);
+    memmove(p->f + i, p->f + i + 1, (p->len - i - 1) * sizeof *p->f);
+    p->len--;
+    p->dirty = 1;
+    doc_modified = 1;
+}
+
+/* strikes a range out while changes are tracked: what was typed as a change itself really goes, the rest stays
+ * with a line through it. Ends of lines are not tracked, so the lines stay apart. Returns the letters that went */
+static int strike(Pos a, Pos b)
+{
+    int gone = 0;
+    u16 mine = cur_mark();
+    for (int k = a.p; k <= b.p && k < D.n; k++) {
+        Para *p = &D.p[k];
+        int from = k == a.p ? a.i : 0, to = k == b.p ? b.i : p->len;
+        for (int i = (to > p->len ? p->len : to) - 1; i >= from; i--) {
+            if (p->tbl && p->t[i] == '\t') continue;
+            u16 rev = fmt_of(p->f[i]).rev;
+            if ((rev & 255) && !(rev >> 8) && !strcmp(doc_revs[(rev & 255) - 1].who, ME))
+                drop_letter(p, i), gone += k == b.p;
+            else if (!(rev >> 8))
+                set_rev(p, i, rev | (mine & 255) << 8);
+        }
+    }
+    return gone;
+}
+
+static int mark_of(Pos at)
+{
+    if (at.i >= D.p[at.p].len || (D.p[at.p].tbl && D.p[at.p].t[at.i] == '\t')) return 0;
+    return fmt_of(D.p[at.p].f[at.i]).rev;
+}
+
+int ed_changes_resolve(int accept, int all)
+{
+    Pos a = {0, 0}, b = {D.n - 1, D.p[D.n - 1].len};
+    if (!all && ed_has_sel())
+        ed_sel_range(&a, &b);
+    else if (!all) { /* the run of one change round the caret */
+        a = b = caret;
+        int rev = mark_of(caret);
+        if (!rev && caret.i > 0) a.i = b.i = caret.i - 1, rev = mark_of(a);
+        if (!rev) return 0;
+        while (a.i > 0 && mark_of((Pos){a.p, a.i - 1}) == rev)
+            a.i--;
+        while (b.i < D.p[b.p].len && mark_of(b) == rev)
+            b.i++;
+    }
+    int n = 0;
+    for (int k = b.p; k >= a.p; k--) {
+        Para *p = &D.p[k];
+        int from = k == a.p ? a.i : 0, to = k == b.p ? b.i : p->len, had = p->len, went = 0;
+        for (int i = (to > p->len ? p->len : to) - 1; i >= from; i--) {
+            u16 rev = mark_of((Pos){k, i});
+            if (!rev) continue;
+            n++;
+            if (accept ? rev >> 8 : rev & 255)
+                drop_letter(p, i), went++;
+            else
+                set_rev(p, i, 0);
+        }
+        /* a line that was nothing but the change goes with it */
+        if (went && went == had && !p->tbl && !p->pic && !p->sect && D.n > 1) doc_del_para(k);
+    }
+    if (a.p >= D.n) a.p = D.n - 1;
+    if (a.i > D.p[a.p].len) a.i = D.p[a.p].len;
+    if (n) caret = anchor = a;
+    return n;
+}
+
+int ed_change_next(void)
+{
+    Pos at = caret.p > anchor.p || (caret.p == anchor.p && caret.i > anchor.i) ? caret : anchor;
+    for (int step = 0; step <= D.n; step++) {
+        int k = (at.p + step) % D.n;
+        for (int i = step ? 0 : at.i; i < D.p[k].len; i++) {
+            int rev = mark_of((Pos){k, i});
+            if (!rev) continue;
+            anchor = (Pos){k, i};
+            while (i < D.p[k].len && mark_of((Pos){k, i}) == rev)
+                i++;
+            caret = (Pos){k, i};
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void ed_insert_cp(u32 cp)
 {
     if (cp < 32 && cp != '\t' && cp != '\n') return;
     ed_delete_sel();
     if (D.p[caret.p].tbl && cp == '\t') cp = ' '; /* a tab would be another wall */
     if (D.p[caret.p].pic) ed_newline();           /* text goes under a picture, not in it */
-    if (!raw_insert(caret, cp, fmt_intern(curfmt))) return;
+    Fmt f = curfmt;
+    f.rev = cur_mark(); /* never the mark of the letters beside it */
+    if (!raw_insert(caret, cp, fmt_intern(f))) return;
     caret.i++;
     anchor = caret;
 }
@@ -1501,7 +1641,10 @@ void ed_backspace(void)
         doc_modified = 1;
     } else if (caret.i > 0) {
         Pos a = {caret.p, caret.i - 1};
-        if (!raw_delete_range(a, caret)) return;
+        if (doc_tracking)
+            strike(a, caret);
+        else if (!raw_delete_range(a, caret))
+            return;
         caret = anchor = a;
     } else if (caret.p > 0) {
         int len = D.p[caret.p - 1].len;
@@ -1527,7 +1670,10 @@ void ed_delete(void)
         doc_modified = 1;
     } else if (caret.i < p->len) {
         Pos b = {caret.p, caret.i + 1};
-        raw_delete_range(caret, b);
+        if (!doc_tracking)
+            raw_delete_range(caret, b);
+        else if (!strike(caret, b))
+            caret.i++, anchor = caret; /* struck through: on to the next */
     } else if (caret.p + 1 < D.n)
         raw_join(caret.p);
 }
@@ -3163,14 +3309,30 @@ static void paste(int plain)
     anchor = caret;
 }
 
+/* what is pasted is a change of its own while they are tracked, and otherwise is not one */
+static void paste_marked(int plain)
+{
+    ed_delete_sel();
+    Pos at = caret;
+    paste(plain);
+    u16 mine = cur_mark();
+    for (int k = at.p; k <= caret.p && k < D.n; k++) {
+        int from = k == at.p ? at.i : 0, to = k == caret.p ? caret.i : D.p[k].len;
+        for (int i = from; i < to && i < D.p[k].len; i++) {
+            if (D.p[k].tbl && D.p[k].t[i] == '\t') continue;
+            if (fmt_of(D.p[k].f[i]).rev != mine) set_rev(&D.p[k], i, mine);
+        }
+    }
+}
+
 void ed_paste(void)
 {
-    paste(0);
+    paste_marked(0);
 }
 
 void ed_paste_text(void)
 {
-    paste(1);
+    paste_marked(1);
 }
 
 int ed_move_sel(Pos to)

@@ -19,8 +19,9 @@ typedef struct {
     u16 rtl;    /* kept for the file only: 1 marked as reading right to left, 2 on a break that is a column break;
                    the rest is 1 + the field the text came out of, or 0, shifted up by two; see docx.c */
     u16 extra;  /* 1 + other things the file said about the letters, written back as they were */
-    u16 spare;  /* keeps the struct free of gaps */
-} Fmt;          /* size2 = half-points */
+    u16 rev; /* a tracked change: 1 + who put it in, in the low byte, and who struck it out, in the high; see doc_revs
+              */
+} Fmt;       /* size2 = half-points */
 enum {
     F_B = 1,
     F_I = 2,
@@ -41,6 +42,15 @@ float char_pt(u32 c, Fmt f); /* fmt_pt, smaller for a letter that small capitals
 static inline float fmt_pt(Fmt f)
 {
     return f.size2 / 2.0f * (f.flags & (F_SUP | F_SUB) ? 0.62f : 1.0f);
+}
+/* how a tracked change is shown: put in, blue with a line under; struck out, red with a line through */
+static inline Fmt fmt_shown(Fmt f)
+{
+    if (f.rev >> 8)
+        f.flags |= F_S, f.color = 0xC00000;
+    else if (f.rev)
+        f.flags |= F_U, f.uline = 0, f.color = 0x1F5FBF;
+    return f;
 }
 enum { ST_NORMAL, ST_TITLE, ST_H1, ST_H2, ST_H3, ST_COUNT };
 /* tight: no space between it and its own kind. The last three are only kept for the file */
@@ -196,6 +206,17 @@ int fmt_face(Fmt f);
 void doc_reset(void);
 void doc_layout(void);
 
+/* tracked changes */
+typedef struct {
+    char who[48], when[24];
+} Rev;
+#define MAXREV 255
+extern Rev doc_revs[MAXREV];
+extern int doc_nrevs, doc_tracking; /* doc_tracking: what is typed and deleted from now on is marked */
+extern u16 ed_rev;                  /* the mark newly typed letters get */
+u16 doc_rev_keep(const char *who, const char *when);
+int ed_changes_resolve(int accept, int all); /* all, or the selection or the change at the caret; how many letters */
+int ed_change_next(void);                    /* selects the next marked change after the caret */
 void ed_insert_cp(u32 cp);
 void ed_insert_utf8(const char *s);
 void ed_newline(void);

@@ -76,7 +76,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
     u32 ink = 0;
     for (int i = l->start; i < l->end; i++) {
         u32 cp = p->t[i];
-        Fmt f = fmt_of(p->f[i]);
+        Fmt f = fmt_shown(fmt_of(p->f[i]));
         int tracked = i > l->start && (fmt_of(p->f[i - 1]).track || fmt_of(p->f[i - 1]).scale);
         float size = char_pt(cp, f), full = f.size2 / 2.0f;
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0);
