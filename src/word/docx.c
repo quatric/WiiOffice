@@ -361,6 +361,8 @@ typedef struct {
     long ext_cx, ext_cy;
     /* equations, which are laid out here as one line of ordinary characters */
     int math_at[8], math_depth;
+    Buf omml; /* the equation being read, as written */
+    int omml_depth, omml_p, omml_i;
     char mark[200]; /* bookmarks begun, for the paragraph that ends next */
 } RS;
 
@@ -736,6 +738,78 @@ static int mark_ids;
 static char fields[MAXFIELD][160];
 static int nfields;
 
+/* Equations are shown as a line of text. Each is also kept as written, and goes back that way while its line is
+ * still what was made of it */
+#define MAXEQ 100
+static struct {
+    char *xml;
+    u32 *text;
+    int len;
+} eqs[MAXEQ];
+static int neqs;
+
+static int eq_keep(const char *xml, const u32 *text, int len)
+{
+    char id[16];
+    int e = 0;
+    while (e < neqs && (strcmp(eqs[e].xml, xml) || eqs[e].len != len || memcmp(eqs[e].text, text, len * 4)))
+        e++;
+    if (e == neqs) {
+        if (neqs >= MAXEQ || nfields >= MAXFIELD) return 0;
+        eqs[e].xml = strdup(xml);
+        eqs[e].text = malloc(len * 4);
+        if (!eqs[e].xml || !eqs[e].text) return 0;
+        memcpy(eqs[e].text, text, len * 4);
+        eqs[e].len = len;
+        neqs++;
+    }
+    snprintf(id, sizeof id, "\001%d", e);
+    for (int k = 0; k < nfields; k++)
+        if (!strcmp(fields[k], id)) return k + 1;
+    if (nfields >= MAXFIELD) return 0;
+    strcpy(fields[nfields], id);
+    return ++nfields;
+}
+
+/* the equation a field stands for, or -1 */
+static int field_eq(int field)
+{
+    if (field < 1 || field > nfields || fields[field - 1][0] != 1) return -1;
+    int e = atoi(fields[field - 1] + 1);
+    return e >= 0 && e < neqs ? e : -1;
+}
+
+static void omml_tag(RS *s, const char *el, const char **a)
+{
+    if (strncmp(el, "m:", 2) && strncmp(el, "w:", 2)) return; /* other spaces are not declared in what is written */
+    buf_s(&s->omml, "<");
+    buf_s(&s->omml, el);
+    for (int k = 0; a[k]; k += 2) {
+        if (strncmp(a[k], "m:", 2) && strncmp(a[k], "w:", 2) && strncmp(a[k], "xml:", 4)) continue;
+        buf_s(&s->omml, " ");
+        buf_s(&s->omml, a[k]);
+        buf_s(&s->omml, "=\"");
+        buf_esc(&s->omml, a[k + 1], strlen(a[k + 1]));
+        buf_s(&s->omml, "\"");
+    }
+    buf_s(&s->omml, ">");
+}
+
+/* one equation has been read through: note what its text is */
+static void omml_done(RS *s)
+{
+    if (s->omml.bad || !s->omml.n || s->omml.n > 20000 || caret.p != s->omml_p) return;
+    Para *p = &D.p[caret.p];
+    int from = s->omml_i, len = caret.i - from;
+    if (from < 0 || len <= 0 || caret.i > p->len) return;
+    int id = eq_keep((char *)s->omml.b, p->t + from, len);
+    for (int i = from; id && i < caret.i; i++) {
+        Fmt f = fmt_of(p->f[i]);
+        f.rtl = (u16)((f.rtl & 3) | id << 2);
+        p->f[i] = fmt_intern(f);
+    }
+}
+
 static int field_keep(const char *instr)
 {
     static const char *const kept[] = {"DATE",  "TIME",       "CREATEDATE", "SAVEDATE", "PRINTDATE", "AUTHOR",
@@ -768,6 +842,15 @@ static void field_set(RS *s, int id)
 static void XMLCALL on_start(void *ud, const char *el, const char **a)
 {
     RS *s = ud;
+    if (s->in_body && !s->omml_depth && !strcmp(el, "m:oMath")) {
+        s->omml.n = 0, s->omml.bad = 0;
+        s->omml_p = caret.p, s->omml_i = caret.i;
+        omml_tag(s, el, a);
+        s->omml_depth = 1;
+    } else if (s->omml_depth) {
+        omml_tag(s, el, a);
+        s->omml_depth++;
+    }
     if (!strncmp(el, "m:", 2)) {
         if (s->in_body) math_part(s, el, 1);
         return;
@@ -1273,8 +1356,18 @@ static void math_part(RS *s, const char *el, int opening)
 static void XMLCALL on_end(void *ud, const char *el)
 {
     RS *s = ud;
+    int closing = 0;
+    if (s->omml_depth) {
+        if (!strncmp(el, "m:", 2) || !strncmp(el, "w:", 2)) {
+            buf_s(&s->omml, "</");
+            buf_s(&s->omml, el);
+            buf_s(&s->omml, ">");
+        }
+        closing = !--s->omml_depth;
+    }
     if (!strncmp(el, "m:", 2)) {
         if (s->in_body) math_part(s, el, 0);
+        if (closing) omml_done(s);
         return;
     }
     if (!strcmp(el, "w:body")) {
@@ -1373,6 +1466,7 @@ static void XMLCALL on_chars(void *ud, const char *t, int n)
 {
     RS *s = ud;
     if (s->in_t) buf_put(&s->text, t, n);
+    if (s->omml_depth) buf_esc(&s->omml, t, n);
     if (s->in_instr && s->collecting && s->nest == 1) {
         size_t have = strlen(s->instr);
         if (have + n < sizeof s->instr) memcpy(s->instr + have, t, n), s->instr[have + n] = 0;
@@ -1576,6 +1670,7 @@ int docx_load(const char *path)
         D.p[caret.p].len = 0;
     }
     free(s.text.b);
+    free(s.omml.b);
     free(numxml);
     free(footxml);
     free(endxml);
@@ -2023,6 +2118,20 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             continue;
         }
         int field = f.rtl >> 2 <= nfields ? f.rtl >> 2 : 0;
+        int eq = field_eq(field);
+        if (eq >= 0) {
+            int len = eqs[eq].len;
+            if (i + len <= to && !memcmp(p->t + i, eqs[eq].text, len * 4)) { /* still as it was made: put back */
+                if (infield) buf_s(b, "</w:fldSimple>"), infield = 0;
+                if (open) buf_s(b, "</w:hyperlink>"), open = 0;
+                buf_s(b, eqs[eq].xml);
+                i += len;
+                continue;
+            }
+            for (int k = i + 1; k < j && k + len <= to; k++) /* typed before it: that goes as words first */
+                if (!memcmp(p->t + k, eqs[eq].text, len * 4)) j = k;
+        }
+        if (field && fields[field - 1][0] == 1) field = 0;
         if (field && !field_target_there(fields[field - 1])) field = 0;
         if (infield && (field != infield || f.link != open)) buf_s(b, "</w:fldSimple>"), infield = 0;
         if (f.link != open) {
@@ -2178,7 +2287,8 @@ static int write_table(Buf *b, int first)
 
 static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" "
                         "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" "
-                        "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"";
+                        "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" "
+                        "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"";
 
 int docx_save(const char *path)
 {
