@@ -1011,12 +1011,14 @@ static int spark_range(const Sheet *sh, const char *s, int out[4])
 /* what a data-entry rule says to the person typing */
 static u16 msg_of(const char **a)
 {
-    static const char *const name[] = {"showInputMessage", "showErrorMessage", "errorStyle", "promptTitle",
-                                       "prompt",           "errorTitle",       "error"};
-    const char *prompt = attr(a, "prompt"), *error = attr(a, "error");
-    if (!prompt && !error) return 0;
+    static const char *const name[] = {"showInputMessage", "errorStyle", "promptTitle",
+                                       "prompt",           "errorTitle", "error"};
+    const char *prompt = attr(a, "prompt"), *error = attr(a, "error"), *shown = attr(a, "showErrorMessage");
+    int stops = shown && (shown[0] == '1' || shown[0] == 't'); /* left out, the file lets anything in */
+    if (!prompt && !error && !attr(a, "errorStyle") && stops) return 0;
     Buf b = {0};
-    for (int i = 0; i < 7; i++) {
+    buf_f(&b, " showErrorMessage=\"%d\"", stops);
+    for (int i = 0; i < 6; i++) {
         const char *v = attr(a, name[i]);
         if (!v || strlen(v) > 260) continue;
         buf_f(&b, " %s=\"", name[i]);

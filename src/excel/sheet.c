@@ -5492,6 +5492,13 @@ const char *list_msg_error(int id)
     return id > 0 && id <= nmsgs ? msgs[id - 1].error : "";
 }
 
+int list_stops(const PickList *l)
+{
+    const char *said = list_msg_attrs(l->msg);
+    return !strstr(said, "showErrorMessage=\"0\"") && !strstr(said, "errorStyle=\"warning\"") &&
+           !strstr(said, "errorStyle=\"information\"");
+}
+
 const PickList *list_at(const Sheet *sh, int r, int c)
 {
     for (int i = sh->nlists - 1; i >= 0; i--) {

@@ -2643,8 +2643,12 @@ static int commit_input(const char *txt)
 {
     const PickList *pl = list_at(SH(), ar, ac);
     if (pl && !list_allows(SH(), pl, txt)) {
-        refused(pl);
-        return 0;
+        if (list_stops(pl)) {
+            refused(pl);
+            return 0;
+        }
+        /* only a warning, or nothing at all: the value goes in */
+        if (list_msg_error(pl->msg)[0] && strstr(list_msg_attrs(pl->msg), "showErrorMessage=\"1\"")) refused(pl);
     }
     ckpt();
     sheet_set_input(SH(), ar, ac, txt);

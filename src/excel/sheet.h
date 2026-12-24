@@ -133,6 +133,7 @@ int list_msg_keep(const char *attrs, const char *prompt, const char *error);
 const char *list_msg_attrs(int id);
 const char *list_msg_prompt(int id);
 const char *list_msg_error(int id);
+int list_stops(const PickList *l); /* whether a value it does not allow is kept out, not just remarked on */
 typedef struct {
     s16 r1, c1, r2, c2;
 } Merge;
