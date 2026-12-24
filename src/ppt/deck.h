@@ -68,13 +68,15 @@ typedef struct {
     u8 anim0;                 /* what anim was when the file was read */
     u16 paint;                /* a shaded or patterned filling, as the file wrote it, and the colour that */
     u32 paint_for;            /* stands for it here: once another is chosen it no longer goes */
-    u8 shadow;                /* a filled shape casts one */
-    u8 flip;                  /* 1 mirrored left to right, 2 top to bottom */
-    u16 xid;                  /* its id in the file that was loaded */
-    u8 marked;                /* one of several selected together (editor only) */
-    u16 grp;                  /* objects of a slide with the same number are grouped; 0 is on its own */
-    u16 geom, body;           /* 1 + the outline and text box settings the file gave it; see pptx.c */
-    u8 geom_for;              /* the type it was when it was read: reshaped since, the outline no longer fits */
+    u16 ends, dashx;          /* the file's own line ends and dash pattern, and what they stood for here */
+    u8 ends_for, dash_for;
+    u8 shadow;      /* a filled shape casts one */
+    u8 flip;        /* 1 mirrored left to right, 2 top to bottom */
+    u16 xid;        /* its id in the file that was loaded */
+    u8 marked;      /* one of several selected together (editor only) */
+    u16 grp;        /* objects of a slide with the same number are grouped; 0 is on its own */
+    u16 geom, body; /* 1 + the outline and text box settings the file gave it; see pptx.c */
+    u8 geom_for;    /* the type it was when it was read: reshaped since, the outline no longer fits */
     SPara *p;
     int np, pcap;
     u8 *img;

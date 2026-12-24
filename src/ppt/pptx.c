@@ -183,7 +183,8 @@ typedef struct {
     int framing;     /* how deep in one of those we are */
     int margin, hang, level, have_margin;
     int in_run, bad_run, hide, run_t, styled;
-    Buf raw; /* a filling or outline of its own being kept as written */
+    char ends[200]; /* how the line of the object being read begins and ends */
+    Buf raw;        /* a filling or outline of its own being kept as written */
     int raw_depth, raw_coloured;
     u32 *tone, tone_of; /* the colour just read, which shades that follow it change */
 } P;
@@ -994,9 +995,13 @@ static void sl_start(void *ud, const char *el0, const char **a)
     } else if (!strcmp(el, "prstDash") && p->in_ln) {
         const char *v = attr(a, "val");
         o->dash = !v || !strcmp(v, "solid") ? 0 : strstr(v, "ot") && !strstr(v, "ash") ? 2 : 1;
+        if (o && v && strlen(v) < 24 && !strpbrk(v, "<>&\"")) o->dashx = keep_xml(v), o->dash_for = o->dash;
     } else if ((!strcmp(el, "tailEnd") || !strcmp(el, "headEnd")) && p->in_ln) {
         const char *t = attr(a, "type");
         if (t && strcmp(t, "none")) p->arrow = 1;
+        char tag[24];
+        snprintf(tag, sizeof tag, "a:%s", el);
+        add_tag(p->ends, sizeof p->ends, tag, a, "/>");
     } else if (!strcmp(el, "tcPr")) {
         p->in_tcpr = 1;
         const char *v = attr(a, "anchor");
@@ -1267,16 +1272,17 @@ static void sl_end(void *ud, const char *el0)
     } else if ((!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) && o) {
         if (p->drop_obj) {
             slide_del_obj(p->sl, p->cur);
-            p->geom[0] = p->body[0] = p->fit[0] = 0;
+            p->geom[0] = p->body[0] = p->fit[0] = p->ends[0] = 0;
         } else {
             if (!p->in_geom && p->geom[0]) o->geom = keep_xml(p->geom); /* a drawn outline was kept already */
             o->geom_for = o->type;
+            if (p->ends[0]) o->ends = keep_xml(p->ends), o->ends_for = o->type, p->ends[0] = 0;
             if (p->body[0] || p->fit[0]) { /* two parts, split at a mark neither can hold */
                 char both[400];
                 snprintf(both, sizeof both, "%s|%s", p->body, p->fit);
                 o->body = keep_xml(both);
             }
-            p->geom[0] = p->body[0] = p->fit[0] = 0;
+            p->geom[0] = p->body[0] = p->fit[0] = p->ends[0] = 0;
             if (p->ngrp && o->w > NOXF / 2 && o->h > NOXF / 2) {
                 o->x = o->x * p->grp[p->ngrp].sx + p->grp[p->ngrp].tx;
                 o->y = o->y * p->grp[p->ngrp].sy + p->grp[p->ngrp].ty;
@@ -1293,6 +1299,7 @@ static void sl_end(void *ud, const char *el0)
                 }
             }
             if (o->type == OB_LINE && p->arrow) o->type = OB_ARROW;
+            o->ends_for = o->type; /* settled only now whether it is a line or an arrow */
             if (o->type != OB_LINE && o->type != OB_ARROW && o->type != OB_PIC)
                 o->flip = (p->flipH ? 1 : 0) | (p->flipV ? 2 : 0);
             if (o->type == OB_LINE || o->type == OB_ARROW) {
@@ -1956,9 +1963,13 @@ static void put_color(Buf *b, u32 c)
     else
         buf_f(b, "<a:srgbClr val=\"%06X\"/>", c & 0xFFFFFF);
 }
-static void put_dash(Buf *b, int dash)
+static void put_dash(Buf *b, const Obj *o)
 {
-    if (dash) buf_f(b, "<a:prstDash val=\"%s\"/>", dash == 1 ? "dash" : "sysDot");
+    int dash = o->dash;
+    if (o->dashx && o->dashx <= nkept && o->dash_for == dash) /* the very pattern the file named */
+        buf_f(b, "<a:prstDash val=\"%s\"/>", kept_xml[o->dashx - 1]);
+    else if (dash)
+        buf_f(b, "<a:prstDash val=\"%s\"/>", dash == 1 ? "dash" : "sysDot");
 }
 
 static void put_fill(Buf *b, u32 c)
@@ -2250,8 +2261,11 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
         buf_f(b, "<a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom><a:ln w=\"%ld\">",
               (long)(o->linew * EMU));
         put_fill(b, o->line == COLOR_NONE ? COLOR_ACCENT : o->line);
-        put_dash(b, o->dash);
-        if (o->type == OB_ARROW) buf_s(b, "<a:tailEnd type=\"triangle\"/>");
+        put_dash(b, o);
+        if (o->ends && o->ends <= nkept && o->ends_for == o->type)
+            buf_s(b, kept_xml[o->ends - 1]);
+        else if (o->type == OB_ARROW)
+            buf_s(b, "<a:tailEnd type=\"triangle\"/>");
         buf_s(b, "</a:ln></p:spPr></p:cxnSp>");
         return;
     }
@@ -2291,7 +2305,7 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     else {
         buf_f(b, "<a:ln w=\"%ld\">", (long)(o->linew * EMU));
         put_fill(b, o->line);
-        put_dash(b, o->dash);
+        put_dash(b, o);
         buf_s(b, "</a:ln>");
     }
     if (o->shadow)
