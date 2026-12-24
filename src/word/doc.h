@@ -15,6 +15,8 @@ typedef struct {
     u8 effects; /* bits in the order of effect_names in docx.c; drawn on screen and in the PDF */
     u16 scale;  /* letter width in percent, 0 is the usual; kept for the file only */
     u16 face;   /* 1 + the typeface the file named, where font is only the nearest of ours; see docx.c */
+    u16 lang;   /* 1 + the language the file gave it, kept for the file only; see docx.c */
+    u16 rtl;    /* marked as reading right to left, likewise */
 } Fmt;          /* size2 = half-points */
 enum {
     F_B = 1,
@@ -38,7 +40,8 @@ static inline float fmt_pt(Fmt f)
     return f.size2 / 2.0f * (f.flags & (F_SUP | F_SUB) ? 0.62f : 1.0f);
 }
 enum { ST_NORMAL, ST_TITLE, ST_H1, ST_H2, ST_H3, ST_COUNT };
-enum { KEEP_NEXT = 1, KEEP_LINES = 2, KEEP_TIGHT = 4 }; /* tight: no space between it and its own kind */
+/* tight: no space between it and its own kind. The last three are only kept for the file */
+enum { KEEP_NEXT = 1, KEEP_LINES = 2, KEEP_TIGHT = 4, KEEP_BIDI = 8, KEEP_NOHYPH = 16, KEEP_NOWIDOW = 32 };
 enum { AL_LEFT, AL_CENTER, AL_RIGHT, AL_JUSTIFY };
 
 typedef struct {

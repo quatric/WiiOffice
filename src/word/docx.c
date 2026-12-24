@@ -32,6 +32,7 @@ static u16 face_keep(const char *name)
     return ++nfaces;
 }
 
+
 /* underlines other than single and double are kept by name and drawn as single */
 static const char *const ulines[] = {
     "single",        "words",   "thick",        "dotted",     "dottedHeavy",     "dash", "dashedHeavy", "dashLong",
@@ -516,6 +517,32 @@ static int num_kind(const char *nx, const char *id)
     return strncmp(p, "bullet", 6) ? 2 : 1;
 }
 
+/* the language settings of runs, as the attributes of their w:lang */
+#define MAXLANG 64
+static char langs[MAXLANG][96];
+static int nlangs;
+
+static u16 lang_keep(const char **at)
+{
+    char t[96] = "";
+    static const char *const name[3] = {"w:val", "w:eastAsia", "w:bidi"};
+    for (int k = 0; k < 3; k++) {
+        const char *v = attr(at, name[k]);
+        /* a language tag is letters, digits and hyphens: anything else is not worth escaping */
+        if (!v || !v[0] || strlen(v) > 20 ||
+            strspn(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != strlen(v))
+            continue;
+        size_t n = strlen(t);
+        snprintf(t + n, sizeof t - n, " %s=\"%s\"", name[k], v);
+    }
+    if (!t[0]) return 0;
+    for (int i = 0; i < nlangs; i++)
+        if (!strcmp(t, langs[i])) return i + 1;
+    if (nlangs >= MAXLANG) return 0;
+    snprintf(langs[nlangs], sizeof langs[0], "%s", t);
+    return ++nlangs;
+}
+
 static int onoff(const char **a)
 {
     const char *v = attr(a, "w:val");
@@ -916,6 +943,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             if (f && whole(f) >= 0 && whole(f) <= 31680) s->sp_after = whole(f);
             int tenths = line ? (whole(line) + 12) / 24 : 0;
             if (tenths > 11 && tenths <= 40) D.p[caret.p].spread = tenths;
+        } else if (!strcmp(el, "w:bidi")) {
+            s->keep = onoff(a) ? s->keep | KEEP_BIDI : s->keep & ~KEEP_BIDI;
+        } else if (!strcmp(el, "w:suppressAutoHyphens")) {
+            s->keep = onoff(a) ? s->keep | KEEP_NOHYPH : s->keep & ~KEEP_NOHYPH;
+        } else if (!strcmp(el, "w:widowControl")) { /* on unless it says not */
+            s->keep = onoff(a) ? s->keep & ~KEEP_NOWIDOW : s->keep | KEEP_NOWIDOW;
         } else if (!strcmp(el, "w:contextualSpacing")) {
             const char *v = attr(a, "w:val");
             if (!v || (strcmp(v, "0") && strcmp(v, "false") && strcmp(v, "off"))) s->keep |= KEEP_TIGHT;
@@ -1005,6 +1038,10 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             for (int i = 0; i < 4; i++)
                 if (!strcmp(el + 2, effect_names[i]))
                     s->rf.effects = onoff(a) ? s->rf.effects | 1 << i : s->rf.effects & ~(1 << i);
+        } else if (!strcmp(el, "w:lang")) {
+            s->rf.lang = lang_keep(a);
+        } else if (!strcmp(el, "w:rtl")) {
+            s->rf.rtl = onoff(a);
         } else if (!strcmp(el, "w:w")) {
             const char *v = attr(a, "w:val");
             int pct = v ? whole(v) : 0;
@@ -1615,6 +1652,12 @@ static void put_rpr(Buf *b, Fmt f)
     }
     if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
     if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");
+    if (f.rtl) buf_s(b, "<w:rtl/>");
+    if (f.lang && f.lang <= nlangs) {
+        buf_s(b, "<w:lang");
+        buf_s(b, langs[f.lang - 1]);
+        buf_s(b, "/>");
+    }
     buf_s(b, "</w:rPr>");
 }
 
@@ -1709,6 +1752,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     if (framing)
         buf_s(b, "<w:framePr w:dropCap=\"drop\" w:lines=\"3\" w:wrap=\"around\" w:vAnchor=\"text\""
                  " w:hAnchor=\"text\"/>");
+    if (p->keep & KEEP_NOWIDOW) buf_s(b, "<w:widowControl w:val=\"0\"/>");
     if (p->list) {
         snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"%d\"/><w:numId w:val=\"%d\"/></w:numPr>", p->indent, p->list);
         buf_s(b, t);
@@ -1737,6 +1781,8 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         buf_s(b, "</w:tabs>");
     }
+    if (p->keep & KEEP_NOHYPH) buf_s(b, "<w:suppressAutoHyphens/>");
+    if (p->keep & KEEP_BIDI) buf_s(b, "<w:bidi/>");
     snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);
     if (p->spread) {
