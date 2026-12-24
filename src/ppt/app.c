@@ -983,6 +983,11 @@ static void table_change(Obj *o, int rows, int cols, int ar, int ac)
     if (cols != o->cols) cur_c = ac < cols ? ac : cols - 1;
     o->p = np;
     o->np = o->pcap = rows * cols;
+    /* the cells have moved: merges no longer name them, and sizes go only where nothing was added or taken */
+    memset(o->joinl, 0, sizeof o->joinl);
+    memset(o->joinu, 0, sizeof o->joinu);
+    if (rows != o->rows) memset(o->trh, 0, sizeof o->trh);
+    if (cols != o->cols) memset(o->tcw, 0, sizeof o->tcw);
     o->rows = rows;
     o->cols = cols;
     tcell = cur_r * cols + cur_c;
@@ -4177,11 +4182,15 @@ static void canvas_draw_and_point(void)
     /* placeholder prompts and guides */
     if (table_sel()) {
         Obj *t = table_sel();
-        float tx = sx + t->x * k, ty = sy + t->y * k, cw = t->w * k / t->cols, rh = t->h * k / t->rows;
+        float tx = sx + t->x * k, ty = sy + t->y * k;
         if (ui.click && ui_hover(tx, ty, t->w * k, t->h * k))
-            tcell = (int)((ui.my - ty) / rh) * t->cols + (int)((ui.mx - tx) / cw), tcaret_key = -1;
+            tcell = table_at(t, (ui.mx - tx) / (t->w * k), (ui.my - ty) / (t->h * k)), tcaret_key = -1;
         if (tcell >= t->rows * t->cols) tcell = 0;
-        float bx = tx + (tcell % t->cols) * cw, by = ty + (tcell / t->cols) * rh;
+        int tr = tcell / t->cols, tc = tcell % t->cols, rs, cs;
+        table_span(t, tr, tc, &rs, &cs);
+        if (!rs) rs = cs = 1;
+        float bx = tx + table_left(t, tc) * t->w * k, by = ty + table_top(t, tr) * t->h * k;
+        float cw = tx + table_left(t, tc + cs) * t->w * k - bx, rh = ty + table_top(t, tr + rs) * t->h * k - by;
         gfx_frame(bx + 1, by + 1, cw - 1, rh - 1, C_ORANGE);
         gfx_frame(bx + 2, by + 2, cw - 3, rh - 3, C_ORANGE);
         const SPara *p = tcell < t->np ? &t->p[tcell] : NULL;
@@ -4749,7 +4758,12 @@ static void handle_key(const input_key_event *ev)
                 if (t->rows * t->cols > cells) tcell = cells;
                 return;
             }
-            tcell = (tcell + ((ev->mods & INPUT_MOD_SHIFT) ? cells - 1 : 1)) % cells;
+            for (int tries = 0; tries < cells; tries++) { /* on past any cell that is under another */
+                int rs, cs;
+                tcell = (tcell + ((ev->mods & INPUT_MOD_SHIFT) ? cells - 1 : 1)) % cells;
+                table_span(t, tcell / t->cols, tcell % t->cols, &rs, &cs);
+                if (rs) break;
+            }
             return;
         }
         int newline = (ev->code == 0x28 || ev->code == 0x58) && (ev->mods & INPUT_MOD_SHIFT);
@@ -4779,6 +4793,12 @@ static void handle_key(const input_key_event *ev)
             }
             if (ev->code == 0x52 || ev->code == 0x51) { /* the cell above or below, not the table */
                 int to = tcell + (ev->code == 0x52 ? -t->cols : t->cols);
+                int rs = 0, cs = 0;
+                while (to >= 0 && to < cells) { /* past what a merged cell covers */
+                    table_span(t, to / t->cols, to % t->cols, &rs, &cs);
+                    if (rs) break;
+                    to += ev->code == 0x52 ? -t->cols : t->cols;
+                }
                 if (to >= 0 && to < cells) {
                     tcell = to;
                     tcaret_key = tcell + 1000 * cur;

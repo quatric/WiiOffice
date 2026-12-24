@@ -59,13 +59,15 @@ typedef struct {
     float linew;
     u8 dash; /* the outline: 0 solid, 1 dashed, 2 dotted */
     u8 valign;
-    u8 rows, cols; /* a table: one paragraph per cell, row by row */
-    u8 anim;       /* in the show it appears on a click */
-    u8 shadow;     /* a filled shape casts one */
-    u8 flip;       /* 1 mirrored left to right, 2 top to bottom */
-    u16 xid;       /* its id in the file that was loaded */
-    u8 marked;     /* one of several selected together (editor only) */
-    u16 grp;       /* objects of a slide with the same number are grouped; 0 is on its own */
+    u8 rows, cols;            /* a table: one paragraph per cell, row by row */
+    u16 tcw[12], trh[30];     /* its columns' widths and rows' heights against each other; all 0 is even */
+    u16 joinl[30], joinu[30]; /* cells merged with the one to their left, or above: bit per column, by row */
+    u8 anim;                  /* in the show it appears on a click */
+    u8 shadow;                /* a filled shape casts one */
+    u8 flip;                  /* 1 mirrored left to right, 2 top to bottom */
+    u16 xid;                  /* its id in the file that was loaded */
+    u8 marked;                /* one of several selected together (editor only) */
+    u16 grp;                  /* objects of a slide with the same number are grouped; 0 is on its own */
     SPara *p;
     int np, pcap;
     u8 *img;
@@ -146,6 +148,13 @@ const SRun *deck_runs(const SPara *p, int *n);
 /* typeface names for SPara.face: 0 for none or when the table is full; names last for the whole run */
 int deck_face(const char *name);
 const char *deck_face_name(int face);
+/* how far across (or down) a table its column c (row r) starts, from 0 to 1 */
+float table_left(const Obj *o, int c);
+float table_top(const Obj *o, int r);
+/* how many rows and columns the cell at (r, c) covers; 0 and 0 if it is under another */
+void table_span(const Obj *o, int r, int c, int *rows, int *cols);
+/* the cell showing at this place, both from 0 to 1 */
+int table_at(const Obj *o, float across, float down);
 void obj_set_text(Obj *o, const char *text); /* replaces text; keeps first paragraph format */
 /* a box's text as it is edited: each level a bulleted line is indented by shows as two leading spaces */
 char *obj_get_outline(Obj *o);

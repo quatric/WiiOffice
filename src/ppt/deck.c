@@ -302,6 +302,50 @@ SPara *obj_add_para(Obj *o, const char *text)
     return p;
 }
 
+static float share(const u16 *w, int n, int i)
+{
+    long all = 0, before = 0;
+    for (int k = 0; k < n; k++) {
+        all += w[k];
+        if (k < i) before += w[k];
+    }
+    return all ? (float)before / all : n ? (float)i / n : 0;
+}
+
+float table_left(const Obj *o, int c)
+{
+    return share(o->tcw, o->cols, c);
+}
+
+float table_top(const Obj *o, int r)
+{
+    return share(o->trh, o->rows, r);
+}
+
+void table_span(const Obj *o, int r, int c, int *rows, int *cols)
+{
+    *rows = *cols = 0;
+    if ((o->joinl[r] | o->joinu[r]) >> c & 1) return;
+    for (*cols = 1; c + *cols < o->cols && o->joinl[r] >> (c + *cols) & 1; ++*cols)
+        ;
+    for (*rows = 1; r + *rows < o->rows && o->joinu[r + *rows] >> c & 1; ++*rows)
+        ;
+}
+
+int table_at(const Obj *o, float across, float down)
+{
+    int r = 0, c = 0;
+    while (r + 1 < o->rows && down >= table_top(o, r + 1))
+        r++;
+    while (c + 1 < o->cols && across >= table_left(o, c + 1))
+        c++;
+    while (r > 0 && o->joinu[r] >> c & 1)
+        r--;
+    while (c > 0 && o->joinl[r] >> c & 1)
+        c--;
+    return r * o->cols + c;
+}
+
 void obj_set_text(Obj *o, const char *text)
 {
     SPara base, *old = o->p;
@@ -1217,31 +1261,38 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
         break;
     }
     case OB_TABLE: {
-        float cw = w / (o->cols ? o->cols : 1), rh = h / (o->rows ? o->rows : 1);
         u32 head = rgba(theme_color(COLOR_ACCENT, 1));
         srect(x, y, w, h, RGB(255, 255, 255));
-        srect(x, y, w, rh, head);
-        for (int r = 2; r < o->rows; r += 2)
-            srect(x, y + r * rh, w, rh, RGB(235, 238, 245));
-        for (int r = 0; r <= o->rows; r++)
-            srect(x, y + r * rh, w, 2, RGB(140, 140, 140));
-        for (int c = 0; c <= o->cols; c++)
-            srect(x + c * cw, y, 2, h, RGB(140, 140, 140));
-        for (int i = 0; i < o->np && i < o->rows * o->cols; i++) {
-            const SPara *p = &o->p[i];
-            int px = (int)(p->size2 / 2.0f * k + 0.5f), r = i / o->cols, c = i % o->cols;
-            if (px < 2) continue;
-            gfx_clip((int)(x + c * cw) + 2, (int)(y + r * rh) + 1, (int)cw - 3, (int)rh - 1);
-            float ly = y + r * rh + px + 4 * k;
-            for (const char *t = p->s; t; ly += px * 1.15f) {
-                const char *e = strchr(t, '\n');
-                char line[200];
-                snprintf(line, sizeof line, "%.*s", e ? (int)(e - t) : (int)strlen(t), t);
-                gfx_text(0, px, line, x + c * cw + 6 * k, ly, r == 0 ? RGB(255, 255, 255) : RGB(30, 30, 30));
-                t = e ? e + 1 : NULL;
+        for (int r = 0; r < o->rows; r++)
+            for (int c = 0; c < o->cols; c++) {
+                int rs, cs, i = r * o->cols + c;
+                table_span(o, r, c, &rs, &cs);
+                if (!rs) continue;
+                float cx = x + table_left(o, c) * w, cy = y + table_top(o, r) * h;
+                float cw = x + table_left(o, c + cs) * w - cx, rh = y + table_top(o, r + rs) * h - cy;
+                if (!r)
+                    srect(cx, cy, cw, rh, head);
+                else if (!(r & 1))
+                    srect(cx, cy, cw, rh, RGB(235, 238, 245));
+                srect(cx, cy, cw + 2, 2, RGB(140, 140, 140));
+                srect(cx, cy + rh, cw + 2, 2, RGB(140, 140, 140));
+                srect(cx, cy, 2, rh, RGB(140, 140, 140));
+                srect(cx + cw, cy, 2, rh, RGB(140, 140, 140));
+                if (i >= o->np) continue;
+                const SPara *p = &o->p[i];
+                int px = (int)(p->size2 / 2.0f * k + 0.5f);
+                if (px < 2) continue;
+                gfx_clip((int)cx + 2, (int)cy + 1, (int)cw - 3, (int)rh - 1);
+                float ly = cy + px + 4 * k;
+                for (const char *t = p->s; t; ly += px * 1.15f) {
+                    const char *e = strchr(t, '\n');
+                    char line[200];
+                    snprintf(line, sizeof line, "%.*s", e ? (int)(e - t) : (int)strlen(t), t);
+                    gfx_text(0, px, line, cx + 6 * k, ly, r == 0 ? RGB(255, 255, 255) : RGB(30, 30, 30));
+                    t = e ? e + 1 : NULL;
+                }
+                gfx_unclip();
             }
-            gfx_unclip();
-        }
         return; /* its paragraphs are cells, not a text box */
     }
     case OB_OVAL: {

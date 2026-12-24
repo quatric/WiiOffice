@@ -1323,12 +1323,27 @@ static void read_tables(Slide *s, const char *sx, long n)
         o->cols = cols;
         if (frame < nframes) o->grp = (u16)frame_grp[frame];
         o->xid = (u16)num_after(g, tbl, "<p:cNvPr id=\"");
+        const char *at = tbl;
+        for (int k = 0; k < cols && (at = find_in(at, stop, "<a:gridCol ")); k++, at++) {
+            long wide = num_after(at, stop, " w=\"") / 1000;
+            o->tcw[k] = wide < 0 ? 0 : wide > 65535 ? 65535 : wide;
+        }
+        at = tbl;
+        for (int k = 0; k < rows && (at = find_in(at, stop, "<a:tr ")); k++, at++) {
+            long high = num_after(at, stop, " h=\"") / 1000;
+            o->trh[k] = high < 0 ? 0 : high > 65535 ? 65535 : high;
+        }
         const char *c = tbl;
         for (int i = 0; i < rows * cols; i++) {
             const char *tc = c ? find_in(c, stop, "<a:tc") : NULL;
             while (tc && tc[5] != '>' && tc[5] != ' ') /* not <a:tcPr> or <a:tcW> */
                 tc = find_in(tc + 5, stop, "<a:tc");
             const char *te = tc ? find_in(tc, stop, "</a:tc>") : NULL;
+            const char *gt = te ? find_in(tc, te, ">") : NULL;
+            if (gt && (find_in(tc, gt + 1, " hMerge=\"1\"") || find_in(tc, gt + 1, " hMerge=\"true\"")) && i % cols)
+                o->joinl[i / cols] |= 1u << (i % cols);
+            if (gt && (find_in(tc, gt + 1, " vMerge=\"1\"") || find_in(tc, gt + 1, " vMerge=\"true\"")) && i >= cols)
+                o->joinu[i / cols] |= 1u << (i % cols);
             read_cell(o, te ? tc : NULL, te ? te + 7 - tc : 0);
             c = te;
         }
@@ -1818,7 +1833,6 @@ static const char *NS =
 
 static void put_table(Buf *b, const Obj *o, int id)
 {
-    long cw = (long)(o->w * EMU / o->cols), rh = (long)(o->h * EMU / o->rows);
     buf_f(
         b,
         "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"%d\" name=\"Table %d\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>",
@@ -1830,13 +1844,27 @@ static void put_table(Buf *b, const Obj *o, int id)
         "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl>"
         "<a:tblPr firstRow=\"1\" bandRow=\"1\"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tblGrid>");
     for (int c = 0; c < o->cols; c++)
-        buf_f(b, "<a:gridCol w=\"%ld\"/>", cw);
+        buf_f(b, "<a:gridCol w=\"%ld\"/>", (long)((table_left(o, c + 1) - table_left(o, c)) * o->w * EMU));
     buf_s(b, "</a:tblGrid>");
     for (int r = 0; r < o->rows; r++) {
-        buf_f(b, "<a:tr h=\"%ld\">", rh);
+        buf_f(b, "<a:tr h=\"%ld\">", (long)((table_top(o, r + 1) - table_top(o, r)) * o->h * EMU));
         for (int c = 0; c < o->cols; c++) {
             int i = r * o->cols + c;
-            buf_s(b, "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>");
+            int across = 1, down = 1;
+            while (c + across < o->cols && o->joinl[r] >> (c + across) & 1)
+                across++;
+            while (r + down < o->rows && o->joinu[r + down] >> c & 1)
+                down++;
+            buf_s(b, "<a:tc");
+            if (o->joinl[r] >> c & 1)
+                buf_s(b, " hMerge=\"1\"");
+            else if (across > 1)
+                buf_f(b, " gridSpan=\"%d\"", across);
+            if (o->joinu[r] >> c & 1)
+                buf_s(b, " vMerge=\"1\"");
+            else if (down > 1)
+                buf_f(b, " rowSpan=\"%d\"", down);
+            buf_s(b, "><a:txBody><a:bodyPr/><a:lstStyle/>");
             if (i < o->np)
                 put_para(b, &o->p[i]);
             else
