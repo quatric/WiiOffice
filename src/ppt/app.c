@@ -5071,7 +5071,7 @@ static void all_cell(int i, float *x, float *y, float *w, float *h)
 static void all_draw(void)
 {
     gfx_rect(0, 0, gfx_w(), gfx_h(), RGB(20, 20, 20));
-    gfx_text(0, 11, "All slides: click one to go there, G or Esc to close", 10, 14, RGB(200, 200, 200));
+    gfx_text(0, 11, "All slides: click one to go there, B, G or Esc to close", 10, 14, RGB(200, 200, 200));
     for (int i = 0; i < DK.n; i++) {
         float x, y, w, h;
         all_cell(i, &x, &y, &w, &h);
@@ -5229,7 +5229,8 @@ static void show_run(void)
         gfx_rect(ui.mx - 2, ui.my - 2, 5, 5, RGB(255, 40, 40));
     }
     if ((ui.frame - show_start) % 600 < 150)
-        gfx_text(0, 11, "A / Right: next    B / Left: back    2: pen    HOME / Esc: end", 10, H - 8, RGB(150, 150, 150));
+        gfx_text(0, 11, "A / Right: next    B / Left: back    2: pen    HOME / Esc: end", 10, H - 8,
+                 RGB(150, 150, 150));
     char t[48];
     u32 secs = (ui.frame - show_start) / 60;
     snprintf(t, sizeof t, "%u:%02u    %d/%d", (unsigned)(secs / 60), (unsigned)(secs % 60), show_idx + 1, DK.n);
@@ -5340,6 +5341,13 @@ static void show_input(void)
             }
         if (ui.down & (WPAD_BUTTON_B | WPAD_BUTTON_HOME)) show_all = 0;
         ui.down = 0;
+        if (ui.click) ui_consume();
+    }
+    /* the slide number in the corner opens them all, for a pointer with no G key */
+    if ((ui.click || (ui.down & WPAD_BUTTON_A)) && ui.cursor_on && ui.mx > gfx_w() - 90 && ui.my > gfx_h() - 30) {
+        show_all = 1;
+        show_blank = 0;
+        ui.down &= ~WPAD_BUTTON_A;
         if (ui.click) ui_consume();
     }
     if (ui.down & WPAD_BUTTON_2) { /* off, pen, highlighter, off */
