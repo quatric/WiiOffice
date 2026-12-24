@@ -1384,8 +1384,11 @@ static void change_case(void)
     want_thumb = 1;
 }
 
-static int selecting;  /* the pointer is being dragged over text */
-static char *cut_text; /* what was copied out of a box */
+static int selecting;       /* the pointer is being dragged over text */
+static char *cut_text;      /* what was copied out of a box */
+static SPara cut_looks[64]; /* the formatting of each line of it; the words in these are not used */
+static int cut_lines;       /* how many of them are known */
+static int cut_from_start;  /* the first line was copied from its beginning */
 
 static void start_edit(int i)
 {
@@ -1739,7 +1742,9 @@ static void edit_key(const input_key_event *ev)
 /* copied words go back in, starting a new line wherever one was copied */
 static void paste_text(const char *t)
 {
-    for (;;) {
+    erase_marked();
+    int at_start = !eidx;
+    for (int k = 0;; k++) {
         size_t n = strcspn(t, "\r");
         char *line = strndup(t, n);
         if (!line) return;
@@ -1747,6 +1752,13 @@ static void paste_text(const char *t)
         free(line);
         if (!t[n]) return;
         split_para();
+        /* a whole line brings its looks with it, as its end was copied too */
+        if (k < cut_lines && (k ? 1 : cut_from_start && at_start) && ep > 0) {
+            Obj *o = &CS()->o[edit_obj];
+            SPara *d = &o->p[ep - 1], was = *d;
+            *d = cut_looks[k];
+            d->s = was.s;
+        }
         t += n + 1;
     }
 }
@@ -1791,6 +1803,9 @@ static int mark_key(const input_key_event *ev)
     if (ctrl && (c == 'c' || c == 'x') && marked_range(&p0, &i0, &p1, &i1)) {
         free(cut_text);
         cut_text = marked_copy();
+        cut_from_start = !i0;
+        for (cut_lines = 0; cut_lines < 64 && p0 + cut_lines <= p1; cut_lines++)
+            cut_looks[cut_lines] = o->p[p0 + cut_lines];
         if (c == 'x') ckpt(), erase_marked();
         return 1;
     }
@@ -3444,6 +3459,7 @@ static void do_cmd(int cmd, int arg)
         if (o) {
             free(cut_text);
             cut_text = NULL;
+            cut_lines = 0;
             Obj *held = calloc(CS()->n, sizeof *held);
             if (!held) break;
             for (int i = 0; i < nclip; i++) {
@@ -4591,6 +4607,7 @@ static void handle_key(const input_key_event *ev)
             if (tcaret > len) tcaret = len;
             if (c != 'v') {
                 free(cut_text);
+                cut_lines = 0;
                 cut_text = strdup(s);
                 if (c == 'x') {
                     ckpt();
