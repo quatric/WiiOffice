@@ -1418,7 +1418,10 @@ static void sx_end(void *ud, const char *el)
                 c->text = strdup(x->ss->s[i]);
                 c->rich = x->ss->ri[i];
             }
-        } else if (!strcmp(x->type, "str") || !strcmp(x->type, "e")) {
+        } else if (!strcmp(x->type, "e")) {
+            c->type = V_ERR;
+            c->text = strdup(vt);
+        } else if (!strcmp(x->type, "str")) {
             c->type = V_STR;
             c->text = strdup(vt);
             if (c->text) decode_text(c->text);
@@ -1435,7 +1438,7 @@ static void sx_end(void *ud, const char *el)
                 c->style = style_intern(st);
             }
         } else if (!strcmp(x->type, "b")) {
-            c->type = V_NUM;
+            c->type = V_BOOL;
             c->num = atoi(vt) ? 1 : 0;
         } else if (x->v.n > 0) {
             c->type = V_NUM;
@@ -2746,6 +2749,13 @@ int xlsx_save(const char *path)
                     } else if (v.t == V_NUM || v.t == V_BOOL)
                         buf_f(&sx, "<v>%.15g</v>", v.n);
                     buf_s(&sx, "</c>");
+                } else if (x->type == V_BOOL)
+                    buf_f(&sx, " t=\"b\"><v>%d</v></c>", x->num != 0);
+                else if (x->type == V_ERR) {
+                    const char *t = x->text ? x->text : "#N/A";
+                    buf_s(&sx, " t=\"e\"><v>");
+                    buf_esc(&sx, t, strlen(t));
+                    buf_s(&sx, "</v></c>");
                 } else if (x->type == V_NUM && isfinite(x->num))
                     buf_f(&sx, "><v>%.17g</v></c>", x->num);
                 else if (x->type == V_STR) {
@@ -2763,7 +2773,7 @@ int xlsx_save(const char *path)
                         if (coded(u)) { /* typed as it stands, so it must not be read as a code */
                             buf_esc(&sx, done, u - done);
                             buf_s(&sx, "_x005F_");
-                            done = u;
+                            done = u + 1; /* which stands for the underscore itself */
                         }
                     buf_esc(&sx, done, strlen(done));
                     buf_s(&sx, "</t></is></c>");

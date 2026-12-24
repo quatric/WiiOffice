@@ -69,7 +69,7 @@ typedef struct {
     double vn;
     char *vs;
     u32 gen;
-    u8 busy;
+    u8 busy;  /* type: V_EMPTY, V_NUM, V_STR, or for a typed or loaded constant V_BOOL (in num) or V_ERR (in text) */
     u16 rich; /* 1 + the formatted runs the text had in the file, which saving puts back while the words match */
 } Cell;
 

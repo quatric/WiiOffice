@@ -3349,8 +3349,10 @@ static void paste_transposed(void)
                 snprintf(t, sizeof t, "%s", s->vs);
             else if (s->isf)
                 snprintf(t, sizeof t, "%.15g", s->vn);
-            else if (s->type == V_STR && s->text)
+            else if ((s->type == V_STR || s->type == V_ERR) && s->text)
                 snprintf(t, sizeof t, "%s", s->text);
+            else if (s->type == V_BOOL)
+                snprintf(t, sizeof t, "%s", s->num != 0 ? "TRUE" : "FALSE");
             else if (s->type == V_NUM)
                 snprintf(t, sizeof t, "%.15g", s->num);
             sheet_clear_cell(sh, ar + j, ac + i);
@@ -4693,8 +4695,10 @@ static void do_cmd(int cmd, int arg)
                             snprintf(t, sizeof t, "%s", s->vs);
                         else
                             snprintf(t, sizeof t, "%.15g", s->vn);
-                    } else if (s->type == V_STR && s->text)
+                    } else if ((s->type == V_STR || s->type == V_ERR) && s->text)
                         snprintf(t, sizeof t, "%s", s->text);
+                    else if (s->type == V_BOOL)
+                        snprintf(t, sizeof t, "%s", s->num != 0 ? "TRUE" : "FALSE");
                     else if (s->type == V_NUM)
                         snprintf(t, sizeof t, "%.15g", s->num);
                     else

@@ -469,6 +469,14 @@ static int parse_amount(const char *s, double *out)
     return money ? NF_CURRENCY : cents ? NF_THOUSANDS2 : NF_THOUSANDS;
 }
 
+static int is_error_word(const char *t)
+{
+    static const char *const word[8] = {"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!"};
+    for (int i = 0; i < 8; i++)
+        if (!strcasecmp(t, word[i])) return 1;
+    return 0;
+}
+
 void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
 {
     int nf;
@@ -552,6 +560,12 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
             s.code = 0;
             x->style = style_intern(s);
         }
+    } else if (!strcasecmp(txt, "TRUE") || !strcasecmp(txt, "FALSE")) {
+        x->type = V_BOOL;
+        x->num = (txt[0] | 32) == 't';
+    } else if (is_error_word(txt)) {
+        x->type = V_ERR;
+        x->text = strdup(txt);
     } else {
         x->type = V_STR;
         x->text = strdup(txt[0] == '\'' ? txt + 1 : txt);
@@ -3770,7 +3784,8 @@ Val cell_value(Sheet *sh, int r, int c)
     if (!x->isf) {
         if (x->type == V_NUM) return vnum(x->num);
         if (x->type == V_STR) return vstr(x->text ? x->text : "");
-        if (x->type == V_ERR) return verr(x->text ? x->text : "#N/A"); /* only lists hold these */
+        if (x->type == V_ERR) return verr(x->text ? x->text : "#N/A");
+        if (x->type == V_BOOL) return vbool(x->num != 0);
         return v;
     }
     if (fresh(x)) return kept_value(x);
@@ -4148,7 +4163,11 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
             snprintf(out, n, "%.10g%%", x->num * 100);
         else
             snprintf(out, n, "%.15g", x->num);
-    } else if (x->type == V_STR) {
+    } else if (x->type == V_BOOL)
+        snprintf(out, n, "%s", x->num != 0 ? "TRUE" : "FALSE");
+    else if (x->type == V_ERR)
+        snprintf(out, n, "%s", x->text ? x->text : "#N/A");
+    else if (x->type == V_STR) {
         const char *t = x->text ? x->text : "";
         double d;
         int pct;
