@@ -1992,7 +1992,7 @@ static void hide_rc(int is_row, int hide)
         if (hide)
             *v = 0;
         else if (*v <= 0)
-            *v = is_row ? DEF_ROWH : DEF_COLW;
+            *v = is_row ? sh->defh : sh->hidw[i] ? sh->hidw[i] : sh->defw;
     }
     if (hide) { /* step off what has gone */
         int at = hi + 1 < n ? hi + 1 : lo - 1;
@@ -2130,6 +2130,8 @@ static void duplicate_sheet(void)
             d->busy = 0;
         }
     memcpy(to->colw, from->colw, sizeof to->colw);
+    memcpy(to->hidw, from->hidw, sizeof to->hidw);
+    to->defw = from->defw, to->defh = from->defh;
     memcpy(to->rowh, from->rowh, sizeof to->rowh);
     memcpy(to->rules, from->rules, sizeof to->rules);
     memcpy(to->merges, from->merges, sizeof to->merges);

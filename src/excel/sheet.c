@@ -142,8 +142,9 @@ Sheet *book_add_sheet(const char *name)
     Sheet *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     snprintf(s->name, sizeof s->name, "%s", name);
+    s->defw = DEF_COLW, s->defh = DEF_ROWH;
     for (int i = 0; i < MAXC; i++)
-        s->colw[i] = DEF_COLW;
+        s->colw[i] = DEF_COLW, s->hidw[i] = 0;
     for (int i = 0; i < MAXR; i++)
         s->rowh[i] = DEF_ROWH;
     s->maxr = s->maxc = -1;
@@ -4626,7 +4627,7 @@ void sheet_insert(Sheet *sh, int is_row, int at)
         memmove(sh->rlevel + at + 1, sh->rlevel + at, MAXR - 1 - at);
         sh->rlevel[at] = at && at + 1 < MAXR && sh->rlevel[at - 1] && sh->rlevel[at + 1] ? sh->rlevel[at - 1] : 0;
         memset(sh->cells[at], 0, sizeof sh->cells[at]);
-        sh->rowh[at] = DEF_ROWH;
+        sh->rowh[at] = sh->defh;
     } else {
         for (int r = 0; r < MAXR; r++) {
             cell_free(sh->cells[r][MAXC - 1]);
@@ -4635,8 +4636,8 @@ void sheet_insert(Sheet *sh, int is_row, int at)
             sh->cells[r][at] = NULL;
         }
         for (int c = MAXC - 1; c > at; c--)
-            sh->colw[c] = sh->colw[c - 1];
-        sh->colw[at] = DEF_COLW;
+            sh->colw[c] = sh->colw[c - 1], sh->hidw[c] = sh->hidw[c - 1];
+        sh->colw[at] = sh->defw, sh->hidw[at] = 0;
         memmove(sh->cbreak + at + 1, sh->cbreak + at, MAXC - 1 - at);
         sh->cbreak[at] = 0;
         memmove(sh->clevel + at + 1, sh->clevel + at, MAXC - 1 - at);
@@ -4662,7 +4663,7 @@ void sheet_delete(Sheet *sh, int is_row, int at)
             sh->rowh[r] = sh->rowh[r + 1];
         }
         memset(sh->cells[MAXR - 1], 0, sizeof sh->cells[0]);
-        sh->rowh[MAXR - 1] = DEF_ROWH;
+        sh->rowh[MAXR - 1] = sh->defh;
         memmove(sh->rbreak + at, sh->rbreak + at + 1, MAXR - 1 - at);
         sh->rbreak[MAXR - 1] = 0;
         memmove(sh->rlevel + at, sh->rlevel + at + 1, MAXR - 1 - at);
@@ -4675,8 +4676,8 @@ void sheet_delete(Sheet *sh, int is_row, int at)
             sh->cells[r][MAXC - 1] = NULL;
         }
         for (int c = at; c < MAXC - 1; c++)
-            sh->colw[c] = sh->colw[c + 1];
-        sh->colw[MAXC - 1] = DEF_COLW;
+            sh->colw[c] = sh->colw[c + 1], sh->hidw[c] = sh->hidw[c + 1];
+        sh->colw[MAXC - 1] = sh->defw, sh->hidw[MAXC - 1] = 0;
         memmove(sh->cbreak + at, sh->cbreak + at + 1, MAXC - 1 - at);
         sh->cbreak[MAXC - 1] = 0;
         memmove(sh->clevel + at, sh->clevel + at + 1, MAXC - 1 - at);
@@ -4956,6 +4957,7 @@ typedef struct {
 typedef struct {
     char name[32];
     float colw[MAXC], rowh[MAXR];
+    u16 hidw[MAXC];
     Chart charts[MAXCHARTS];
     int nchart;
     Rule rules[MAXRULES];
@@ -5015,6 +5017,7 @@ BookSnap *book_snap(void)
         SnapSheet *d = &b->s[i];
         snprintf(d->name, sizeof d->name, "%s", sh->name);
         memcpy(d->colw, sh->colw, sizeof d->colw);
+        memcpy(d->hidw, sh->hidw, sizeof d->hidw);
         memcpy(d->rowh, sh->rowh, sizeof d->rowh);
         memcpy(d->charts, sh->charts, sizeof d->charts);
         d->nchart = sh->nchart;
@@ -5092,6 +5095,7 @@ void book_snap_restore(BookSnap *b)
         if (!sh) continue;
         SnapSheet *d = &b->s[i];
         memcpy(sh->colw, d->colw, sizeof sh->colw);
+        memcpy(sh->hidw, d->hidw, sizeof sh->hidw);
         memcpy(sh->rowh, d->rowh, sizeof sh->rowh);
         memcpy(sh->charts, d->charts, sizeof sh->charts);
         sh->nchart = d->nchart;

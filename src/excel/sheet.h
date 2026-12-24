@@ -140,6 +140,8 @@ typedef struct {
     char name[32];
     Cell *cells[MAXR][MAXC];
     float colw[MAXC], rowh[MAXR];
+    float defw, defh; /* what a column or row is unless said otherwise */
+    u16 hidw[MAXC];   /* the width a hidden column had in the file, 0 when it was not said */
     Chart charts[MAXCHARTS];
     int nchart;
     Rule rules[MAXRULES];

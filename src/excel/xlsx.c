@@ -874,6 +874,19 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->sh->frozen_c = across > 0 && across < 64 ? across : 0;
             x->sh->frozen_r = down > 0 && down < 64 ? down : 0;
         }
+    } else if (!strcmp(l, "sheetFormatPr")) { /* comes before the columns and rows that differ from it */
+        double w = (v = attr(a, "defaultColWidth")) ? atof(v) : 0;
+        double h = (v = attr(a, "defaultRowHeight")) ? atof(v) : 0;
+        if (w > 0 && w <= 255) {
+            x->sh->defw = (float)floor(w * 7 + 5);
+            for (int c = 0; c < MAXC; c++)
+                x->sh->colw[c] = x->sh->defw;
+        }
+        if (h > 0 && h <= 409 && fabs(h - 15) > 0.5) { /* 15 points is what rows are anyway */
+            x->sh->defh = (float)(h * 4.0 / 3.0);
+            for (int r = 0; r < MAXR; r++)
+                x->sh->rowh[r] = x->sh->defh;
+        }
     } else if (!strcmp(l, "col")) {
         int mn = (v = attr(a, "min")) ? atoi(v) : 0, mx = (v = attr(a, "max")) ? atoi(v) : 0;
         double w = (v = attr(a, "width")) ? atof(v) : 0;
@@ -882,8 +895,10 @@ static void sx_start(void *ud, const char *el, const char **a)
         float px = hid && !strcmp(hid, "1") ? 0 : (float)floor(w * 7 + 5);
         if (mn < 1) mn = 1;
         if (w > 0)
-            for (int c = mn - 1; c < mx && c < MAXC; c++)
+            for (int c = mn - 1; c < mx && c < MAXC; c++) {
                 x->sh->colw[c] = px;
+                x->sh->hidw[c] = px ? 0 : (u16)floor(w * 7 + 5);
+            }
         int deep = (v = attr(a, "outlineLevel")) ? atoi(v) : 0;
         if (deep > 0 && deep <= 7)
             for (int c = mn - 1; c < mx && c < MAXC; c++)
@@ -2281,20 +2296,22 @@ int xlsx_save(const char *path)
             }
         for (int c = 0; c < MAXC; c++)
             if (sh->clevel[c] > deepc) deepc = sh->clevel[c];
-        buf_s(&sx, "</sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"15\"");
+        buf_f(&sx, "</sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"%.2f\"", sh->defh * 0.75);
+        if (fabsf(sh->defw - DEF_COLW) > 0.5f) buf_f(&sx, " defaultColWidth=\"%.2f\"", (sh->defw - 5) / 7.0);
+        if (fabsf(sh->defh - DEF_ROWH) > 0.5f) buf_s(&sx, " customHeight=\"1\"");
         if (deepr) buf_f(&sx, " outlineLevelRow=\"%d\"", deepr);
         if (deepc) buf_f(&sx, " outlineLevelCol=\"%d\"", deepc);
         buf_s(&sx, "/>");
         int ncol = 0;
         for (int c = 0; c < MAXC; c++)
-            if (fabsf(sh->colw[c] - DEF_COLW) > 0.5f || sh->clevel[c]) ncol++;
+            if (fabsf(sh->colw[c] - sh->defw) > 0.5f || sh->clevel[c]) ncol++;
         if (ncol) {
             buf_s(&sx, "<cols>");
             for (int c = 0; c < MAXC; c++) {
                 int hid = sh->colw[c] <= 0;
-                if (!hid && fabsf(sh->colw[c] - DEF_COLW) <= 0.5f && !sh->clevel[c]) continue;
+                if (!hid && fabsf(sh->colw[c] - sh->defw) <= 0.5f && !sh->clevel[c]) continue;
                 buf_f(&sx, "<col min=\"%d\" max=\"%d\" width=\"%.2f\" customWidth=\"1\"", c + 1, c + 1,
-                      hid ? 8.43 : (sh->colw[c] - 5) / 7.0);
+                      ((hid ? sh->hidw[c] ? sh->hidw[c] : sh->defw : sh->colw[c]) - 5) / 7.0);
                 if (hid) buf_s(&sx, " hidden=\"1\"");
                 if (sh->clevel[c]) buf_f(&sx, " outlineLevel=\"%d\"", sh->clevel[c]);
                 buf_s(&sx, "/>");
@@ -2309,7 +2326,7 @@ int xlsx_save(const char *path)
                     any = 1;
                     break;
                 }
-            int custom = fabsf(sh->rowh[r] - DEF_ROWH) > 0.5f;
+            int custom = fabsf(sh->rowh[r] - sh->defh) > 0.5f;
             if (!any && !custom && !sh->rlevel[r]) continue;
             buf_f(&sx, "<row r=\"%d\"", r + 1);
             if (sh->rlevel[r]) buf_f(&sx, " outlineLevel=\"%d\"", sh->rlevel[r]);
