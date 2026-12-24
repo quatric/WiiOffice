@@ -68,11 +68,12 @@ typedef struct {
     u8 note;     /* 1 + its comment in doc_notes, or 0 */
     u8 tabs;     /* 1 + its own tab stops in doc_tabs, or 0 */
 
-    u8 tbl;     /* a table row of this many cells, separated by tabs */
-    float rowh; /* its height, set by layout */
-    u8 heads;   /* on a table's first row: it is shown again at the top of each page the table runs onto */
-    int repeat; /* set by layout: 1 + the heading row to draw above this one, or 0 */
-                /* its size in points */
+    u8 tbl;            /* a table row of this many cells, separated by tabs */
+    u32 joinl, joinup; /* cells merged with the one to their left, or above: bit per column; honoured while empty */
+    float rowh;        /* its height, set by layout */
+    u8 heads;          /* on a table's first row: it is shown again at the top of each page the table runs onto */
+    int repeat;        /* set by layout: 1 + the heading row to draw above this one, or 0 */
+                       /* its size in points */
     float before, after;
     Ln *ln;
     int nln, lncap;
@@ -275,6 +276,8 @@ int doc_sel_words(void);
 int ed_insert_contents(void); /* 0 when there are no headings */
 int ed_sort_paras(
     int desc); /* the selected paragraphs A to Z, or Z to A, or all; 0 if a table or picture is in the way */
+int cell_joined(const Para *p, int col, int up); /* whether that cell is part of its neighbour */
+int cell_across(const Para *p, int col);         /* how many columns the cell covers */
 float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
 float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
 int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */

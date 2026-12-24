@@ -370,6 +370,27 @@ static float adv_at(const Para *p, int i, float xcur)
     return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f);
 }
 
+int cell_joined(const Para *p, int col, int up)
+{
+    if (!p->tbl || col < 0 || col >= p->tbl || col >= 32 || !(((up ? p->joinup : p->joinl) >> col) & 1)) return 0;
+    if (!up && !col) return 0;
+    int at = 0;
+    for (int k = 0; k < col; k++) {
+        while (at < p->len && p->t[at] != '\t')
+            at++;
+        at++;
+    }
+    return at >= p->len || (p->t[at] == '\t' && col < p->tbl - 1); /* something typed in it stands on its own */
+}
+
+int cell_across(const Para *p, int col)
+{
+    int n = 1;
+    while (cell_joined(p, col + n, 0))
+        n++;
+    return n;
+}
+
 /* the cells of a table row side by side, each wrapping in its own width */
 static void table_break(Para *p, float avail)
 {
@@ -380,6 +401,7 @@ static void table_break(Para *p, float avail)
         int end = at;
         while (end < p->len && (p->t[end] != '\t' || col == p->tbl - 1))
             end++;
+        inner = cw * cell_across(p, col) - 2 * CELL_PAD;
         float yoff = CELL_PAD;
         int start = at, hard;
         do {
@@ -837,6 +859,8 @@ Pos view_to_pos(float x, float absy)
         float cw = col_width() / p->tbl;
         int col = (int)((x - PG.ml - p->ln[0].cx0) / cw);
         col = col < 0 ? 0 : col >= p->tbl ? p->tbl - 1 : col;
+        while (cell_joined(p, col, 0)) /* a click anywhere on a merged cell goes to its words */
+            col--;
         li = p->nln - 1;
         for (int i = 0, found = 0; i < p->nln; i++)
             if (p->ln[i].col == col && (!found || p->ln[i].absy <= absy)) li = i, found = 1;
@@ -2289,6 +2313,7 @@ void ed_table_col(int add)
             p->t[e] = '\t', p->f[e] = f;
             p->len++;
             p->tbl = cols + 1;
+            p->joinl = p->joinup = 0; /* the columns moved */
             if (r == caret.p) at = add == 2 ? e : e + 1;
         } else {
             /* the last column takes the wall before it, any other the one after */
@@ -2298,6 +2323,7 @@ void ed_table_col(int add)
             memmove(p->f + from, p->f + to, (p->len - to) * sizeof *p->f);
             p->len -= to - from;
             p->tbl = cols - 1;
+            p->joinl = p->joinup = 0;
             if (r == caret.p) at = from;
         }
         p->dirty = 1;

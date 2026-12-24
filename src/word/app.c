@@ -2440,10 +2440,13 @@ static void row_borders(const Para *p, float pl)
 {
     float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
     float left = pl + (PG.ml + p->ln[0].cx0) * zoom, cw = col_width() / p->tbl * zoom;
-    gfx_rect(left, top, cw * p->tbl, 2, RGB(110, 110, 110));
-    gfx_rect(left, top + high, cw * p->tbl, 2, RGB(110, 110, 110));
+    const Para *next = p + 1 < D.p + D.n && p[1].tbl == p->tbl ? p + 1 : NULL;
+    for (int k = 0; k < p->tbl; k++) { /* no line between cells that are one */
+        if (!cell_joined(p, k, 1)) gfx_rect(left + cw * k, top, cw, 2, RGB(110, 110, 110));
+        if (!next || !cell_joined(next, k, 1)) gfx_rect(left + cw * k, top + high, cw, 2, RGB(110, 110, 110));
+    }
     for (int k = 0; k <= p->tbl; k++)
-        gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
+        if (!cell_joined(p, k, 0)) gfx_rect(left + cw * k, top, 2, high, RGB(110, 110, 110));
 }
 
 /* the table's heading row, drawn again above the first row of a later page */

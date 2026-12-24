@@ -308,8 +308,9 @@ typedef struct {
     const char *footxml, *endxml;
     const char *styles; /* styles.xml, for the tab stops a style sets */
     int first_para, cell_idx;
-    int dropped;  /* the paragraph just read was a drop cap: the next one continues it */
-    int head_row; /* this table row asked to be repeated */
+    int dropped;       /* the paragraph just read was a drop cap: the next one continues it */
+    int head_row;      /* this table row asked to be repeated */
+    int span, vmerged; /* of the cell being read */
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
@@ -695,8 +696,17 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->head_row = 1;
         return;
     }
+    if (!strcmp(el, "w:gridSpan")) {
+        const char *v = attr(a, "w:val");
+        s->span = v ? atoi(v) : 1;
+    } else if (!strcmp(el, "w:vMerge")) {
+        const char *v = attr(a, "w:val");
+        s->vmerged = !v || strcmp(v, "restart");
+    }
     if (!strcmp(el, "w:tc")) {
         s->cell_pars = 0;
+        s->span = 1;
+        s->vmerged = 0;
         if (s->cell_idx > 0) {
             curfmt = s->base;
             ed_insert_cp('\t');
@@ -733,6 +743,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->first = 0;
         }
         if (s->in_tbl && s->row_new) {
+            D.p[caret.p].joinl = D.p[caret.p].joinup = 0;
             s->row_new = 0;
             s->cell_pars = 1;
         }
@@ -1015,7 +1026,14 @@ static void XMLCALL on_end(void *ud, const char *el)
         return;
     }
     if (!strcmp(el, "w:tc")) {
-        s->cell_idx++;
+        int span = s->span < 1 ? 1 : s->span > 63 ? 63 : s->span;
+        for (int k = 0; s->in_tbl == 1 && k < span; k++, s->cell_idx++) {
+            if (k) ed_insert_cp('\t'); /* the columns a merged cell covers stay, empty */
+            if (s->cell_idx >= 32) continue;
+            if (k) D.p[caret.p].joinl |= 1u << s->cell_idx;
+            if (s->vmerged) D.p[caret.p].joinup |= 1u << s->cell_idx;
+        }
+        if (s->in_tbl != 1) s->cell_idx++;
         return;
     }
     if (!strcmp(el, "w:tr")) {
@@ -1690,8 +1708,22 @@ static int write_table(Buf *b, int first)
             int end = at < p->len ? at : p->len;
             while (end < p->len && (p->t[end] != '\t' || k == cols - 1))
                 end++;
-            snprintf(t, sizeof t, "<w:tc><w:tcPr><w:tcW w:w=\"%d\" w:type=\"dxa\"/></w:tcPr>", wide);
+            if (cell_joined(p, k, 0)) { /* written as part of the cell it belongs to */
+                at = end + 1;
+                continue;
+            }
+            int span = cell_across(p, k);
+            snprintf(t, sizeof t, "<w:tc><w:tcPr><w:tcW w:w=\"%d\" w:type=\"dxa\"/>", wide * span);
             buf_s(b, t);
+            if (span > 1) {
+                snprintf(t, sizeof t, "<w:gridSpan w:val=\"%d\"/>", span);
+                buf_s(b, t);
+            }
+            if (cell_joined(p, k, 1))
+                buf_s(b, "<w:vMerge/>");
+            else if (i + 1 < D.n && D.p[i + 1].tbl == cols && cell_joined(&D.p[i + 1], k, 1))
+                buf_s(b, "<w:vMerge w:val=\"restart\"/>");
+            buf_s(b, "</w:tcPr>");
             write_para(b, p, at < p->len ? at : p->len, end);
             buf_s(b, "</w:tc>");
             at = end + 1;
