@@ -5451,6 +5451,8 @@ static void on_osk_rename(const char *t)
 {
     if (!*t) return;
     ckpt();
+    for (int i = 0; i < nwatch; i++) /* watched cells of this sheet go by its new name */
+        if (!strcmp(watched[i].sheet, SH()->name)) snprintf(watched[i].sheet, sizeof watched[i].sheet, "%s", t);
     snprintf(SH()->name, sizeof SH()->name, "%s", t);
     book_touch();
 }
