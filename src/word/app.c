@@ -94,6 +94,7 @@ enum {
     CMD_NOCOMMENTS,
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
+    CMD_CHECKBOX,
     CMD_SPACING,
     CMD_FLAG,
     CMD_CASE,
@@ -1462,8 +1463,14 @@ static void do_cmd(int cmd, int arg)
         break;
     case CMD_SYMBOLMENU:
         pn = 0;
+        popup_add("Check box", CMD_CHECKBOX, 0, 0xFFFFFFFF, 0);
         for (int i = 0; i < NSYMBOLS; i++)
             popup_add(symbol_name[i], CMD_SYMBOL, symbol_cp[i], 0xFFFFFFFF, 0);
+        break;
+    case CMD_CHECKBOX:
+        ck(0);
+        ed_box_new();
+        want_scroll = 1;
         break;
     case CMD_SELALL:
         ed_select_all();

@@ -1871,6 +1871,16 @@ static int box_beside(int *field, unsigned *mark)
     return -1;
 }
 
+void ed_box_new(void)
+{
+    int field = docx_new_box();
+    if (!field) return;
+    Fmt was = curfmt;
+    curfmt.link = 0, curfmt.rtl = (u16)((curfmt.rtl & 3) | field << 2);
+    ed_insert_utf8("\u2610");
+    curfmt = was;
+}
+
 int ed_box_at_caret(void)
 {
     unsigned mark;

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <strings.h>
 #include <zlib.h>
 #include <expat.h>
@@ -901,6 +902,20 @@ static void open_field(Buf *b, int field)
 static void close_field(Buf *b, int field)
 {
     buf_s(b, field > 0 && field <= nfields && fields[field - 1][0] == 2 ? "</w:sdtContent></w:sdt>" : "</w:fldSimple>");
+}
+
+int docx_new_box(void)
+{
+    static unsigned made;
+    if (!made) made = 1000000000u + (unsigned)(time(NULL) % 1000000) * 64; /* each box has a number of its own */
+    char x[400];
+    snprintf(
+        x, sizeof x,
+        "<w:sdt><w:sdtPr><w:id w:val=\"%u\"></w:id><w14:checkbox><w14:checked w14:val=\"0\"></w14:checked>"
+        "<w14:checkedState w14:val=\"2612\" w14:font=\"MS Gothic\"></w14:checkedState>"
+        "<w14:uncheckedState w14:val=\"2610\" w14:font=\"MS Gothic\"></w14:uncheckedState></w14:checkbox></w:sdtPr>",
+        made++);
+    return sdt_keep(x);
 }
 
 int docx_tick(int field, unsigned *mark)
