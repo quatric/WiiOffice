@@ -98,6 +98,7 @@ typedef struct {
     u16 mark; /* 1 + the names of the bookmarks on it, see mark_keep; 0 is none */
     u16 sect; /* 1 + the section that ends with it, as the file wrote it; see docx.c. 0 is none */
     u16 box;  /* 1 + the content box of the file that wraps it with its neighbours; 0 is none */
+    u16 prev; /* a tracked change to the break that ends it, as Fmt.rev; 0 is none */
 
     u8 tbl;            /* a table row of this many cells, separated by tabs */
     u16 colw[32];      /* how wide each column is, against the others; all 0 is even */

@@ -2650,10 +2650,10 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         pen += adv * zoom;
         xcur += adv;
     }
-    if (show_marks && li == p->nln - 1) { /* where the paragraph ends */
+    if ((show_marks || p->prev) && li == p->nln - 1) { /* where the paragraph ends */
         Fmt f = p->len ? fmt_of(p->f[p->len - 1]) : curfmt;
         gfx_glyph(fmt_face(f), (int)(fmt_pt(f) * zoom + 0.5f), 0x00B6, (float)(int)(pen + 2), (float)(int)(base + 0.5f),
-                  RGB(70, 110, 190));
+                  p->prev >> 8 ? RGB(192, 0, 0) : RGB(70, 110, 190));
     }
     if (li == 0 && p->note) { /* a speech bubble in the right margin */
         float bx = plx + (PG.w - PG.mr + 14) * zoom;

@@ -1299,6 +1299,7 @@ static int raw_split(Pos at)
     if (b->note) a->note = 0;
     b->mark = !a->len && rest ? a->mark : 0; /* a bookmark goes with the text it is on */
     b->box = a->box;
+    b->prev = a->prev, a->prev = 0; /* the break there was goes on ending the second half */
     b->sect = a->sect, a->sect = 0; /* and a section ends where its last line does */
     if (b->mark) a->mark = 0;
     doc_modified = 1;
@@ -1325,6 +1326,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
     if (!a->note) a->note = b->note;
     if (!a->mark) a->mark = b->mark;
     if (b->sect) a->sect = b->sect;
+    a->prev = b->prev;
     if (a->len)
         a->pic = 0;
     else if (!a->pic)
@@ -1413,7 +1415,8 @@ static int raw_delete_range(Pos a, Pos b)
     return 1;
 }
 
-static int strike(Pos a, Pos b);
+static int raw_join(int pi);
+static void strike(Pos a, Pos *b);
 
 void ed_delete_sel(void)
 {
@@ -1421,8 +1424,7 @@ void ed_delete_sel(void)
     Pos a, b;
     ed_sel_range(&a, &b);
     if (doc_tracking) {
-        int gone = strike(a, b);
-        b.i -= gone;
+        strike(a, &b);
         caret = anchor = b; /* what was struck out is still there, so typing goes after it */
         return;
     }
@@ -1493,9 +1495,27 @@ static void drop_letter(Para *p, int i)
 
 /* strikes a range out while changes are tracked: what was typed as a change itself really goes, the rest stays
  * with a line through it. Ends of lines are not tracked, so the lines stay apart. Returns the letters that went */
-static int strike(Pos a, Pos b)
+static int mine_only(u16 rev)
 {
-    int gone = 0;
+    return (rev & 255) && !(rev >> 8) && !strcmp(doc_revs[(rev & 255) - 1].who, ME);
+}
+
+/* the break after line k is taken out while tracking: one typed as a change really goes. 1 if the lines joined */
+static int strike_break(int k)
+{
+    if (k + 1 >= D.n || D.p[k].tbl || D.p[k + 1].tbl) return 0;
+    if (mine_only(D.p[k].prev)) return raw_join(k);
+    if (!(D.p[k].prev >> 8)) {
+        D.p[k].prev |= (cur_mark() & 255) << 8;
+        D.p[k].dirty = 1;
+        doc_modified = 1;
+    }
+    return 0;
+}
+
+static void strike(Pos a, Pos *end)
+{
+    Pos b = *end;
     u16 mine = cur_mark();
     for (int k = a.p; k <= b.p && k < D.n; k++) {
         Para *p = &D.p[k];
@@ -1503,13 +1523,19 @@ static int strike(Pos a, Pos b)
         for (int i = (to > p->len ? p->len : to) - 1; i >= from; i--) {
             if (p->tbl && p->t[i] == '\t') continue;
             u16 rev = fmt_of(p->f[i]).rev;
-            if ((rev & 255) && !(rev >> 8) && !strcmp(doc_revs[(rev & 255) - 1].who, ME))
-                drop_letter(p, i), gone += k == b.p;
-            else if (!(rev >> 8))
+            if (mine_only(rev)) {
+                drop_letter(p, i);
+                if (k == b.p) end->i--;
+            } else if (!(rev >> 8))
                 set_rev(p, i, rev | (mine & 255) << 8);
         }
     }
-    return gone;
+    for (int k = b.p - 1; k >= a.p; k--) {
+        int len = D.p[k].len;
+        if (!strike_break(k)) continue;
+        if (end->p == k + 1) end->i += len;
+        end->p--;
+    }
 }
 
 static int mark_of(Pos at)
@@ -1527,27 +1553,36 @@ int ed_changes_resolve(int accept, int all)
         a = b = caret;
         int rev = mark_of(caret);
         if (!rev && caret.i > 0) a.i = b.i = caret.i - 1, rev = mark_of(a);
-        if (!rev) return 0;
-        while (a.i > 0 && mark_of((Pos){a.p, a.i - 1}) == rev)
+        if (!rev && !(caret.i >= D.p[caret.p].len && D.p[caret.p].prev)) return 0;
+        if (!rev) a = b = caret;
+        while (rev && a.i > 0 && mark_of((Pos){a.p, a.i - 1}) == rev)
             a.i--;
-        while (b.i < D.p[b.p].len && mark_of(b) == rev)
+        while (rev && b.i < D.p[b.p].len && mark_of(b) == rev)
             b.i++;
     }
     int n = 0;
+    /* the breaks: those inside what is taken in, and the one the change at the cursor reaches */
+    int upto = all || b.i >= D.p[b.p].len ? b.p : b.p - 1;
+    if (ed_has_sel() && !all) upto = b.p - 1;
     for (int k = b.p; k >= a.p; k--) {
         Para *p = &D.p[k];
-        int from = k == a.p ? a.i : 0, to = k == b.p ? b.i : p->len, had = p->len, went = 0;
+        int from = k == a.p ? a.i : 0, to = k == b.p ? b.i : p->len;
         for (int i = (to > p->len ? p->len : to) - 1; i >= from; i--) {
             u16 rev = mark_of((Pos){k, i});
             if (!rev) continue;
             n++;
             if (accept ? rev >> 8 : rev & 255)
-                drop_letter(p, i), went++;
+                drop_letter(p, i);
             else
                 set_rev(p, i, 0);
         }
-        /* a line that was nothing but the change goes with it */
-        if (went && went == had && !p->tbl && !p->pic && !p->sect && D.n > 1) doc_del_para(k);
+        if (k <= upto && p->prev) {
+            n++;
+            if ((accept ? p->prev >> 8 : p->prev & 255) && k + 1 < D.n && !p->tbl && !D.p[k + 1].tbl)
+                raw_join(k);
+            else
+                p->prev = 0, p->dirty = 1, doc_modified = 1;
+        }
     }
     if (a.p >= D.n) a.p = D.n - 1;
     if (a.i > D.p[a.p].len) a.i = D.p[a.p].len;
@@ -1560,13 +1595,19 @@ int ed_change_next(void)
     Pos at = caret.p > anchor.p || (caret.p == anchor.p && caret.i > anchor.i) ? caret : anchor;
     for (int step = 0; step <= D.n; step++) {
         int k = (at.p + step) % D.n;
-        for (int i = step ? 0 : at.i; i < D.p[k].len; i++) {
+        int i;
+        for (i = step ? 0 : at.i; i < D.p[k].len; i++) {
             int rev = mark_of((Pos){k, i});
             if (!rev) continue;
             anchor = (Pos){k, i};
             while (i < D.p[k].len && mark_of((Pos){k, i}) == rev)
                 i++;
             caret = (Pos){k, i};
+            return 1;
+        }
+        if (D.p[k].prev && k + 1 < D.n && !(step == 0 && anchor.p == k && anchor.i >= D.p[k].len)) {
+            anchor = (Pos){k, D.p[k].len};
+            caret = (Pos){k + 1, 0};
             return 1;
         }
     }
@@ -1611,6 +1652,7 @@ void ed_newline(void)
         }
     }
     if (!raw_split(caret)) return;
+    if (doc_tracking && !D.p[caret.p].tbl) D.p[caret.p].prev = cur_mark() & 255;
     caret.p++;
     caret.i = 0;
     anchor = caret;
@@ -1642,12 +1684,19 @@ void ed_backspace(void)
     } else if (caret.i > 0) {
         Pos a = {caret.p, caret.i - 1};
         if (doc_tracking)
-            strike(a, caret);
+            strike(a, &caret);
         else if (!raw_delete_range(a, caret))
             return;
         caret = anchor = a;
     } else if (caret.p > 0) {
         int len = D.p[caret.p - 1].len;
+        if (doc_tracking && !D.p[caret.p - 1].tbl && !D.p[caret.p].tbl) {
+            strike_break(caret.p - 1);
+            caret.p--;
+            caret.i = len;
+            anchor = caret;
+            return;
+        }
         if (!raw_join(caret.p - 1)) return;
         caret.p--;
         caret.i = len;
@@ -1672,10 +1721,17 @@ void ed_delete(void)
         Pos b = {caret.p, caret.i + 1};
         if (!doc_tracking)
             raw_delete_range(caret, b);
-        else if (!strike(caret, b))
-            caret.i++, anchor = caret; /* struck through: on to the next */
-    } else if (caret.p + 1 < D.n)
-        raw_join(caret.p);
+        else {
+            int had = p->len;
+            strike(caret, &b);
+            if (p->len == had) caret.i++, anchor = caret; /* struck through: on to the next */
+        }
+    } else if (caret.p + 1 < D.n) {
+        if (doc_tracking && !p->tbl && !D.p[caret.p + 1].tbl) {
+            if (!strike_break(caret.p)) caret.p++, caret.i = 0, anchor = caret;
+        } else
+            raw_join(caret.p);
+    }
 }
 
 static float goalx = -1;
@@ -4092,6 +4148,7 @@ static int merge_copy(int from, int to)
     d->note = 0; /* a comment stays with the first copy, and so does a bookmark */
     d->mark = 0;
     d->sect = 0;
+    d->prev = 0;
     return 1;
 }
 

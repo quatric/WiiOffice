@@ -370,7 +370,12 @@ typedef struct {
         u16 box;
     } boxed[256]; /* put on the paragraphs once all is read: a new line takes the box of the one before */
     int nboxed;
-    int ins, del;                /* the tracked change being read, in doc_revs */
+    int ins, del; /* the tracked change being read, in doc_revs */
+    struct {
+        int para;
+        u16 rev;
+    } ends[512]; /* changes to the breaks, put on their lines once all is read */
+    int nends, first_read;
     int box, box_nest, box_from; /* the content box round the paragraphs being read, and where they start */
     int sect_depth, sect_done;
     struct {
@@ -1642,6 +1647,20 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         curfmt = s->base;
         return;
     }
+    if ((!s->in_rpr || (s->in_ppr && !s->in_r)) &&
+        (!strcmp(el, "w:ins") || !strcmp(el, "w:moveTo") || !strcmp(el, "w:del") || !strcmp(el, "w:moveFrom"))) {
+        const char *who = attr(a, "w:author"), *when = attr(a, "w:date");
+        int id = doc_rev_keep(who ? who : "", when ? when : "");
+        if (s->in_ppr) { /* the break that ends this paragraph, not the words */
+            if (s->nends < 512 && s->in_body) {
+                s->ends[s->nends].para = caret.p;
+                s->ends[s->nends++].rev = (u16)(el[2] == 'i' || !strcmp(el, "w:moveTo") ? id : id << 8);
+            }
+        } else if (el[2] == 'i' || !strcmp(el, "w:moveTo"))
+            s->ins = id;
+        else
+            s->del = id;
+    }
     if (!strcmp(el, "w:pPr")) {
         s->in_ppr = 1;
         memset(&s->stops, 0, sizeof s->stops);
@@ -1764,15 +1783,6 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         } else
             s->link = (u8)load_link(s, attr(a, "r:id"));
         return;
-    }
-    if (!s->in_rpr &&
-        (!strcmp(el, "w:ins") || !strcmp(el, "w:moveTo") || !strcmp(el, "w:del") || !strcmp(el, "w:moveFrom"))) {
-        const char *who = attr(a, "w:author"), *when = attr(a, "w:date");
-        int id = doc_rev_keep(who ? who : "", when ? when : "");
-        if (el[2] == 'i' || !strcmp(el, "w:moveTo"))
-            s->ins = id;
-        else
-            s->del = id;
     }
     if (!strcmp(el, "w:r")) {
         s->in_r = 1;
@@ -2274,6 +2284,7 @@ int docx_load(const char *path)
     RS s;
     memset(&s, 0, sizeof s);
     s.first_para = 1;
+    s.first_read = caret.p;
     long nxn = 0;
     u8 *numxml = zip_extract(z, zn, "word/numbering.xml", &nxn);
     s.numxml = (const char *)numxml;
@@ -2345,8 +2356,11 @@ int docx_load(const char *path)
     free(s.sect.b);
     free(s.sdt.b);
     doc_tracking = marking, ed_rev = 0;
-    for (int i = 0; i < D.n; i++)
-        D.p[i].box = 0;
+    /* only the lines just read: a file put into a document leaves the rest as it was */
+    for (int i = s.first_read; i <= caret.p && i < D.n; i++)
+        D.p[i].box = 0, D.p[i].prev = 0;
+    for (int k = 0; k < s.nends; k++)
+        if (s.ends[k].para < D.n) D.p[s.ends[k].para].prev |= s.ends[k].rev;
     for (int k = 0; k < s.nboxed; k++)
         for (int i = s.boxed[k].from; i <= s.boxed[k].to && i < D.n; i++)
             D.p[i].box = s.boxed[k].box;
@@ -2765,6 +2779,12 @@ static void write_para(Buf *b, const Para *p, int from, int to)
                  : p->align == AL_RIGHT ? "right"
                                         : "both");
         buf_s(b, t);
+    }
+    if (p->prev && !p->tbl && to >= p->len) { /* a tracked change to the break itself */
+        buf_s(b, "<w:rPr>");
+        if (p->prev & 255) open_rev(b, "w:ins", p->prev & 255), buf_s(b, "</w:ins>");
+        if (p->prev >> 8) open_rev(b, "w:del", p->prev >> 8), buf_s(b, "</w:del>");
+        buf_s(b, "</w:rPr>");
     }
     if (p->sect && !p->tbl && !from && p->sect <= nsects) buf_s(b, sects[p->sect - 1]); /* last in the list */
     buf_s(b, "</w:pPr>");
