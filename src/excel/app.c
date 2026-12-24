@@ -858,6 +858,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+\"", "Copy the value above"},
     {"Ctrl+Shift+8", "Select the block of data"},
     {"Ctrl+Enter", "Fill the selection"},
+    {"Ctrl+Shift+Enter", "Array formula over the selection"},
     {"Ctrl+E", "Flash Fill from examples"},
     {"F4 (editing)", "Fix a reference with $"},
     {"Alt+Down", "Filter, or a cell's choices"},
@@ -7350,6 +7351,26 @@ static void edit_key(const input_key_event *ev)
         memmove(ebuf + s + o, ebuf + e, n - e + 1);
         memcpy(ebuf + s, out, o);
         ecur = s + o;
+        return;
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_SHIFT) && (ev->code == 0x28 || ev->code == 0x58) && ebuf[0] == '=') {
+        /* Ctrl+Shift+Enter: one formula across the selected block, each cell showing its share of the answer */
+        int r2 = fill_r2 < MAXR ? fill_r2 : MAXR - 1, c2 = fill_c2 < MAXC ? fill_c2 : MAXC - 1;
+        int rows = r2 - fill_r1 + 1, cols = c2 - fill_c1 + 1;
+        if (rows * cols > 500) {
+            ui_toast("An array formula can cover 500 cells at most.");
+            return;
+        }
+        editing = 0;
+        ckpt();
+        sheet_set_input(SH(), fill_r1, fill_c1, ebuf);
+        Cell *first = sheet_cell(SH(), fill_r1, fill_c1, 0);
+        if (first && first->isf && rows * cols > 1) {
+            first->arows = rows, first->acols = cols;
+            sheet_array_fill(SH(), fill_r1, fill_c1);
+        }
+        sr = fill_r1, sc = fill_c1, ar = r2, ac = c2;
+        book_touch();
         return;
     }
     if (ctrl && (ev->code == 0x28 || ev->code == 0x58)) { /* Ctrl+Enter: the same into every selected cell */

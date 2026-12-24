@@ -2180,6 +2180,26 @@ static Val fn_rows(const char *name, Val *a, int n)
     return v;
 }
 
+/* IFERROR over a block: each cell that is an error gives way to the other value */
+static Val if_error(Val from, Val other)
+{
+    int rows, cols;
+    shape_of(from, &rows, &cols);
+    Val spare = to_scalar(other);
+    if (!list_fits(rows, cols)) return verr("#VALUE!");
+    Rng g = rng_stack[(int)from.n];
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            Val v = at_of(&g, r, c);
+            if (v.t == V_ERR) v = spare;
+            if (v.t == V_ERR)
+                list_err(r, c, v.s);
+            else
+                list_put(r, c, v.n, v.t == V_STR ? v.s : NULL);
+        }
+    return list_done(rows, cols);
+}
+
 /* copy one cell of a range or single value into the list being built */
 static void list_copy(int r, int c, Val from, int fr, int fc)
 {
@@ -2717,13 +2737,12 @@ static Val op_any(int op, Val a, Val b)
             Val x = sa, y = sb;
             if (ga) x = cell_val_in(sheet_at(ga->sheet), ga->r1 + (ar > 1 ? r : 0), ga->c1 + (ac > 1 ? c : 0));
             if (gb) y = cell_val_in(sheet_at(gb->sheet), gb->r1 + (br > 1 ? r : 0), gb->c1 + (bc > 1 ? c : 0));
-            Val v = op_one(op, x, y);
-            if (v.t == V_ERR) return v;
+            Val v = op_one(op, x, y); /* an error spoils its own place in the list, not the whole of it */
             Cell *o = sheet_cell(arrays, arr_row + r, c, 1);
             if (!o) return verr("#VALUE!");
             free(o->text);
-            o->text = v.t == V_STR ? strdup(v.s) : NULL;
-            o->type = v.t == V_STR ? V_STR : V_NUM;
+            o->text = v.t == V_STR || v.t == V_ERR ? strdup(v.s) : NULL;
+            o->type = v.t == V_STR ? V_STR : v.t == V_ERR ? V_ERR : V_NUM;
             o->num = v.n;
         }
     /* lists that only this operator wanted can make room: slide the answer down over them */
@@ -3205,6 +3224,7 @@ static Val call_fn(const char *name, Val *a, int n)
     }
     if (!strcasecmp(name, "IFERROR")) {
         NEED(2);
+        if (a[0].t == V_RANGE && block_of(a[0])) return if_error(a[0], a[1]);
         Val v = to_scalar(a[0]);
         return v.t == V_ERR ? to_scalar(a[1]) : v;
     }
@@ -3630,6 +3650,29 @@ static Val eval_formula(Sheet *sh, const char *f)
 int array_member(const char *f, int i, int j, char *out, int n)
 {
     return snprintf(out, n, "INDEX(%s,%d,%d)", f, i + 1, j + 1) < n;
+}
+
+void sheet_array_fill(Sheet *sh, int r, int c)
+{
+    Cell *x = sheet_cell(sh, r, c, 0);
+    if (!x || !x->isf || x->member || !x->arows) return;
+    for (int i = 0; i < x->arows; i++)
+        for (int j = 0; j < x->acols; j++) {
+            char f[520];
+            if ((!i && !j) || r + i >= MAXR || c + j >= MAXC || !array_member(x->text, i, j, f, sizeof f)) continue;
+            Cell *m = sheet_cell(sh, r + i, c + j, 1);
+            if (!m) continue;
+            free(m->text);
+            free(m->vs);
+            m->vs = NULL;
+            m->text = strdup(f);
+            m->isf = m->text != NULL;
+            m->type = V_EMPTY;
+            m->member = 1;
+            m->arows = i, m->acols = j;
+            m->rich = 0;
+            m->gen = 0;
+        }
 }
 
 int formula_makes_lists(Sheet *sh, const char *f)

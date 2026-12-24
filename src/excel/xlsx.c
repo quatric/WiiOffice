@@ -1301,27 +1301,8 @@ static void sx_start(void *ud, const char *el, const char **a)
 static void fill_arrays(Sheet *sh)
 {
     for (int r = 0; r < MAXR; r++)
-        for (int c = 0; c < MAXC; c++) {
-            Cell *x = sh->cells[r][c];
-            if (!x || !x->isf || x->member || !x->arows) continue;
-            for (int i = 0; i < x->arows; i++)
-                for (int j = 0; j < x->acols; j++) {
-                    char f[520];
-                    if ((!i && !j) || !array_member(x->text, i, j, f, sizeof f)) continue;
-                    Cell *m = sheet_cell(sh, r + i, c + j, 1);
-                    if (!m) continue;
-                    free(m->text);
-                    free(m->vs);
-                    m->vs = NULL;
-                    m->text = strdup(f);
-                    m->isf = m->text != NULL;
-                    m->type = V_EMPTY;
-                    m->member = 1;
-                    m->arows = i, m->acols = j;
-                    m->rich = 0;
-                    m->gen = 0;
-                }
-        }
+        for (int c = 0; c < MAXC; c++)
+            sheet_array_fill(sh, r, c);
 }
 
 /* is every member of the block still what was put there? Only then can it be saved as one formula again */

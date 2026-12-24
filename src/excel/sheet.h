@@ -266,6 +266,8 @@ int formula_makes_lists(Sheet *sh, const char *f);
 int sheet_spill(Sheet *sh, int r, int c, int apply);
 /* the formula of a member of the array formula f, i rows and j columns from its first cell; 0 if too long */
 int array_member(const char *f, int i, int j, char *out, int n);
+/* makes the formula in (r, c) an array formula over its block of arows by acols cells */
+void sheet_array_fill(Sheet *sh, int r, int c);
 void val_text(const Val *v, u8 numfmt, char *out, int n); /* display string */
 void cell_display(Sheet *sh, int r, int c, char *out, int n);
 /* Flash Fill: works out how the typed cells of column c come from the columns to their left, and fills the rest.
