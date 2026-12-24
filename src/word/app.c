@@ -134,6 +134,9 @@ enum {
     CMD_DATE,
     CMD_MARGIN,
     CMD_PAGENUM,
+    CMD_PAGEMENU,
+    CMD_PAGEFMT,
+    CMD_PAGESTART,
     CMD_TITLEPAGE,
     CMD_PICMENU,
     CMD_PICTURE,
@@ -1602,9 +1605,33 @@ static void do_cmd(int cmd, int arg)
         set_toast(PG.titlepg ? "No header, footer or number on the first page." : "The first page is like the rest.");
         break;
     case CMD_PAGENUM:
-        ed_set_pagenum((PG.pagenum + 1) % 3); /* none, "3", "Page 3 of 7" */
+        ck(0);
+        ed_set_pagenum(arg); /* none, "3", "Page 3 of 7" */
         set_toast(PG.pagenum == 1 ? "Page numbers on." : PG.pagenum == 2 ? "Page X of Y." : "Page numbers off.");
         break;
+    case CMD_PAGEMENU: {
+        static const char *const style[5] = {"1, 2, 3", "i, ii, iii", "I, II, III", "a, b, c", "A, B, C"};
+        popup_close();
+        popup_add("Page numbers off", CMD_PAGENUM, 0, 0xFFFFFFFF, 0);
+        popup_add("Number only", CMD_PAGENUM, 1, 0xFFFFFFFF, 0);
+        popup_add("Page X of Y", CMD_PAGENUM, 2, 0xFFFFFFFF, 0);
+        for (int i = 0; i < 5; i++)
+            popup_add(style[i], CMD_PAGEFMT, i, 0xFFFFFFFF, 0);
+        popup_add("Start at...", CMD_PAGESTART, 0, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_PAGEFMT:
+        ck(0);
+        PG.numfmt = arg;
+        if (!PG.pagenum) ed_set_pagenum(1); /* a style is chosen to be seen */
+        doc_modified = 1;
+        break;
+    case CMD_PAGESTART: {
+        char now[16];
+        snprintf(now, sizeof now, "%d", PG.numfrom ? PG.numfrom - 1 : 1);
+        osk_open(14, "First page number", now, 0);
+        break;
+    }
     case CMD_MARGIN:
         ck(0);
         if (arg == 0)
@@ -2186,7 +2213,11 @@ static void ribbon_draw(void)
             if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, mn[i], 0, 11, 0, 1)) do_cmd(CMD_MARGIN, i);
         x += 144;
         group_label(x0, x - x0, "Margins");
-        if (btn(x + 4, y, 70, 18, "Page No.", 0, 10, PG.pagenum, 1)) do_cmd(CMD_PAGENUM, 0);
+        if (btn(x + 4, y, 70, 18, "Page No. v", 0, 10, PG.pagenum, 1)) {
+            do_cmd(CMD_PAGEMENU, 0);
+            px_ = x;
+            py_ = TITLE_H + TAB_H + 2;
+        }
         if (btn(x + 4, y + 38, 70, 18, "Title page", 0, 10, PG.titlepg, 1)) do_cmd(CMD_TITLEPAGE, 0);
         if (btn(x + 4, y + 19, 70, 18, "Colour v", 0, 10, PG.bg != 0 || PG.mark != 0, 1)) {
             px_ = x;
@@ -3938,6 +3969,16 @@ int main(int argc, char **argv)
                             caret = anchor = view_to_pos(PG.ml, (n - 1) * (PG.h + PAGE_GAP) + PG.mt);
                             want_scroll = 1;
                         }
+                    } else if (osk_purpose == 14) {
+                        char *end;
+                        long n = strtol(buf, &end, 10);
+                        if (end != buf && n >= 0 && n < 100000) {
+                            ck(0);
+                            PG.numfrom = (int)n + 1;
+                            if (!PG.pagenum) ed_set_pagenum(1);
+                            doc_modified = 1;
+                        } else
+                            set_toast("Type a number, such as 1 or 12.");
                     } else if (osk_purpose == 13) {
                         ck(0);
                         if (buf[0] && !ed_insert_caption(buf)) set_toast("There is no room for a caption.");
