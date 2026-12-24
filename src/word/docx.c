@@ -343,7 +343,8 @@ typedef struct {
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
-    u8 link; /* the hyperlink being read */
+    Fmt dflt; /* the typeface and size the document gives text that names none */
+    u8 link;  /* the hyperlink being read */
     int style, align, list, pbbefore, pbdr, hr, keep, rind;
     int sp_before, sp_after; /* the paragraph's own, in twentieths of a point; -1 is what the style says */
     u32 shade;
@@ -447,6 +448,47 @@ static int font_id(const char *n)
         strstr(l, "verdana") || strstr(l, "tahoma"))
         return 2;
     return 0;
+}
+
+/* the value of one attribute of the first such element between from and end */
+static int xml_value(const char *from, const char *end, const char *el, const char *name, char *out, int cap)
+{
+    const char *e = from ? strstr(from, el) : NULL;
+    if (!e || (end && e >= end)) return 0;
+    const char *close = strchr(e, '>'), *v = strstr(e, name);
+    if (!close || !v || v > close) return 0;
+    v += strlen(name);
+    const char *q = strchr(v, '"');
+    if (!q || q - v >= cap) return 0;
+    memcpy(out, v, q - v);
+    out[q - v] = 0;
+    return 1;
+}
+
+/* what the document's defaults and then its Normal style say about the typeface and size of ordinary text */
+static void read_default(const char *styles, const char *theme, Fmt *f)
+{
+    if (!styles) return;
+    const char *from[2], *end[2];
+    from[0] = strstr(styles, "<w:rPrDefault");
+    end[0] = from[0] ? strstr(from[0], "</w:rPrDefault>") : NULL;
+    from[1] = strstr(styles, "w:styleId=\"Normal\"");
+    end[1] = from[1] ? strstr(from[1], "</w:style>") : NULL;
+    for (int k = 0; k < 2; k++) {
+        char v[64];
+        if (!from[k] || !end[k]) continue;
+        if (xml_value(from[k], end[k], "<w:sz ", "w:val=\"", v, sizeof v)) {
+            int n = atoi(v);
+            if (n >= 8 && n <= 192) f->size2 = n;
+        }
+        int got = xml_value(from[k], end[k], "<w:rFonts", "w:ascii=\"", v, sizeof v);
+        char how[24];
+        if (!got && theme && xml_value(from[k], end[k], "<w:rFonts", "w:asciiTheme=\"", how, sizeof how)) {
+            const char *set = strstr(theme, strncmp(how, "major", 5) ? "<a:minorFont" : "<a:majorFont");
+            got = xml_value(set, NULL, "<a:latin", "typeface=\"", v, sizeof v) && v[0] && !strchr(v, '&');
+        }
+        if (got && !strchr(v, '&')) f->font = font_id(v), f->face = face_keep(v);
+    }
 }
 
 /* 1 = bullet, 2 = numbered, for a w:numId; 1 when unknown. */
@@ -801,7 +843,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->sp_before = s->sp_after = -1;
         s->pbdr = s->hr = 0;
         s->shade = 0;
-        s->base = fmt_default();
+        s->base = s->dflt;
         curfmt = s->base;
         return;
     }
@@ -1149,6 +1191,11 @@ static void XMLCALL on_end(void *ud, const char *el)
         p->tabs = tabset_add(&s->stops);
         /* paragraph properties apply to the paragraph the caret is in */
         ed_style(s->style);
+        if (s->dflt.size2) { /* the style only knows our own typeface and size */
+            curfmt.font = s->dflt.font;
+            curfmt.face = s->dflt.face;
+            if (s->style == ST_NORMAL) curfmt.size2 = s->dflt.size2;
+        }
         if (s->style >= ST_H1 && s->style <= ST_H3 && s->bold_head[s->style - ST_H1]) curfmt.flags |= F_B;
         s->base = curfmt;
         p->align = s->align;
@@ -1337,6 +1384,12 @@ int docx_load(const char *path)
             s.bold_head[i] = b && end && b < end;
         }
         s.styles = (const char *)st;
+        long tn = 0;
+        u8 *th = zip_extract(z, zn, "word/theme/theme1.xml", &tn);
+        s.dflt = fmt_default();
+        read_default((const char *)st, (const char *)th, &s.dflt);
+        free(th);
+        s.base = curfmt = s.dflt;
     }
     XML_Parser p = XML_ParserCreate(NULL);
     if (!p) {
