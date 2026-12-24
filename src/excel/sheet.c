@@ -3672,8 +3672,43 @@ static __attribute__((noinline)) Val work_through(Sheet *sh, Cell *first)
     return res;
 }
 
+/* A workbook set to iterate lets formulas go round in a circle: a cell met again while it is being worked out gives
+ * what it came to last time, and everything is worked out over and over until the numbers settle */
+static u32 settled; /* the sheet_gen the circles were last brought to rest at */
+static int settling;
+
+static void settle(void)
+{
+    int rounds = B.iterate > 100 ? 100 : B.iterate; /* the Wii's time matters more than the last decimal */
+    settling = 1;
+    for (int round = 0; round < rounds; round++) {
+        double moved = 0;
+        sheet_gen++;
+        for (int k = 0; k < B.n; k++) {
+            Sheet *sh = B.s[k];
+            for (int r = 0; r < MAXR; r++)
+                for (int c = 0; c < MAXC; c++) {
+                    Cell *x = sh->cells[r][c];
+                    if (!x || !x->isf) continue;
+                    double was = x->vn;
+                    int kind = x->vt;
+                    Val v = cell_value(sh, r, c);
+                    double by = v.t != kind ? 1 : v.t == V_NUM ? fabs(v.n - was) : 0;
+                    if (by > moved) moved = by;
+                }
+        }
+        if (round && moved <= 0.001) break;
+    }
+    settling = 0;
+    settled = sheet_gen;
+}
+
 Val cell_value(Sheet *sh, int r, int c)
 {
+    if (B.iterate && !settling && !chain && settled != sheet_gen) {
+        const Cell *f = sheet_cell(sh, r, c, 0);
+        if (f && f->isf) settle();
+    }
     Val v;
     memset(&v, 0, sizeof v);
     Cell *x = sheet_cell(sh, r, c, 0);
@@ -3685,7 +3720,11 @@ Val cell_value(Sheet *sh, int r, int c)
         return v;
     }
     if (fresh(x)) return kept_value(x);
-    if (x->busy) return verr("#CIRC!");
+    if (x->busy) {
+        if (!B.iterate) return verr("#CIRC!");
+        /* a circle starts from nought, not from an error it may have held before it was allowed to go round */
+        return x->vt == V_EMPTY || x->vt == V_ERR ? vnum(0) : kept_value(x);
+    }
     if (deeper) return v; /* this pass is already lost */
     if (chain >= CHAIN) {
         deeper = x, deeper_sheet = sh;
