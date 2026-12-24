@@ -548,13 +548,17 @@ static void sl_start(void *ud, const char *el0, const char **a)
     } else if ((!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr")) && p->fctx) {
         u32 c = parse_clr(el, a);
         if (p->fctx == 1)
-            o->fill = c;
+            o->fill = o->clearfill = c, o->clear = 0;
         else if (p->fctx == 2)
             o->line = c;
         else if (p->fctx == 3) {
             SPara *s = cur_para(p);
             if (s && !p->p_has_text) s->color = c;
         }
+    } else if (!strcmp(el, "alpha") && p->fctx == 1) {
+        const char *v = attr(a, "val");
+        int left = v ? atoi(v) / 1000 : 100;
+        o->clear = left < 0 ? 100 : left > 100 ? 0 : 100 - left;
     } else if (!strcmp(el, "txBody"))
         p->in_tx = 1;
     else if (!strcmp(el, "bodyPr") && p->in_tx) {
@@ -1573,6 +1577,18 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     put_xfrm(b, o);
     buf_f(b, "<a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>", geoms[o->type]);
     put_fill(b, o->fill);
+    if (o->clear && o->fill == o->clearfill && o->fill != COLOR_NONE && b->n > 14 && !b->bad) {
+        /* the colour element is reopened to take how see-through it is */
+        long at = b->n - 14; /* "/></a:solidFill>" without its first two characters */
+        while (at > 0 && memcmp(b->b + at, "/></a:solidFill>", 16))
+            at--;
+        int scheme = o->fill == COLOR_AUTO || o->fill == COLOR_ACCENT;
+        if (at > 0) {
+            b->n = at, b->b[at] = 0;
+            buf_f(b, "><a:alpha val=\"%d\"/></a:%s></a:solidFill>", (100 - o->clear) * 1000,
+                  scheme ? "schemeClr" : "srgbClr");
+        }
+    }
     if (o->line == COLOR_NONE)
         buf_s(b, "<a:ln><a:noFill/></a:ln>");
     else {

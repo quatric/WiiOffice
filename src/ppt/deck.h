@@ -46,6 +46,8 @@ typedef struct {
     int type, ph;
     float x, y, w, h;
     u32 fill, line;
+    u8 clear;      /* how see-through the fill is, in percent */
+    u32 clearfill; /* the fill that goes for; another colour chosen since is solid */
     float linew;
     u8 dash; /* the outline: 0 solid, 1 dashed, 2 dotted */
     u8 valign;
