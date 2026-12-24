@@ -60,6 +60,11 @@ typedef struct {
 static void wb_start(void *ud, const char *el, const char **a)
 {
     WbInfo *w = ud;
+    if (!strcmp(local(el), "calcPr")) {
+        const char *on = attr(a, "iterate"), *n = attr(a, "iterateCount");
+        int times = n ? atoi(n) : 100;
+        if (on && (*on == '1' || *on == 't')) B.iterate = times < 1 ? 1 : times > 32767 ? 32767 : times;
+    }
     if (!strcmp(local(el), "definedName")) {
         const char *nm = attr(a, "name");
         /* of those that belong to a single sheet only its print area is kept */
@@ -824,7 +829,15 @@ static void sx_start(void *ud, const char *el, const char **a)
         int n = id ? atoi(id) : 0;
         if (x->in_breaks == 1 && n > 0 && n < MAXR) x->sh->rbreak[n] = 1;
         if (x->in_breaks == 2 && n > 0 && n < MAXC) x->sh->cbreak[n] = 1;
+    } else if (!strcmp(l, "outlinePr")) {
+        const char *below = attr(a, "summaryBelow"), *right = attr(a, "summaryRight");
+        x->sh->sum_first = (below && (*below == '0' || *below == 'f')) | (right && (*right == '0' || *right == 'f'))
+                                                                             << 1;
     } else if (!strcmp(l, "pageMargins")) {
+        const char *hd = attr(a, "header"), *ft = attr(a, "footer");
+        float h = hd ? (float)strtod(hd, NULL) : 0.3f, f = ft ? (float)strtod(ft, NULL) : 0.3f;
+        x->sh->hf[0] = h >= 0 && h < 3 && h != 0.3f ? (h ? h : 0.001f) : 0;
+        x->sh->hf[1] = f >= 0 && f < 3 && f != 0.3f ? (f ? f : 0.001f) : 0;
         static const char *const side[4] = {"left", "right", "top", "bottom"};
         float *m = x->sh->marg;
         for (int i = 0; i < 4; i++) {
@@ -857,6 +870,8 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *grid = attr(a, "showGridLines"), *head = attr(a, "showRowColHeaders");
         x->sh->no_grid = grid && (grid[0] == '0' || grid[0] == 'f');
         x->sh->no_head = head && (head[0] == '0' || head[0] == 'f');
+        const char *rtl = attr(a, "rightToLeft");
+        x->sh->rtl = rtl && (*rtl == '1' || *rtl == 't');
         const char *size = attr(a, "zoomScale");
         int pct = size ? atoi(size) : 0;
         x->sh->zoompct = pct >= 10 && pct <= 400 && pct != 100 ? pct : 0;
@@ -2255,9 +2270,15 @@ int xlsx_save(const char *path)
             buf_s(
                 &sx,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
-            if (sh->tab || sh->fit) {
+            if (sh->tab || sh->fit || sh->sum_first) {
                 buf_s(&sx, "<sheetPr>");
                 if (sh->tab) buf_f(&sx, "<tabColor rgb=\"FF%06X\"/>", sh->tab & 0xFFFFFF);
+                if (sh->sum_first) {
+                    buf_s(&sx, "<outlinePr");
+                    if (sh->sum_first & 1) buf_s(&sx, " summaryBelow=\"0\"");
+                    if (sh->sum_first & 2) buf_s(&sx, " summaryRight=\"0\"");
+                    buf_s(&sx, "/>");
+                }
                 if (sh->fit) buf_s(&sx, "<pageSetUpPr fitToPage=\"1\"/>");
                 buf_s(&sx, "</sheetPr>");
             }
@@ -2268,6 +2289,7 @@ int xlsx_save(const char *path)
         if (sh->no_head) buf_s(&sx, " showRowColHeaders=\"0\"");
         if (sh->no_zero) buf_s(&sx, " showZeros=\"0\"");
         if (sh->zoompct) buf_f(&sx, " zoomScale=\"%d\" zoomScaleNormal=\"%d\"", sh->zoompct, sh->zoompct);
+        if (sh->rtl) buf_s(&sx, " rightToLeft=\"1\"");
         buf_s(&sx, " workbookViewId=\"0\">");
         if (sh->frozen_r || sh->frozen_c) {
             char corner[16];
@@ -2515,8 +2537,9 @@ int xlsx_save(const char *path)
         }
         const float *mg = sh->marg;
         int own = mg[0] || mg[1] || mg[2] || mg[3];
-        buf_f(&sx, "<pageMargins left=\"%g\" right=\"%g\" top=\"%g\" bottom=\"%g\" header=\"0.3\" footer=\"0.3\"/>",
-              own ? mg[0] : 0.7, own ? mg[1] : 0.7, own ? mg[2] : 0.75, own ? mg[3] : 0.75);
+        buf_f(&sx, "<pageMargins left=\"%g\" right=\"%g\" top=\"%g\" bottom=\"%g\" header=\"%g\" footer=\"%g\"/>",
+              own ? mg[0] : 0.7, own ? mg[1] : 0.7, own ? mg[2] : 0.75, own ? mg[3] : 0.75, sh->hf[0] ? sh->hf[0] : 0.3,
+              sh->hf[1] ? sh->hf[1] : 0.3);
         if (sh->turned || sh->fit || sh->note_print || sh->paper || sh->pscale) {
             buf_s(&sx, "<pageSetup");
             if (sh->paper) buf_f(&sx, " paperSize=\"%d\"", sh->paper);
@@ -2821,6 +2844,7 @@ int xlsx_save(const char *path)
         }
         buf_s(&wbx, "</definedNames>");
     }
+    if (B.iterate) buf_f(&wbx, "<calcPr iterate=\"1\" iterateCount=\"%d\"/>", B.iterate);
     buf_s(&wbx, "</workbook>");
     buf_f(
         &wbr,

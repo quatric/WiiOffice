@@ -2132,6 +2132,8 @@ static void duplicate_sheet(void)
     memcpy(to->colw, from->colw, sizeof to->colw);
     memcpy(to->hidw, from->hidw, sizeof to->hidw);
     to->defw = from->defw, to->defh = from->defh;
+    memcpy(to->hf, from->hf, sizeof to->hf);
+    to->rtl = from->rtl, to->sum_first = from->sum_first;
     memcpy(to->rowh, from->rowh, sizeof to->rowh);
     memcpy(to->rules, from->rules, sizeof to->rules);
     memcpy(to->merges, from->merges, sizeof to->merges);

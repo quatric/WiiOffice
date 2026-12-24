@@ -140,8 +140,10 @@ typedef struct {
     char name[32];
     Cell *cells[MAXR][MAXC];
     float colw[MAXC], rowh[MAXR];
-    float defw, defh; /* what a column or row is unless said otherwise */
-    u16 hidw[MAXC];   /* the width a hidden column had in the file, 0 when it was not said */
+    float hf[2];       /* header and footer margins from the file, in inches; 0 is the usual */
+    u8 rtl, sum_first; /* kept for the file: right to left; bit 0 summary rows above, bit 1 summary columns left */
+    float defw, defh;  /* what a column or row is unless said otherwise */
+    u16 hidw[MAXC];    /* the width a hidden column had in the file, 0 when it was not said */
     Chart charts[MAXCHARTS];
     int nchart;
     Rule rules[MAXRULES];
@@ -212,6 +214,7 @@ typedef struct {
     int n, active;
     Name names[MAXNAMES];
     int nnames;
+    int iterate; /* circular formulas are allowed this many times round, as the file asked; 0 is not at all */
 } Book;
 
 extern Book B;
