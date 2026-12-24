@@ -2108,7 +2108,7 @@ static void put_para(Buf *b, const SPara *p)
         buf_s(b, ">");
         buf_s(b, gap);
         buf_s(b, pfmts[f].xml);
-        if (!p->bullet && !strstr(pfmts[f].xml, "<a:buNone")) buf_s(b, "<a:buNone/>");
+        if (!p->bullet && !strstr(pfmts[f].xml, "<a:buNone")) buf_s(b, "<a:buNone></a:buNone>");
         buf_s(b, "</a:pPr>");
     } else if (p->bullet == 2)
         buf_f(b,
@@ -2119,7 +2119,7 @@ static void put_para(Buf *b, const SPara *p)
         buf_f(b, " marL=\"%d\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",
               342900 + p->level * 457200, gap);
     else
-        buf_f(b, " marL=\"%d\" indent=\"0\">%s<a:buNone/></a:pPr>", p->level * 457200, gap);
+        buf_f(b, " marL=\"%d\" indent=\"0\">%s<a:buNone></a:buNone></a:pPr>", p->level * 457200, gap);
     const char *s = p->s;
     int len = strlen(s);
     int kept = rich_of(p);
