@@ -5068,10 +5068,26 @@ static void all_cell(int i, float *x, float *y, float *w, float *h)
     *y = 20 + (i / across) * ch + (ch - *h) / 2;
 }
 
+/* the overview's two buttons, for what would otherwise take a keyboard */
+static float all_button(int i)
+{
+    return gfx_w() - 200 + i * 98;
+}
+
+static int on_all_button(int i)
+{
+    return ui.mx >= all_button(i) && ui.mx < all_button(i) + 92 && ui.my < 18;
+}
+
 static void all_draw(void)
 {
     gfx_rect(0, 0, gfx_w(), gfx_h(), RGB(20, 20, 20));
     gfx_text(0, 11, "All slides: click one to go there, B, G or Esc to close", 10, 14, RGB(200, 200, 200));
+    for (int i = 0; i < 2; i++) {
+        const char *s = !i ? "Black screen" : notes_on ? "Hide notes" : "Show notes";
+        gfx_rect(all_button(i), 2, 92, 16, ui.cursor_on && on_all_button(i) ? RGB(110, 80, 60) : RGB(60, 60, 60));
+        gfx_text(0, 11, s, all_button(i) + (92 - gfx_text_w(0, 11, s)) / 2, 14, RGB(230, 230, 230));
+    }
     for (int i = 0; i < DK.n; i++) {
         float x, y, w, h;
         all_cell(i, &x, &y, &w, &h);
@@ -5327,8 +5343,17 @@ static void show_input(void)
         else if (ev.code == 0x4D)
             show_idx = DK.n - 1;
     }
+    if (show_blank && (ui.down || ui.click)) { /* any button brings the slide back, as any key does */
+        show_blank = 0;
+        ui.down = 0;
+        if (ui.click) ui_consume();
+    }
     if (show_all) { /* the buttons belong to the grid while it is up */
-        if (ui.click || (ui.down & WPAD_BUTTON_A))
+        if ((ui.click || (ui.down & WPAD_BUTTON_A)) && on_all_button(0))
+            show_blank = 1, show_all = 0;
+        else if ((ui.click || (ui.down & WPAD_BUTTON_A)) && on_all_button(1))
+            notes_on = !notes_on, show_all = 0;
+        if (show_all && (ui.click || (ui.down & WPAD_BUTTON_A)))
             for (int i = 0; i < DK.n; i++) {
                 float x, y, w, h;
                 all_cell(i, &x, &y, &w, &h);
