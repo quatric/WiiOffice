@@ -1578,6 +1578,28 @@ static void read_cell(Obj *table, const char *tc, long n)
 }
 
 /* tables are read from the text of the part: the element parser skips graphic frames */
+/* A table's widths or heights as parts of 30000. Rounding the running total, not each one, makes the parts
+ * add up exactly, so that saving and opening again gives the same ones. */
+static void table_shares(u16 *out, int n, const char *tbl, const char *stop, const char *tag, const char *name)
+{
+    double size[30], all = 0, before = 0;
+    const char *at = tbl;
+    for (int k = 0; k < n; k++) {
+        at = at ? find_in(at, stop, tag) : NULL;
+        long v = at ? num_after(at, stop, name) : 0;
+        size[k] = v > 0 ? v : 0;
+        all += size[k];
+        if (at) at++;
+    }
+    long last = 0;
+    for (int k = 0; all > 0 && k < n; k++) {
+        before += size[k];
+        long to = (long)(before * 30000 / all + 0.5);
+        out[k] = (u16)(to - last);
+        last = to;
+    }
+}
+
 static void read_tables(Slide *s, const char *sx, long n)
 {
     const char *end = sx + n, *g = sx;
@@ -1609,16 +1631,8 @@ static void read_tables(Slide *s, const char *sx, long n)
         o->cols = cols;
         if (frame < nframes) o->grp = (u16)frame_grp[frame];
         o->xid = (u16)num_after(g, tbl, "<p:cNvPr id=\"");
-        const char *at = tbl;
-        for (int k = 0; k < cols && (at = find_in(at, stop, "<a:gridCol ")); k++, at++) {
-            long wide = num_after(at, stop, " w=\"") / 1000;
-            o->tcw[k] = wide < 0 ? 0 : wide > 65535 ? 65535 : wide;
-        }
-        at = tbl;
-        for (int k = 0; k < rows && (at = find_in(at, stop, "<a:tr ")); k++, at++) {
-            long high = num_after(at, stop, " h=\"") / 1000;
-            o->trh[k] = high < 0 ? 0 : high > 65535 ? 65535 : high;
-        }
+        table_shares(o->tcw, cols, tbl, stop, "<a:gridCol ", " w=\"");
+        table_shares(o->trh, rows, tbl, stop, "<a:tr ", " h=\"");
         const char *c = tbl;
         for (int i = 0; i < rows * cols; i++) {
             const char *tc = c ? find_in(c, stop, "<a:tc") : NULL;
