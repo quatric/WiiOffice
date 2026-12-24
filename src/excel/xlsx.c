@@ -267,6 +267,52 @@ static void rich_clear(void)
         nrich--, free(rich[nrich].plain), free(rich[nrich].xml);
 }
 
+int xlsx_rich_runs(int id, const char *text, RichRun *out, int max)
+{
+    if (id <= 0 || id > nrich || strcmp(rich[id - 1].plain, text)) return 0;
+    const char *p = rich[id - 1].xml;
+    int n = 0, at = 0, len = (int)strlen(text);
+    while (n < max && (p = strstr(p, "<r>")) != NULL) {
+        const char *end = strstr(p, "</r>"), *t = strstr(p, "<t");
+        if (!end || !t || t > end) break;
+        t = strchr(t, '>');
+        const char *close = t ? strstr(t, "</t>") : NULL;
+        if (!close || close > end) break;
+        RichRun *r = &out[n];
+        memset(r, 0, sizeof *r);
+        const char *pr = strstr(p, "<rPr>"), *pe = strstr(p, "</rPr>");
+        if (pr && pe && pe < end) {
+            r->own = 1;
+            char part[400];
+            snprintf(part, sizeof part, "%.*s", (int)(pe - pr), pr);
+            if (strstr(part, "<b/>") || strstr(part, "<b val=\"1\"")) r->flags |= S_B;
+            if (strstr(part, "<i/>") || strstr(part, "<i val=\"1\"")) r->flags |= S_I;
+            if (strstr(part, "<u/>") || strstr(part, "<u val=\"single\"") || strstr(part, "<u val=\"double\""))
+                r->flags |= S_U;
+            if (strstr(part, "<strike/>") || strstr(part, "<strike val=\"1\"")) r->flags |= S_STRIKE;
+            const char *c = strstr(part, "<color rgb=\"");
+            if (c && strlen(c) > 20) r->color = strtoul(c + 14, NULL, 16) & 0xFFFFFF; /* past the opacity */
+        }
+        /* the words, counted as they stand once unescaped */
+        int took = 0;
+        for (const char *q = t + 1; q < close; took++) {
+            if (*q == '&') {
+                const char *semi = memchr(q, ';', close - q);
+                if (!semi) return 0;
+                q = semi + 1;
+            } else
+                q++;
+        }
+        r->start = at;
+        r->len = took;
+        at += took;
+        if (at > len) return 0;
+        n++;
+        p = end + 4;
+    }
+    return at == len ? n : 0;
+}
+
 typedef struct {
     Buf xml, run;
     int in_r, in_rpr, styled;

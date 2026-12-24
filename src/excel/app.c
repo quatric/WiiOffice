@@ -6248,6 +6248,41 @@ static void spark_box_on(void *ud, float x, float y, float w, float h, u32 rgb)
     gfx_rect(x, y, w, h, (rgb << 8) | 255);
 }
 
+/* a cell's text in the formats of its parts, starting where the whole would have, at x and w wide; 0 to draw it
+ * plain instead */
+static int text_rich(int rich, const char *t, CStyle st, int spx, float x, float w, float base, u32 col)
+{
+    RichRun runs[24];
+    int n = xlsx_rich_runs(rich, t, runs, 24);
+    if (!n) return 0;
+    float wide = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        float pen = x;
+        if (pass) /* kept to the side the cell is aligned to */
+            pen += st.align == AL_RIGHT                             ? w - wide
+                   : st.align == AL_CENTER || st.align == AL_ACROSS ? (w - wide) / 2
+                                                                    : 0;
+        for (int i = 0; i < n; i++) {
+            char part[128];
+            snprintf(part, sizeof part, "%.*s", runs[i].len, t + runs[i].start);
+            u8 look = runs[i].own ? runs[i].flags : st.flags;
+            int face = FACE(0, look & S_B, look & S_I);
+            float pw = gfx_text_w(face, spx, part);
+            if (pass) {
+                u32 ink = runs[i].own && runs[i].color ? (runs[i].color << 8) | 255 : col;
+                gfx_text(face, spx, part, pen, base, ink);
+                /* the cell's own lines are drawn across the whole by the caller */
+                if (runs[i].own && (look & S_U) && !(st.flags & (S_U | S_DBLU))) gfx_rect(pen, base + 1.5f, pw, 1, ink);
+                if (runs[i].own && (look & S_STRIKE) && !(st.flags & S_STRIKE))
+                    gfx_rect(pen, base - spx * 0.3f, pw, 1, ink);
+            }
+            pen += pw;
+            if (!pass) wide += pw;
+        }
+    }
+    return 1;
+}
+
 static void draw_grid(void)
 {
     Sheet *sh = SH();
@@ -6422,7 +6457,7 @@ static void draw_grid(void)
                     }
                     if ((st.flags & S_WRAP) || (st.align == AL_BOTH && !num)) {
                         text_wrapped(face, spx, t, x, y, w, h, st.align, col);
-                    } else
+                    } else if (!(cell->rich && v.t == V_STR && text_rich(cell->rich, t, st, spx, cx, tw, base, col)))
                         gfx_text(face, spx, t, cx, base, col);
                     if ((st.flags & (S_U | S_DBLU)) || linked) gfx_rect(cx, base + 1.5f, tw, 1, col);
                     if (st.flags & S_DBLU) gfx_rect(cx, base + 3.5f, tw, 1, col);
@@ -6462,8 +6497,11 @@ static void draw_grid(void)
             text_turned(face, spx, t, &st, mx0, my0, mw, mh, ink);
         else if (((st.flags & S_WRAP) || st.align == AL_BOTH) && v.t != V_NUM)
             text_wrapped(face, spx, t, mx0, my0, mw, mh, st.align, ink);
-        else
-            gfx_text(face, spx, t, tx, st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f, ink);
+        else {
+            float base = st.valign == 1 ? my0 + spx * 0.85f + 1 : my0 + mh / 2 + spx * 0.36f;
+            if (!(cell->rich && v.t == V_STR && text_rich(cell->rich, t, st, spx, tx, tw, base, ink)))
+                gfx_text(face, spx, t, tx, base, ink);
+        }
         gfx_clip(gx0, gy0, gw, gh);
     }
     if (!editing && has_choices(sh) && row_shown(ar) && col_shown(ac)) { /* the arrow beside a list cell */
