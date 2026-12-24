@@ -5212,8 +5212,8 @@ static void show_run(void)
     }
     if (pen_on || auto_on) {
         const char *m = !pen_on  ? "Auto"
-                        : marker ? "Highlighter: hold A to mark, C colour, E erases"
-                                 : "Pen: hold A to draw, C colour, E erases";
+                        : marker ? "Highlighter: hold A to mark. Colour: C or Up. Erase: E or Down"
+                                 : "Pen: hold A to draw. Colour: C or Up. Erase: E or Down";
         gfx_text(0, 11, m, 10, 16, pen_on ? (pens[pen_col] << 8) | 255 : RGB(230, 60, 60));
     }
     if (show_over) {
@@ -5229,7 +5229,7 @@ static void show_run(void)
         gfx_rect(ui.mx - 2, ui.my - 2, 5, 5, RGB(255, 40, 40));
     }
     if ((ui.frame - show_start) % 600 < 150)
-        gfx_text(0, 11, "A / Right: next    B / Left: back    HOME / Esc: end", 10, H - 8, RGB(150, 150, 150));
+        gfx_text(0, 11, "A / Right: next    B / Left: back    2: pen    HOME / Esc: end", 10, H - 8, RGB(150, 150, 150));
     char t[48];
     u32 secs = (ui.frame - show_start) / 60;
     snprintf(t, sizeof t, "%u:%02u    %d/%d", (unsigned)(secs / 60), (unsigned)(secs % 60), show_idx + 1, DK.n);
@@ -5351,9 +5351,11 @@ static void show_input(void)
         } else
             pen_on = 0;
     }
-    if (pen_on)
-        ui.down &= ~WPAD_BUTTON_A; /* A draws */
-    else if ((ui.click || (ui.down & WPAD_BUTTON_A)) && ui.cursor_on && follow_link(ui.mx, ui.my)) {
+    if (pen_on) { /* with the pen out, up is the next colour and down rubs everything out */
+        if (ui.down & WPAD_BUTTON_UP) pen_col = (pen_col + 1) % NPENS;
+        if (ui.down & WPAD_BUTTON_DOWN) ink_n = 0;
+        ui.down &= ~(WPAD_BUTTON_A | WPAD_BUTTON_UP | WPAD_BUTTON_DOWN); /* A draws */
+    } else if ((ui.click || (ui.down & WPAD_BUTTON_A)) && ui.cursor_on && follow_link(ui.mx, ui.my)) {
         ui.down &= ~WPAD_BUTTON_A;
         if (ui.click) ui_consume();
     }
