@@ -1247,7 +1247,10 @@ static void banded(const float *xy, int n)
     for (int i = 0; i < 32; i++) {
         float first[140], band[150], m[150];
         int k = cut(xy, n, axis, shading.at + step * i, 1, first);
-        k = cut(first, k, axis, shading.at + step * (i + 1) + (i < 31 ? 0.5f : 0), -1, band);
+        k = cut(first, k, axis,
+                shading.at + step * (i + 1) +
+                    (i < 31 && (shading.from & 255) == 255 ? 0.5f : 0) /* no overlap to show through */,
+                -1, band);
         if (k < 3 || k > 64) continue;
         int to = way >= 2 ? 31 - i : i;
         u32 c = 0;
@@ -1337,7 +1340,7 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     dashing = o->dash;
     shading.way = hasfill && o->paint && o->fill == o->paint_for ? o->shade_way : 0;
     if (shading.way) {
-        shading.from = fc, shading.to = rgba(theme_color(o->shade_to, 1));
+        shading.from = fc, shading.to = (rgba(theme_color(o->shade_to, 1)) & ~255u) | (fc & 255); /* as see-through */
         shading.at = shading.way & 1 ? x : y, shading.span = shading.way & 1 ? w : h;
     }
     switch (o->type) {

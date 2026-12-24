@@ -1032,6 +1032,8 @@ static struct {
     u16 size2;
     u8 valign, flags, align, font;
     u16 face;
+    u8 shade, lit;
+    u32 shade_to, hl;
 } look;
 
 static void look_copy(void)
@@ -1044,6 +1046,7 @@ static void look_copy(void)
     look.set = 1;
     look.type = o->type;
     look.fill = o->fill;
+    look.shade = o->paint && o->fill == o->paint_for ? o->shade_way : 0, look.shade_to = o->shade_to;
     look.line = o->line;
     look.linew = o->linew;
     look.dash = o->dash;
@@ -1053,6 +1056,7 @@ static void look_copy(void)
         look.flags = o->p[0].flags, look.align = o->p[0].align, look.font = o->p[0].font;
         look.face = o->p[0].face;
         look.size2 = o->p[0].size2, look.color = o->p[0].color;
+        look.lit = o->p[0].lit, look.hl = o->p[0].hl;
     }
     ui_toast("Formatting copied.");
 }
@@ -1067,8 +1071,13 @@ static void look_paste(void)
     ckpt();
     /* a picture or a plain line has no fill of its own to take or give */
     if (o->type != OB_PIC && look.type != OB_PIC && o->type != OB_LINE && o->type != OB_ARROW && look.type != OB_LINE &&
-        look.type != OB_ARROW)
+        look.type != OB_ARROW) {
         o->fill = look.fill;
+        if (o->type != OB_TABLE) { /* a shading is written out from the two colours, so it goes across whole */
+            o->paint = look.shade ? SHADE_OWN : 0, o->paint_for = o->fill;
+            o->shade_way = look.shade, o->shade_to = look.shade_to;
+        }
+    }
     o->line = look.line;
     o->linew = look.linew;
     o->dash = look.dash;
@@ -1077,6 +1086,7 @@ static void look_paste(void)
         o->p[i].flags = look.flags, o->p[i].align = look.align, o->p[i].font = look.font;
         o->p[i].face = look.face;
         o->p[i].size2 = look.size2, o->p[i].color = look.color;
+        o->p[i].lit = look.lit, o->p[i].hl = look.hl;
     }
     deck_modified = 1;
     want_thumb = 1;
