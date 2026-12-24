@@ -144,6 +144,16 @@ static float spin_deg, spin_c = 1, spin_s, spin_x, spin_y;
 
 void gfx_spin(float cx, float cy, float deg)
 {
+    if (to_pdf) { /* the whole page's words are turned by the file itself; PDF counts upwards and anticlockwise */
+        if (deg == 0) {
+            PDFW_PUT(to_pdf, "Q\n");
+            return;
+        }
+        float c = cosf(deg * 0.017453293f), s = sinf(deg * 0.017453293f), px = cx, py = to_pdf->high - cy;
+        PDFW_PUT(to_pdf, "q %.5f %.5f %.5f %.5f %.2f %.2f cm\n", c, -s, s, c, px - c * px - s * py,
+                 py + s * px - c * py);
+        return;
+    }
     spin_deg = deg;
     spin_x = cx, spin_y = cy;
     spin_c = cosf(deg * 0.017453293f), spin_s = sinf(deg * 0.017453293f);
