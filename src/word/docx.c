@@ -903,6 +903,27 @@ static void close_field(Buf *b, int field)
     buf_s(b, field > 0 && field <= nfields && fields[field - 1][0] == 2 ? "</w:sdtContent></w:sdt>" : "</w:fldSimple>");
 }
 
+int docx_tick(int field, unsigned *mark)
+{
+    if (field < 1 || field > nfields || fields[field - 1][0] != 2) return 0;
+    int k = atoi(fields[field - 1] + 1);
+    if (k < 0 || k >= nsdts) return 0;
+    const char *at = strstr(sdts[k], "<w14:checked w14:val=\"");
+    if (!at || !strstr(sdts[k], "<w14:checkbox>")) return 0;
+    at += strlen("<w14:checked w14:val=\"");
+    int was = *at == '1' || *at == 't';
+    const char *end = strchr(at, '"');
+    if (!end) return 0;
+    /* the box says which mark stands for which way; without that, the usual two */
+    const char *state = strstr(sdts[k], was ? "<w14:uncheckedState w14:val=\"" : "<w14:checkedState w14:val=\"");
+    *mark = state ? (unsigned)strtoul(strchr(state, '"') + 1, NULL, 16) : 0;
+    if (*mark < 32) *mark = was ? 0x2610 : 0x2612;
+    char turned[4400];
+    if (snprintf(turned, sizeof turned, "%.*s%d%s", (int)(at - sdts[k]), sdts[k], !was, end) >= (int)sizeof turned)
+        return 0;
+    return sdt_keep(turned);
+}
+
 /* parts of a box's description that would mislead once the words around them are not as Word left them */
 static int sdt_wants(const char *el)
 {

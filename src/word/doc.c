@@ -340,7 +340,9 @@ u32 shown_char(u32 c, Fmt f)
     u32 code;
     if (sym_named(c, &font, &code)) /* we have none of those fonts: an arrow for their arrows, else a bullet */
         return code == 0xF0E0 || code == 0xF0E8 || code == 0xF0D8 || code == 0xF0AE ? 0x2192 : 0x2022;
-    if (c == 0x2011) return '-'; /* the hyphen a line may not break at */
+    if (c == 0x2011) return '-';                   /* the hyphen a line may not break at */
+    if (c == 0x2610) return 0x25A1;                /* our typefaces have no tick boxes: hollow for empty, */
+    if (c == 0x2611 || c == 0x2612) return 0x25A0; /* solid for ticked */
     return f.flags & (F_CAPS | F_SMALL) ? up(c) : c;
 }
 
@@ -1852,6 +1854,41 @@ int ed_link_at_caret(void)
     const Para *p = &D.p[caret.p];
     int id = caret.i < p->len ? fmt_of(p->f[caret.i]).link : 0;
     return id ? id : caret.i > 0 && caret.i <= p->len ? fmt_of(p->f[caret.i - 1]).link : 0;
+}
+
+/* where the tick box beside the caret is in its line, or -1; its new number and mark are given back */
+static int box_beside(int *field, unsigned *mark)
+{
+    const Para *p = &D.p[caret.p];
+    for (int i = caret.i; i >= caret.i - 1; i--) {
+        if (i < 0 || i >= p->len) continue;
+        int now = docx_tick(fmt_of(p->f[i]).rtl >> 2, mark);
+        if (now) {
+            if (field) *field = now;
+            return i;
+        }
+    }
+    return -1;
+}
+
+int ed_box_at_caret(void)
+{
+    unsigned mark;
+    return box_beside(NULL, &mark) >= 0;
+}
+
+void ed_box_tick(void)
+{
+    int field;
+    unsigned mark;
+    int at = box_beside(&field, &mark);
+    if (at < 0) return;
+    Para *p = &D.p[caret.p];
+    Fmt f = fmt_of(p->f[at]);
+    f.rtl = (u16)((f.rtl & 3) | field << 2);
+    p->f[at] = fmt_intern(f);
+    p->t[at] = mark;
+    touch(caret.p);
 }
 
 void ed_link_change(int id, const char *url)

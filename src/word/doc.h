@@ -162,6 +162,8 @@ int mark_find(const char *name, int len);
 int link_count(void);
 void ed_set_link(int id); /* on the selection */
 int ed_link_at_caret(void);
+int ed_box_at_caret(void);                    /* 1 when the caret is beside a tick box */
+void ed_box_tick(void);                       /* ticks or unticks it */
 void ed_link_change(int id, const char *url); /* every place that goes there; "" unlinks them */
 Fmt fmt_of(u16 id);
 /* a character a file names by its number in a symbol font stands in the text as SYM_FIRST + where it is kept */

@@ -2887,6 +2887,17 @@ static void status_draw(void)
             if (*c == '\n') *c = ' ';
     }
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+    if (ed_box_at_caret() && !ed_has_sel()) { /* a tick box: clicked here, it is turned */
+        const char *say = "Tick / untick box";
+        float at = 8 + gfx_text_w(0, 11, t) + 16;
+        gfx_text(0, 11, say, at, y + 14, C_WHITE);
+        if (ui_click && my >= y && mx >= at && mx < at + gfx_text_w(0, 11, say)) {
+            ui_click = 0;
+            click_raw = 0;
+            ck(0);
+            ed_box_tick();
+        }
+    }
     if (ed_link_at_caret()) { /* where the link under the caret goes */
         char to[64];
         const char *url = link_url(ed_link_at_caret());
