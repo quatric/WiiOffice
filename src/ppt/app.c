@@ -220,6 +220,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Shift+C / V", "Copy, paste formatting"},
     {"Ctrl+Shift+N", "Speaker notes"},
     {"Ctrl+Shift+H", "Hide slide"},
+    {"Ctrl+Alt+Left / Right", "Rotate a shape"},
     {"Ctrl+Shift+A", "Appear on click"},
     {"Ctrl+B / I / U", "Bold, italic, underline"},
     {"Ctrl+Shift+X", "Strikethrough"},
@@ -4806,6 +4807,10 @@ static void handle_key(const input_key_event *ev)
     int by_word = ev->code == 0x2A || ev->code == 0x4C || ev->code == 0x50 || ev->code == 0x4F;
     if (edit_obj >= 0 && (!(ev->mods & INPUT_MOD_CTRL) || by_word)) {
         edit_key(ev);
+        return;
+    }
+    if ((ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_CTRL) && SO() && (ev->code == 0x4F || ev->code == 0x50)) {
+        do_cmd(CMD_ROTATE, ev->code == 0x4F ? 1 : -1);
         return;
     }
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
