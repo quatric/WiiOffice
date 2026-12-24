@@ -1444,6 +1444,28 @@ static void read_tables(Slide *s, const char *sx, long n)
     }
 }
 
+/* Animations are far richer in a file than here, so a slide's are kept as written. They go back that way as long as
+ * what appears on a click has not been changed. Anything that names another part of the file, or a space of names
+ * that is not declared in what is written, cannot be kept */
+static void keep_timing(Slide *s, const char *tm, const char *end)
+{
+    const char *stop = tm ? find_in(tm, end, "</p:timing>") : NULL;
+    if (!stop || stop - tm > 100000) return;
+    size_t n = stop - tm + 11;
+    for (const char *c = tm; c < tm + n; c++)
+        if (*c == '<') {
+            const char *name = c + 1 + (c[1] == '/');
+            if (strncmp(name, "p:", 2) && strncmp(name, "a:", 2)) return;
+        }
+    char *x = malloc(n + 1);
+    if (!x) return;
+    memcpy(x, tm, n), x[n] = 0;
+    if (!strstr(x, " r:")) s->timing = keep_xml(x);
+    free(x);
+    for (int i = 0; i < s->n; i++)
+        s->o[i].anim0 = s->o[i].anim;
+}
+
 /* hidden slides and appear-on-click objects */
 static void read_extras(Slide *s, const char *sx, long n)
 {
@@ -1482,6 +1504,7 @@ static void read_extras(Slide *s, const char *sx, long n)
         for (int i = 0; i < s->n; i++)
             if (s->o[i].xid == id) s->o[i].anim = preset == 2 ? 2 : 1;
     }
+    keep_timing(s, tm, end);
 }
 
 /* the text of the body placeholder of a notes page */
@@ -2144,8 +2167,43 @@ static void ph_shape(Buf *b, int id, const char *name, const char *ph, float x, 
         anchor);
 }
 
+/* writes the file's own animations, naming the shapes by their new numbers; 0 if they no longer fit the slide */
+static int put_kept_timing(Buf *b, const Slide *s)
+{
+    if (!s->timing || s->timing > nkept) return 0;
+    const char *x = kept_xml[s->timing - 1];
+    u8 *aimed = calloc(s->n + 1, 1);
+    if (!aimed) return 0;
+    int fits = 1;
+    for (const char *p = x; fits && (p = strstr(p, "spid=\"")) != NULL; p += 6) {
+        int id = atoi(p + 6), k = 0;
+        while (k < s->n && s->o[k].xid != id)
+            k++;
+        if (id <= 0 || k == s->n)
+            fits = 0;
+        else
+            aimed[k] = 1;
+    }
+    for (int k = 0; fits && k < s->n; k++)
+        fits = s->o[k].anim == (aimed[k] ? s->o[k].anim0 : 0);
+    free(aimed);
+    if (!fits) return 0;
+    for (const char *p; (p = strstr(x, "spid=\"")) != NULL;) {
+        p += 6;
+        buf_put(b, x, p - x); /* too long for buf_f */
+        int id = atoi(p), k = 0;
+        while (s->o[k].xid != id)
+            k++;
+        buf_f(b, "%d", k + 2);
+        x = p + strspn(p, "0123456789");
+    }
+    buf_s(b, x);
+    return 1;
+}
+
 static void put_timing(Buf *b, const Slide *s)
 {
+    if (put_kept_timing(b, s)) return;
     int any = 0, id = 3;
     for (int k = 0; k < s->n; k++)
         any |= s->o[k].anim;

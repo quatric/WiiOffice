@@ -65,6 +65,7 @@ typedef struct {
     u16 tcw[12], trh[30];     /* its columns' widths and rows' heights against each other; all 0 is even */
     u16 joinl[30], joinu[30]; /* cells merged with the one to their left, or above: bit per column, by row */
     u8 anim;                  /* in the show it appears on a click */
+    u8 anim0;                 /* what anim was when the file was read */
     u8 shadow;                /* a filled shape casts one */
     u8 flip;                  /* 1 mirrored left to right, 2 top to bottom */
     u16 xid;                  /* its id in the file that was loaded */
@@ -97,6 +98,7 @@ typedef struct {
     u8 hidden;  /* left out of the show */
     u8 noclick; /* the file says only the timer moves on from it; kept for saving */
     char *notes;
+    u16 timing;       /* the file's own animations, as written; see put_timing */
     char section[48]; /* the name of the section that starts at this slide; empty when none does */
 } Slide;
 
