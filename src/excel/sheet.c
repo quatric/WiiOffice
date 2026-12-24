@@ -4586,6 +4586,14 @@ void sheet_move(Sheet *from, int r1, int c1, int r2, int c2, Sheet *to, int to_r
         from->sparks[k++] = n;
     }
     from->nsparks = k;
+    k = 0;
+    for (int i = 0; i < to->nmerge; i++) { /* what the block lands on is unmerged, or two merges would overlap */
+        Merge n = to->merges[i];
+        int leaving = from == to && in_block(&m, n.r1, n.c1) && in_block(&m, n.r2, n.c2);
+        if (!leaving && n.r2 >= to_r && n.r1 < to_r + h && n.c2 >= to_c && n.c1 < to_c + w) continue;
+        to->merges[k++] = n;
+    }
+    to->nmerge = k;
     CARRY(merges, nmerge, MAXMERGE, Merge);
     CARRY(rules, nrule, MAXRULES, Rule);
     CARRY(lists, nlists, MAXLISTS, PickList);
