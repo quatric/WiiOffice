@@ -278,8 +278,12 @@ int ed_sort_paras(
     int desc); /* the selected paragraphs A to Z, or Z to A, or all; 0 if a table or picture is in the way */
 int cell_joined(const Para *p, int col, int up); /* whether that cell is part of its neighbour */
 int cell_across(const Para *p, int col);         /* how many columns the cell covers */
-int ed_merge_cells(int down);   /* joins the caret's cell and the one to its right, or below; 0 when it can't */
-int ed_split_cell(void);        /* 0 when the caret's cell is not a merged one */
+int ed_merge_cells(int down); /* joins the caret's cell and the one to its right, or below; 0 when it can't */
+int ed_split_cell(void);      /* 0 when the caret's cell is not a merged one */
+/* One copy of the document for each row of a CSV file, a new page each, with {Heading} or <<Heading>> (in
+ * guillemets) replaced by that row's value. Returns how many copies, or a MERGE_* reason for none. */
+enum { MERGE_NO_ROWS = -1, MERGE_NO_FIELDS = -2, MERGE_FEET = -3, MERGE_TOO_BIG = -4 };
+int ed_mail_merge(const char *csv);
 float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
 float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
 int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */

@@ -1419,14 +1419,19 @@ static void do_cmd(int cmd, int arg)
         struct dirent *e;
         while (d && n < 12 && (e = readdir(d))) {
             const char *dot = strrchr(e->d_name, '.');
-            if (e->d_name[0] != '.' && dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".docx")))
+            if (e->d_name[0] != '.' && dot &&
+                (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".docx") || !strcasecmp(dot, ".csv")))
                 snprintf(text_list[n++], 64, "%s", e->d_name);
         }
         if (d) closedir(d);
         popup_close();
-        for (int i = 0; i < n; i++)
-            popup_add(text_list[i], CMD_TXTFILE, i, 0xFFFFFFFF, 0);
-        if (!n) set_toast("Put .txt or .docx files in the /WiiWord folder.");
+        for (int i = 0; i < n; i++) {
+            static char label[12][80];
+            snprintf(label[i], sizeof label[i], "%s%s", !strcasecmp(ext_of(text_list[i]), ".csv") ? "Mail merge: " : "",
+                     text_list[i]);
+            popup_add(label[i], CMD_TXTFILE, i, 0xFFFFFFFF, 0);
+        }
+        if (!n) set_toast("Put .txt, .docx or .csv files in the /WiiWord folder.");
         break;
     }
     case CMD_TXTFILE: { /* the file's words, typed in at the caret */
@@ -1448,7 +1453,19 @@ static void do_cmd(int cmd, int arg)
         fclose(f);
         if (!n || n > MOST)
             set_toast(n ? "That file is too long to insert (64 KB at most)." : "Nothing to insert.");
-        else {
+        else if (!strcasecmp(ext_of(p), ".csv")) {
+            static char said[64];
+            all[n] = 0;
+            ck(0);
+            int made = ed_mail_merge(all);
+            snprintf(said, sizeof said, "Merged %d. Undo brings the template back.", made);
+            set_toast(made > 0                  ? said
+                      : made == MERGE_NO_FIELDS ? "Put {Heading} in the text, matching a column of the file."
+                      : made == MERGE_FEET      ? "Take the footnotes out before merging."
+                      : made == MERGE_TOO_BIG   ? "That is too many copies for one document."
+                                                : "That file needs a heading row and at least one more.");
+            want_scroll = 1;
+        } else {
             if (all[n - 1] == '\n') n--; /* the file's last line end */
             all[n] = 0;
             ck(0);

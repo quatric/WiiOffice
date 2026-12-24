@@ -3215,3 +3215,145 @@ int doc_word_count(void)
     }
     return n;
 }
+
+/* ------------------------------------------------------------- mail merge */
+enum { MERGE_COLS = 32, MERGE_CELL = 200, MERGE_ROWS = 200, MERGE_PARAS = 4000 };
+
+/* the next row of a CSV file into cells; returns how many, 0 at the end */
+static int csv_row(const char **at, char cell[MERGE_COLS][MERGE_CELL])
+{
+    const char *p = *at;
+    while (*p == '\r' || *p == '\n') /* blank lines are not records */
+        p++;
+    if (!*p) return 0;
+    int n = 0, len = 0, quoted = 0;
+    for (;;) {
+        char c = *p;
+        if (quoted && c == '"' && p[1] == '"')
+            p++;
+        else if (c == '"' && (quoted || !len)) {
+            quoted = !quoted;
+            p++;
+            continue;
+        } else if (!c || (!quoted && (c == ',' || c == '\r' || c == '\n'))) {
+            if (n < MERGE_COLS) cell[n][len] = 0, n++;
+            len = 0, quoted = 0;
+            if (c != ',') break;
+            p++;
+            continue;
+        }
+        if (n < MERGE_COLS && len < MERGE_CELL - 1) cell[n][len++] = (u8)*p < ' ' ? ' ' : *p;
+        p++;
+    }
+    *at = p;
+    return n;
+}
+
+/* the field starting at i: which heading it names, and where it ends; -1 when it isn't one */
+static int merge_field(const Para *p, int i, char head[MERGE_COLS][MERGE_CELL], int cols, int *end)
+{
+    u32 open = p->t[i];
+    if (open != '{' && open != 0xAB) return -1;
+    char name[MERGE_CELL];
+    int n = 0, j = i + 1;
+    for (; j < p->len && p->t[j] != (open == '{' ? '}' : 0xBB); j++) {
+        u32 c = p->t[j];
+        if (c < ' ' || n >= MERGE_CELL - 5) return -1;
+        if (c < 0x80)
+            name[n++] = c;
+        else if (c < 0x800)
+            name[n++] = 0xC0 | c >> 6, name[n++] = 0x80 | (c & 63);
+        else
+            name[n++] = 0xE0 | ((c >> 12) & 15), name[n++] = 0x80 | ((c >> 6) & 63), name[n++] = 0x80 | (c & 63);
+    }
+    if (j >= p->len) return -1;
+    name[n] = 0;
+    for (int k = 0; k < cols; k++)
+        if (!strcasecmp(head[k], name)) {
+            *end = j + 1;
+            return k;
+        }
+    return -1;
+}
+
+static void merge_fill(int pi, char head[MERGE_COLS][MERGE_CELL], char value[MERGE_COLS][MERGE_CELL], int cols,
+                       int given)
+{
+    for (int i = 0; i < D.p[pi].len; i++) {
+        Para *p = &D.p[pi];
+        int end, k = merge_field(p, i, head, cols, &end);
+        if (k < 0) continue;
+        u16 fid = p->f[i];
+        memmove(p->t + i, p->t + end, (p->len - end) * sizeof *p->t);
+        memmove(p->f + i, p->f + end, (p->len - end) * sizeof *p->f);
+        p->len -= end - i;
+        Pos at = {pi, i};
+        for (const char *v = k < given ? value[k] : ""; *v; at.i++)
+            if (!raw_insert(at, gfx_utf8_next(&v), fid)) break;
+        D.p[pi].dirty = 1;
+        i = at.i - 1; /* a value is not searched for fields of its own */
+    }
+}
+
+/* a copy of paragraph from at place to */
+static int merge_copy(int from, int to)
+{
+    if (!doc_ins_para(to)) return 0;
+    Para *s = &D.p[from], *d = &D.p[to];
+    u32 *t = malloc(s->len * sizeof *t + 16 * 4);
+    u16 *f = malloc(s->len * sizeof *f + 16 * 2);
+    if (!t || !f) {
+        free(t), free(f);
+        return 0;
+    }
+    memcpy(t, s->t, s->len * sizeof *t);
+    memcpy(f, s->f, s->len * sizeof *f);
+    para_free(d);
+    *d = *s;
+    d->t = t, d->f = f, d->cap = s->len + 16;
+    d->ln = NULL;
+    d->nln = d->lncap = 0;
+    d->dirty = 1;
+    d->note = 0; /* a comment stays with the first copy */
+    return 1;
+}
+
+int ed_mail_merge(const char *csv)
+{
+    static char head[MERGE_COLS][MERGE_CELL], value[MERGE_COLS][MERGE_CELL];
+    if (!strncmp(csv, "\xEF\xBB\xBF", 3)) csv += 3;
+    const char *at = csv;
+    int cols = csv_row(&at, head), rows = 0, len = D.n, fields = 0;
+    for (const char *p = at; cols && rows <= MERGE_ROWS && csv_row(&p, value);)
+        rows++;
+    if (!cols || !rows) return MERGE_NO_ROWS;
+    if (rows > MERGE_ROWS || (long)rows * len > MERGE_PARAS) return MERGE_TOO_BIG;
+    for (int i = 0; i < len; i++)
+        for (int k = 0, end; k < D.p[i].len; k++) {
+            if (fmt_of(D.p[i].f[k]).foot) return MERGE_FEET;
+            fields += merge_field(&D.p[i], k, head, cols, &end) >= 0;
+        }
+    if (!fields) return MERGE_NO_FIELDS;
+    /* copies first, so that each starts from the unfilled original */
+    int made = 1;
+    for (; made < rows; made++) {
+        int i = 0;
+        while (i < len && merge_copy(i, made * len + i))
+            i++;
+        if (i < len) {
+            while (i--)
+                doc_del_para(made * len + i);
+            break;
+        }
+        D.p[made * len].pagebreak = 1;
+    }
+    for (int r = 0; r < made; r++) {
+        int given = csv_row(&at, value);
+        for (int i = 0; i < len; i++)
+            merge_fill(r * len + i, head, value, cols, given);
+    }
+    caret = anchor = (Pos){0, 0};
+    doc_modified = 1;
+    doc_layout();
+    return made;
+}
