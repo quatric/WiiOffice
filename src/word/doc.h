@@ -183,6 +183,8 @@ enum {
 void ed_move(int dir, int extend);
 void ed_select_all(void);
 void ed_toggle(int flag);
+/* underline the selection with a kind from Fmt.uline; -1 takes it off, -2 is a double line */
+void ed_underline(int kind);
 u32 shown_char(u32 c, Fmt f); /* what is drawn: capitals under All Caps */
 void ed_clear_format(void);
 void ed_change_case(void); /* lower -> UPPER -> Title Case */

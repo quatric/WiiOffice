@@ -1706,11 +1706,31 @@ static void fn_color(Fmt *f, void *arg)
 void ed_toggle(int flag)
 {
     int v = sel_all_have(flag) ? -flag : flag;
+    if (flag == F_U) { /* the plain button gives a plain line, whatever kind was there before */
+        ed_underline(v > 0 ? 0 : -1);
+        return;
+    }
     if (v > 0 && (flag == F_SUP || flag == F_SUB)) { /* one or the other */
         int other = -(flag == F_SUP ? F_SUB : F_SUP);
         apply_fmt(fn_flag, &other);
     }
     apply_fmt(fn_flag, &v);
+}
+
+static void fn_uline(Fmt *f, void *arg)
+{
+    int kind = *(const int *)arg;
+    f->flags &= ~(F_U | F_DBLU);
+    f->uline = 0;
+    if (kind == -2)
+        f->flags |= F_DBLU;
+    else if (kind >= 0)
+        f->flags |= F_U, f->uline = kind;
+}
+
+void ed_underline(int kind)
+{
+    apply_fmt(fn_uline, &kind);
 }
 
 static void fn_set(Fmt *f, void *arg)

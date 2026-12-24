@@ -145,6 +145,8 @@ enum {
     CMD_CAPTION,
     CMD_XREFMENU,
     CMD_XREF,
+    CMD_ULMENU,
+    CMD_ULSTYLE,
     CMD_CAPMENU,
     CMD_FIGURES,
     CMD_TABMENU,
@@ -1364,6 +1366,21 @@ static void do_cmd(int cmd, int arg)
         if (!n) set_toast("Give a line a Title or Heading style to list it here.");
         break;
     }
+    case CMD_ULMENU: {
+        static const struct {
+            const char *name;
+            int kind;
+        } styles[9] = {{"Single", 0}, {"Double", -2},  {"Words only", 1}, {"Thick", 2}, {"Dotted", 3},
+                       {"Dashed", 5}, {"Dot dash", 9}, {"Wavy", 13},      {"None", -1}};
+        popup_close();
+        for (int i = 0; i < 9; i++)
+            popup_add(styles[i].name, CMD_ULSTYLE, styles[i].kind, 0xFFFFFFFF, 0);
+        break;
+    }
+    case CMD_ULSTYLE:
+        ck(0);
+        ed_underline(arg);
+        break;
     case CMD_XREFMENU: {
         popup_close();
         int n = 0;
@@ -1971,6 +1988,11 @@ static void ribbon_draw(void)
         gfx_text(0, 14, "A", x + 114, y2 + 16, C_TEXT);
         gfx_rect(x + 108, y2 + 19, 18, 3, curfmt.color ? (curfmt.color << 8 | 255) : RGB(0, 0, 0));
         gfx_rect(x + 128, y2 + 10, 5, 3, C_TEXT);
+        if (btn(x + 142, y2, 34, 24, "U v", 0, 12, 0, 1)) {
+            do_cmd(CMD_ULMENU, 0);
+            px_ = x + 142;
+            py_ = y2 + 24;
+        }
         x += 194;
         group_label(x0, x - x0, "Font");
         vsep(x, y, 62);
