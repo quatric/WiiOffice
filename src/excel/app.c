@@ -7373,7 +7373,11 @@ static void jump(int dr, int dc, int extend) /* ctrl+arrow: to the edge of the d
 
 static void handle_key(const input_key_event *ev)
 {
-    if (ui_modal_active() || ui_osk_active()) return;
+    if (ui_modal_active()) {
+        ui_modal_key(ev->code, ev->ch);
+        return;
+    }
+    if (ui_osk_active()) return;
     if (help_open) {
         if (ev->code == 0x4F && help_page + 1 < help_pages(NHELP))
             help_page++;

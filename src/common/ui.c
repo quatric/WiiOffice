@@ -319,6 +319,22 @@ int ui_modal_active(void)
     return modal.active;
 }
 
+void ui_modal_key(int code, int ch)
+{
+    int res = -1;
+    if (!modal.active) return;
+    if (code == 0x28 || code == 0x58)
+        res = 0;
+    else if (code == 0x29)
+        res = modal.b[2] ? 2 : modal.b[1] ? 1 : 0;
+    else if (modal.b[2] && (ch == 'd' || ch == 'D' || ch == 'n' || ch == 'N'))
+        res = 1;
+    if (res < 0) return;
+    void (*d)(int) = modal.done;
+    modal.active = 0;
+    if (d) d(res);
+}
+
 static void modal_draw(void)
 {
     if (!modal.active) return;

@@ -64,6 +64,8 @@ int ui_popup_active(void);
 void ui_modal(const char *title, const char *text, const char *b1, const char *b2, const char *b3,
               void (*done)(int res));
 int ui_modal_active(void);
+/* a key press while the question is up: Enter takes the first button, Esc the last, D or N the middle one */
+void ui_modal_key(int code, int ch);
 
 /* on-screen keyboard: done(text) is called when the user confirms */
 void ui_osk(const char *title, const char *initial, unsigned flags, int maxc, void (*done)(const char *text));

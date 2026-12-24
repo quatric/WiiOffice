@@ -4580,7 +4580,11 @@ static void next_text_box(void)
 
 static void handle_key(const input_key_event *ev)
 {
-    if (ui_modal_active() || ui_osk_active()) return;
+    if (ui_modal_active()) {
+        ui_modal_key(ev->code, ev->ch);
+        return;
+    }
+    if (ui_osk_active()) return;
     if ((ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) && !(ev->mods & INPUT_MOD_CTRL) &&
         (ev->code == 0x07 || ev->code == 0x17)) { /* Alt+Shift+D, T: today's date, the time */
         char b[48];
