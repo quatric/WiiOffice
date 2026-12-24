@@ -2323,8 +2323,9 @@ static void on_osk_rule(const char *s)
 }
 
 /* AutoFilter: the first filled cell of the column is its heading */
-static char filter_vals[14][40];
-static int filter_col, filter_head;
+#define FILTER_PAGE 18 /* what a menu has room for, beside "(Show all)" and "More values..." */
+static char filter_vals[300][40];
+static int filter_col, filter_head, filter_page;
 
 static void filter_menu(void)
 {
@@ -2339,7 +2340,7 @@ static void filter_menu(void)
     }
     ui_popup_open(px_, py_);
     ui_popup_add("(Show all)", CMD_FILTER, -1, 0xFFFFFFFF, 0);
-    for (int r = filter_head + 1; r <= sh->maxr && n < 14; r++) {
+    for (int r = filter_head + 1; r <= sh->maxr && n < 300; r++) {
         char t[40];
         cell_display(sh, r, ac, t, sizeof t);
         if (!t[0]) continue;
@@ -2348,9 +2349,12 @@ static void filter_menu(void)
             seen |= !strcmp(filter_vals[k], t);
         if (seen) continue;
         snprintf(filter_vals[n], sizeof filter_vals[0], "%s", t);
-        ui_popup_add(filter_vals[n], CMD_FILTER, n, 0xFFFFFFFF, 0);
         n++;
     }
+    if (filter_page >= n) filter_page = 0;
+    for (int k = filter_page; k < n && k < filter_page + FILTER_PAGE; k++)
+        ui_popup_add(filter_vals[k], CMD_FILTER, k, 0xFFFFFFFF, 0);
+    if (n > FILTER_PAGE) ui_popup_add("More values...", CMD_FILTER, -2, 0xFFFFFFFF, 0);
 }
 
 /* puts the choice where saving the workbook will find it */
@@ -4840,9 +4844,15 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_FILTERMENU:
+        filter_page = 0;
         filter_menu();
         break;
     case CMD_FILTER:
+        if (arg == -2) { /* the next screenful, round to the first after the last */
+            filter_page += FILTER_PAGE;
+            filter_menu();
+            break;
+        }
         filter_apply(arg);
         break;
     case CMD_SHEETMOVE:
