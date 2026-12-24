@@ -12,6 +12,12 @@ int docx_tick(int field, unsigned *mark);
 const char *docx_running(int page, int footer);
 /* whether the paragraph after a section break goes to a new page */
 int docx_starts_page(int para);
+/* the paragraph that ends the section para is in, when that is not the last one; else -1 */
+int docx_section_of(int para);
+/* that section's own head, or foot, words from now on: the section break at end_para is rewritten */
+int docx_set_running(int end_para, int footer, const char *text);
+/* and the words it has at present */
+const char *docx_section_running(int end_para, int footer);
 int docx_new_box(void);            /* the field number of a new, unticked tick box; 0 when there is no room */
 int docx_field(const char *instr); /* a number for a field the text can come out of, or 0 */
 int md_save(const char *path);     /* Markdown, to hand on: the document is not counted as saved by it */

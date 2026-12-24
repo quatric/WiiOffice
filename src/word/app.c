@@ -507,7 +507,9 @@ static osk_keyboard *osk;
 void ui_osk_key(osk_input *in, const input_key_event *ev); /* common/ui.c */
 static input_key_event oskq[16];                           /* keys pressed while the on-screen keyboard is up */
 static int oskn;
-static int osk_purpose; /* 1 insert, 2 save-as name */
+static int osk_purpose;     /* 1 insert, 2 save-as name */
+static int running_at = -1; /* the section break whose head or foot is being typed; -1 for the last section */
+
 static void osk_open(int purpose, const char *title, const char *initial, unsigned flags)
 {
     osk_config cfg;
@@ -1936,10 +1938,14 @@ static void do_cmd(int cmd, int arg)
         break;
     }
     case CMD_HEADER:
-        osk_open(7, "Header text", PG.header, 0);
+        running_at = docx_section_of(caret.p);
+        osk_open(7, running_at < 0 ? "Header text" : "Header text (this section)",
+                 running_at < 0 ? PG.header : docx_section_running(running_at, 0), 0);
         break;
     case CMD_FOOTER:
-        osk_open(9, "Footer text", PG.footer, 0);
+        running_at = docx_section_of(caret.p);
+        osk_open(9, running_at < 0 ? "Footer text" : "Footer text (this section)",
+                 running_at < 0 ? PG.footer : docx_section_running(running_at, 1), 0);
         break;
     case CMD_AUTOCORR:
         autocorrect = !autocorrect;
@@ -4049,10 +4055,16 @@ int main(int argc, char **argv)
                         link_entered(buf);
                     } else if (osk_purpose == 9) {
                         ck(0);
-                        ed_set_footer(buf);
+                        if (running_at < 0)
+                            ed_set_footer(buf);
+                        else if (docx_set_running(running_at, 1, buf))
+                            doc_modified = 1;
                     } else if (osk_purpose == 7) {
                         ck(0);
-                        ed_set_header(buf);
+                        if (running_at < 0)
+                            ed_set_header(buf);
+                        else if (docx_set_running(running_at, 0, buf))
+                            doc_modified = 1;
                     } else if (osk_purpose == 5) {
                         if (repl_one) {
                             snprintf(repl_s, sizeof repl_s, "%.63s", buf);

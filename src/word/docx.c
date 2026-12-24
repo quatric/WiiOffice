@@ -1101,6 +1101,24 @@ int docx_starts_page(int para)
     return !PG.runs_on;
 }
 
+const char *docx_section_running(int end_para, int footer)
+{
+    int i = end_para;
+    const char *tag = footer ? "<w:footerReference w:type=\"default\" r:id=\"rSec"
+                             : "<w:headerReference w:type=\"default\" r:id=\"rSec";
+    for (; i >= 0; i--) { /* a section without one carries on with the one before it */
+        if (!D.p[i].sect || D.p[i].sect > nsects) continue;
+        const char *at = strstr(sects[D.p[i].sect - 1], tag);
+        if (!at) continue;
+        int k = atoi(at + strlen(tag));
+        static char words[2][256];
+        if (k < 0 || k >= nhparts || strstr(hparts[k].xml, "PAGE")) return ""; /* the page number is drawn apart */
+        part_text(hparts[k].xml, words[footer], sizeof words[footer]);
+        return words[footer];
+    }
+    return "";
+}
+
 const char *docx_running(int page, int footer)
 {
     const char *last = footer ? PG.footer : PG.header;
@@ -1115,19 +1133,67 @@ const char *docx_running(int page, int footer)
         if (*last) return last;
         i = D.n - 1; /* the last section, with none of its own, goes on with the one before */
     }
-    const char *tag = footer ? "<w:footerReference w:type=\"default\" r:id=\"rSec"
-                             : "<w:headerReference w:type=\"default\" r:id=\"rSec";
-    for (; i >= 0; i--) { /* a section without one carries on with the one before it */
-        if (!D.p[i].sect || D.p[i].sect > nsects) continue;
-        const char *at = strstr(sects[D.p[i].sect - 1], tag);
-        if (!at) continue;
-        int k = atoi(at + strlen(tag));
-        static char words[2][256];
-        if (k < 0 || k >= nhparts || strstr(hparts[k].xml, "PAGE")) return ""; /* the page number is drawn apart */
-        part_text(hparts[k].xml, words[footer], sizeof words[footer]);
-        return words[footer];
+    return docx_section_running(i, footer);
+}
+
+int docx_section_of(int para)
+{
+    for (int i = para < 0 ? 0 : para; i < D.n; i++)
+        if (D.p[i].sect && D.p[i].sect <= nsects) return i;
+    return -1;
+}
+
+int docx_set_running(int end_para, int footer, const char *text)
+{
+    if (end_para < 0 || end_para >= D.n || !D.p[end_para].sect || D.p[end_para].sect > nsects) return 0;
+    const char *tag = footer ? "ftr" : "hdr", *ref = footer ? "footerReference" : "headerReference";
+    Buf part = {0}, out = {0};
+    buf_s(&part, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:");
+    buf_s(&part, tag);
+    buf_s(&part, " xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                 "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">");
+    buf_esc(&part, text, strlen(text));
+    buf_s(&part, "</w:t></w:r></w:p></w:");
+    buf_s(&part, tag);
+    buf_s(&part, ">");
+    int k = 0;
+    while (!part.bad && k < nhparts &&
+           (hparts[k].footer != footer || hparts[k].rels || strcmp(hparts[k].xml, (char *)part.b)))
+        k++;
+    if (!part.bad && k == nhparts && nhparts < MAXHPART) {
+        memset(&hparts[k], 0, sizeof hparts[k]);
+        if ((hparts[k].xml = strdup((char *)part.b)) != NULL) hparts[k].footer = (u8)footer, nhparts++;
     }
-    return "";
+    int ok = 0;
+    const char *was = sects[D.p[end_para].sect - 1];
+    if (k < nhparts) {
+        char mine[120], old[80];
+        snprintf(mine, sizeof mine, "<w:%s w:type=\"default\" r:id=\"rSec%d\"></w:%s>", ref, k, ref);
+        snprintf(old, sizeof old, "<w:%s w:type=\"default\"", ref);
+        /* in place of the reference it had, or else first within the settings, where references belong */
+        const char *at = strstr(was, old), *rest = NULL;
+        if (at) {
+            char close[32];
+            snprintf(close, sizeof close, "</w:%s>", ref);
+            const char *end = strstr(at, close);
+            rest = end ? end + strlen(close) : NULL;
+        } else if ((at = strchr(was, '>')) != NULL)
+            rest = ++at;
+        if (at && rest) {
+            char *front = strndup(was, at - was);
+            if (front) {
+                buf_s(&out, front);
+                buf_s(&out, mine);
+                buf_s(&out, rest);
+                free(front);
+                u16 id = out.bad ? 0 : sect_keep((char *)out.b);
+                if (id) D.p[end_para].sect = id, D.p[end_para].dirty = 1, ok = 1;
+            }
+        }
+    }
+    free(part.b);
+    free(out.b);
+    return ok;
 }
 
 int docx_new_box(void)
