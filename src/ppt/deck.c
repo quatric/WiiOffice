@@ -1336,14 +1336,28 @@ static void srect(float x, float y, float w, float h, u32 c)
     gfx_rect(mirror & 1 ? mirror_x - x - w : x, mirror & 2 ? mirror_y - y - h : y, w, h, c);
 }
 
+static int line_faint; /* how solid outlines are while a glow is laid down; 0 is as they are */
+
 void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, int cp, int ci)
 {
     float x = ox + o->x * k, y = oy + o->y * k, w = o->w * k, h = o->h * k;
     int hasfill = o->fill != COLOR_NONE, hasline = o->line != COLOR_NONE;
     u32 fc = hasfill ? rgba(theme_color(o->fill, 1)) : 0, lc = hasline ? rgba(theme_color(o->line, 0)) : 0;
+    if (line_faint) lc = (lc & ~255u) | (u32)line_faint; /* a ring of a glow */
     if (o->clear && o->fill == o->clearfill) fc = (fc & ~255u) | (255 * (100 - o->clear) / 100);
     float lw = o->linew * k;
     if (lw < 1) lw = 1;
+    if (o->glow && o->effects && !line_faint && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_ARROW &&
+        o->type != OB_TABLE) { /* faint outlines, each narrower, so that it thickens towards the shape */
+        for (int ring = 3; ring >= 1; ring--) {
+            Obj halo = *o;
+            halo.glow = 0, halo.shadow = 0, halo.np = 0, halo.fill = COLOR_NONE, halo.paint = 0, halo.dash = 0;
+            halo.line = o->glow_c, halo.linew = o->glow * 2.0f * ring / 3;
+            line_faint = 45;
+            obj_render(&halo, ox, oy, k, flags, 0, 0, 0);
+            line_faint = 0;
+        }
+    }
     if (o->shadow && hasfill && o->type != OB_PIC && o->type != OB_LINE && o->type != OB_TABLE) {
         Obj cast = *o; /* the same outline, dark, a little down and right */
         cast.shadow = 0, cast.np = 0, cast.line = COLOR_NONE, cast.fill = 0x101010;

@@ -80,6 +80,8 @@ typedef struct {
     u32 shade_to;       /* and ends in this colour */
     u8 nmid, mid_at[4]; /* colours a file placed between the two, and how far along, in percent */
     u32 mid[4];
+    u8 glow; /* how far a glow the file gave reaches, in points; 0 for none */
+    u32 glow_c;
     u8 shadow;      /* a filled shape casts one */
     u8 flip;        /* 1 mirrored left to right, 2 top to bottom */
     u16 xid;        /* its id in the file that was loaded */
