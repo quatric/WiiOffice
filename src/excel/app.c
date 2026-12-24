@@ -232,7 +232,20 @@ static int ecur;
 static int sel_chart = -1;
 /* what the pointer is dragging on the grid */
 static int drag;
-enum { D_NONE, D_CELLS, D_COLS, D_ROWS, D_CHART_MOVE, D_CHART_SIZE, D_COLW, D_ROWH, D_FILL, D_MOVE };
+enum {
+    D_NONE,
+    D_CELLS,
+    D_COLS,
+    D_ROWS,
+    D_CHART_MOVE,
+    D_CHART_SIZE,
+    D_COLW,
+    D_ROWH,
+    D_FILL,
+    D_MOVE,
+    D_SPLITR,
+    D_SPLITC
+};
 static int move_r, move_c, grab_r, grab_c;     /* where the block would land, and the cell pressed on */
 static int fill_r1, fill_c1, fill_r2, fill_c2; /* what the fill handle was dragged from */
 static struct {
@@ -7145,6 +7158,47 @@ static int formula_ref_mode(void)
     return strchr("=+-*/(,:^&<>;", ebuf[ecur - 1]) != NULL;
 }
 
+/* a split's bar follows the pointer to the nearest edge of a row, and goes when it reaches the first; what the
+ * lower pane shows stays where it is on the screen */
+static void drag_split_rows(float my)
+{
+    Sheet *sh = SH();
+    float y = grid_y0();
+    int n = 0;
+    while (n < 39 && sh->lead_r + n < MAXR - 2 && y + rh(sh->lead_r + n) / 2 < my)
+        y += rh(sh->lead_r + n++);
+    if (n == FR) return;
+    top_row = FR ? top_row + n - FR : sh->lead_r + n;
+    FR = (u8)n;
+    if (!n)
+        top_row = sh->lead_r;
+    else if (top_row < sh->lead_r + n)
+        top_row = sh->lead_r + n;
+}
+static void drag_split_cols(float mx)
+{
+    Sheet *sh = SH();
+    float x = grid_x0();
+    int n = 0;
+    while (n < 19 && sh->lead_c + n < MAXC - 2 && x + cw(sh->lead_c + n) / 2 < mx)
+        x += cw(sh->lead_c + n++);
+    if (n == FC) return;
+    left_col = FC ? left_col + n - FC : sh->lead_c + n;
+    FC = (u8)n;
+    if (!n)
+        left_col = sh->lead_c;
+    else if (left_col < sh->lead_c + n)
+        left_col = sh->lead_c + n;
+}
+/* a bar that was dragged away takes its pane with it */
+static void split_dropped(void)
+{
+    Sheet *sh = SH();
+    if (!FR) sh->lead_r = 0;
+    if (!FC) sh->lead_c = 0;
+    if (!FR && !FC) sh->split = 0;
+    want_visible = 1;
+}
 static void grid_pointer(void)
 {
     Sheet *sh = SH();
@@ -7154,6 +7208,30 @@ static void grid_pointer(void)
     int in_colh = show_head && ui.cursor_on && my >= gy0 - HDR_H && my < gy0 && mx >= gx0 && mx < gx0 + gw;
     int in_rowh = show_head && ui.cursor_on && mx < gx0 && my >= gy0 && my < gy0 + gh;
     int in_corner = show_head && ui.cursor_on && mx < gx0 && my >= gy0 - HDR_H && my < gy0;
+    if (ui.click && sh->split && in_grid) {
+        int over_r = FR && fabsf(my - (cell_sy(ER - 1) + rh(ER - 1))) <= 4;
+        int over_c = FC && fabsf(mx - (cell_sx(EC - 1) + cw(EC - 1))) <= 4;
+        if (over_r || over_c) {
+            static unsigned bar_frame;
+            static int bar_last;
+            int which = over_r ? D_SPLITR : D_SPLITC;
+            if (editing) end_edit(1, 0, 0);
+            if (bar_last == which && ui.frame - bar_frame < 25) { /* a second click takes it away */
+                if (over_r)
+                    top_row = sh->lead_r, FR = 0;
+                else
+                    left_col = sh->lead_c, FC = 0;
+                split_dropped();
+                bar_last = D_NONE;
+            } else {
+                drag = which;
+                bar_last = which;
+                bar_frame = ui.frame;
+            }
+            ui_consume();
+            return;
+        }
+    }
     if (ui.click) {
         if (in_corner) {
             sr = sc = 0;
@@ -7355,11 +7433,18 @@ static void grid_pointer(void)
                 } else if (grab_r >= 0 && grab_c >= 0) /* not dragged: an ordinary click */
                     ar = sr = grab_r, ac = sc = grab_c;
             }
+            if (drag == D_SPLITR || drag == D_SPLITC) split_dropped();
             drag = D_NONE;
             if (sh->nchart) {
             }
         } else
             switch (drag) {
+            case D_SPLITR:
+                drag_split_rows(my);
+                break;
+            case D_SPLITC:
+                drag_split_cols(mx);
+                break;
             case D_CELLS: {
                 int c = hit_col(mx), r = hit_row(my);
                 if (in_grid || my >= gy0) {
