@@ -164,6 +164,8 @@ typedef struct {
     int in_spPr, in_ln, in_tx, in_bg, in_p, in_r, in_rPr, in_pPr, in_t, fctx, in_end, in_lnSpc;
     int in_tcpr, in_edge, filled, cellv; /* a table cell's properties */
     u32 cfill;
+    char geom[600], body[240], fit[120]; /* a shape's outline and text box settings, as they came */
+    int in_geom, in_body_pr;
     s32 rot;
     int quarter, flipH, flipV, istx, geom_line, arrow, ctr, anchor_set, has_buNone, has_buChar, drop_obj, run_in_para,
         p_has_text;
@@ -317,8 +319,39 @@ static struct {
 } pfmts[MAXFRAME];
 static int npfmt;
 
+/* strings kept for objects, so that an object can name one in two bytes */
+#define MAXKEPT 300
+static char *kept_xml[MAXKEPT];
+static int nkept;
+
+static u16 keep_xml(const char *x)
+{
+    if (!x[0]) return 0;
+    for (int i = 0; i < nkept; i++)
+        if (!strcmp(kept_xml[i], x)) return i + 1;
+    if (nkept >= MAXKEPT || !(kept_xml[nkept] = strdup(x))) return 0;
+    return ++nkept;
+}
+
+/* adds <el name="value"...> to what is being collected, all or nothing */
+static void add_tag(char *to, size_t size, const char *el, const char **a, const char *end)
+{
+    char t[300];
+    size_t n = 0;
+    n += snprintf(t, sizeof t, "<%s", el);
+    for (int k = 0; a[k] && n < sizeof t; k += 2) {
+        if (strpbrk(a[k + 1], "<>&\"")) continue; /* nothing these hold needs them */
+        n += snprintf(t + n, sizeof t - n, " %s=\"%s\"", a[k], a[k + 1]);
+    }
+    if (n < sizeof t) n += snprintf(t + n, sizeof t - n, "%s", end);
+    size_t have = strlen(to);
+    if (n < sizeof t && have + n < size) strcpy(to + have, t);
+}
+
 static void rich_clear(void)
 {
+    while (nkept)
+        free(kept_xml[--nkept]);
     while (npfmt)
         free(pfmts[--npfmt].xml);
     while (nrich) {
@@ -775,8 +808,13 @@ static void sl_start(void *ud, const char *el0, const char **a)
         if (y) o->h = emu_pt(y);
     } else if (!strcmp(el, "outerShdw") && p->in_spPr) {
         o->shadow = 1;
+    } else if (p->in_geom && !strcmp(el, "gd")) {
+        add_tag(p->geom, sizeof p->geom - 30, "a:gd", a, "/>");
     } else if (!strcmp(el, "prstGeom") && p->in_spPr) {
         const char *g = attr(a, "prst");
+        p->geom[0] = 0;
+        add_tag(p->geom, sizeof p->geom - 30, "a:prstGeom", a, "><a:avLst>");
+        p->in_geom = p->geom[0] != 0;
         if (g && o->type != OB_LINE && o->type != OB_PIC && !o->ph) {
             if (!strcmp(g, "roundRect"))
                 o->type = OB_RRECT;
@@ -865,8 +903,20 @@ static void sl_start(void *ud, const char *el0, const char **a)
         o->clear = left < 0 ? 100 : left > 100 ? 0 : 100 - left;
     } else if (!strcmp(el, "txBody"))
         p->in_tx = 1;
-    else if (!strcmp(el, "bodyPr") && p->in_tx) {
+    else if (p->in_body_pr && (!strcmp(el, "normAutofit") || !strcmp(el, "spAutoFit") || !strcmp(el, "noAutofit"))) {
+        char tag[20];
+        snprintf(tag, sizeof tag, "a:%s", el);
+        p->fit[0] = 0;
+        add_tag(p->fit, sizeof p->fit, tag, a, "/>");
+    } else if (!strcmp(el, "bodyPr") && p->in_tx) {
         const char *v = attr(a, "anchor");
+        p->body[0] = p->fit[0] = 0;
+        p->in_body_pr = 1;
+        for (int k = 0; a[k]; k += 2) {
+            if (!strcmp(a[k], "anchor") || strchr(a[k], ':') || strpbrk(a[k + 1], "<>&\"")) continue;
+            size_t have = strlen(p->body), need = strlen(a[k]) + strlen(a[k + 1]) + 4;
+            if (have + need < sizeof p->body) sprintf(p->body + have, " %s=\"%s\"", a[k], a[k + 1]);
+        }
         if (v) {
             p->anchor_set = 1;
             o->valign = !strcmp(v, "ctr") ? VA_MID : !strcmp(v, "b") ? VA_BOT : VA_TOP;
@@ -1018,6 +1068,11 @@ static void sl_end(void *ud, const char *el0)
         p->in_tcpr = 0;
     else if (p->in_tcpr && !strncmp(el, "ln", 2))
         p->in_edge = 0;
+    else if (!strcmp(el, "prstGeom") && p->in_geom) {
+        p->in_geom = 0;
+        strcat(p->geom, "</a:avLst></a:prstGeom>");
+    } else if (!strcmp(el, "bodyPr"))
+        p->in_body_pr = 0;
     else if (!strcmp(el, "spPr")) {
         p->in_spPr = 0;
         p->in_ln = 0;
@@ -1057,7 +1112,16 @@ static void sl_end(void *ud, const char *el0)
     } else if ((!strcmp(el, "sp") || !strcmp(el, "cxnSp") || !strcmp(el, "pic")) && o) {
         if (p->drop_obj) {
             slide_del_obj(p->sl, p->cur);
+            p->geom[0] = p->body[0] = p->fit[0] = 0;
         } else {
+            if (!p->in_geom) o->geom = keep_xml(p->geom);
+            o->geom_for = o->type;
+            if (p->body[0] || p->fit[0]) { /* two parts, split at a mark neither can hold */
+                char both[400];
+                snprintf(both, sizeof both, "%s|%s", p->body, p->fit);
+                o->body = keep_xml(both);
+            }
+            p->geom[0] = p->body[0] = p->fit[0] = 0;
             if (p->ngrp && o->w > NOXF / 2 && o->h > NOXF / 2) {
                 o->x = o->x * p->grp[p->ngrp].sx + p->grp[p->ngrp].tx;
                 o->y = o->y * p->grp[p->ngrp].sy + p->grp[p->ngrp].ty;
@@ -1834,12 +1898,21 @@ static void put_para(Buf *b, const SPara *p)
 
 static void put_text(Buf *b, const Obj *o)
 {
-    buf_f(
-        b,
-        "<p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" anchor=\"%s\"><a:normAutofit/></a:bodyPr><a:lstStyle/>",
-        o->valign == VA_MID   ? "ctr"
-        : o->valign == VA_BOT ? "b"
-                              : "t");
+    const char *anchor = o->valign == VA_MID ? "ctr" : o->valign == VA_BOT ? "b" : "t";
+    const char *had = o->body && o->body <= nkept ? kept_xml[o->body - 1] : NULL, *bar = had ? strchr(had, '|') : NULL;
+    if (bar) { /* as the file had it */
+        buf_s(b, "<p:txBody><a:bodyPr");
+        char attrs[240];
+        snprintf(attrs, sizeof attrs, "%.*s", (int)(bar - had), had);
+        buf_s(b, attrs);
+        buf_f(b, " anchor=\"%s\">", anchor);
+        buf_s(b, bar + 1);
+        buf_s(b, "</a:bodyPr><a:lstStyle/>");
+    } else
+        buf_f(
+            b,
+            "<p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" anchor=\"%s\"><a:normAutofit/></a:bodyPr><a:lstStyle/>",
+            anchor);
     if (!o->np) buf_s(b, "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
     for (int i = 0; i < o->np; i++)
         put_para(b, &o->p[i]);
@@ -1994,7 +2067,10 @@ static void put_obj(Buf *b, const Obj *o, int id, int rid)
     } else
         buf_f(b, "<p:cNvSpPr%s/><p:nvPr/></p:nvSpPr><p:spPr>", o->type == OB_TEXT ? " txBox=\"1\"" : "");
     put_xfrm(b, o);
-    buf_f(b, "<a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>", geoms[o->type]);
+    if (o->geom && o->geom <= nkept && o->geom_for == o->type)
+        buf_s(b, kept_xml[o->geom - 1]);
+    else
+        buf_f(b, "<a:prstGeom prst=\"%s\"><a:avLst/></a:prstGeom>", geoms[o->type]);
     put_fill(b, o->fill);
     if (o->clear && o->fill == o->clearfill && o->fill != COLOR_NONE && b->n > 14 && !b->bad) {
         /* the colour element is reopened to take how see-through it is */

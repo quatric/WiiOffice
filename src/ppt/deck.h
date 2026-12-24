@@ -70,6 +70,8 @@ typedef struct {
     u16 xid;                  /* its id in the file that was loaded */
     u8 marked;                /* one of several selected together (editor only) */
     u16 grp;                  /* objects of a slide with the same number are grouped; 0 is on its own */
+    u16 geom, body;           /* 1 + the outline and text box settings the file gave it; see pptx.c */
+    u8 geom_for;              /* the type it was when it was read: reshaped since, the outline no longer fits */
     SPara *p;
     int np, pcap;
     u8 *img;
