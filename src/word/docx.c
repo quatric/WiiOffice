@@ -1200,7 +1200,19 @@ int docx_choices(int field, char (*out)[64], int max)
 {
     if (field < 1 || field > nfields || fields[field - 1][0] != 2) return 0;
     int k = atoi(fields[field - 1] + 1), n = 0;
-    if (k < 0 || k >= nsdts || (!strstr(sdts[k], "<w:dropDownList") && !strstr(sdts[k], "<w:comboBox"))) return 0;
+    if (k < 0 || k >= nsdts) return 0;
+    if (strstr(sdts[k], "<w:date ") || strstr(sdts[k], "<w:date>")) { /* a date box: today, written three ways */
+        static const char *const month[12] = {"January", "February", "March",     "April",   "May",      "June",
+                                              "July",    "August",   "September", "October", "November", "December"};
+        time_t now = time(NULL);
+        const struct tm *t = localtime(&now);
+        if (!t || max < 3) return 0;
+        snprintf(out[0], 64, "%d %s %d", t->tm_mday, month[t->tm_mon % 12], t->tm_year + 1900);
+        snprintf(out[1], 64, "%02d/%02d/%d", t->tm_mday, t->tm_mon + 1, t->tm_year + 1900);
+        snprintf(out[2], 64, "%02d/%02d/%d", t->tm_mon + 1, t->tm_mday, t->tm_year + 1900);
+        return 3;
+    }
+    if (!strstr(sdts[k], "<w:dropDownList") && !strstr(sdts[k], "<w:comboBox")) return 0;
     for (const char *at = sdts[k]; n < max && (at = strstr(at, "<w:listItem ")) != NULL; at++) {
         const char *end = strchr(at, '>'), *v = strstr(at, "w:displayText=\"");
         if (!end) break;
@@ -1225,6 +1237,26 @@ int docx_choices(int field, char (*out)[64], int max)
         if (len) n++;
     }
     return n;
+}
+
+int docx_dated(int field)
+{
+    if (field < 1 || field > nfields || fields[field - 1][0] != 2) return 0;
+    int k = atoi(fields[field - 1] + 1);
+    if (k < 0 || k >= nsdts) return 0;
+    const char *at = strstr(sdts[k], "<w:date ");
+    if (!at) at = strstr(sdts[k], "<w:date>");
+    const char *end = at ? strchr(at, '>') : NULL;
+    time_t now = time(NULL);
+    const struct tm *t = localtime(&now);
+    if (!end || !t) return 0;
+    const char *old = strstr(at, " w:fullDate=\""), *after = at + strlen("<w:date");
+    if (old && old < end) after = strchr(old + strlen(" w:fullDate=\""), '"'), after = after ? after + 1 : end;
+    char x[4600];
+    if (snprintf(x, sizeof x, "%.*s<w:date w:fullDate=\"%04d-%02d-%02dT00:00:00Z\"%s", (int)(at - sdts[k]), sdts[k],
+                 t->tm_year + 1900, t->tm_mon + 1, t->tm_mday, after) >= (int)sizeof x)
+        return 0;
+    return sdt_keep(x);
 }
 
 int docx_new_box(void)

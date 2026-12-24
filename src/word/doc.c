@@ -1901,6 +1901,8 @@ void ed_choose(const char *text)
     int from, to;
     if (!list_at(&from, &to, spare, 32)) return;
     Fmt f = fmt_of(D.p[caret.p].f[from]), was = curfmt;
+    int dated = docx_dated(f.rtl >> 2); /* a date box says which day it now holds */
+    if (dated) f.rtl = (u16)((f.rtl & 3) | dated << 2);
     anchor = (Pos){caret.p, from};
     caret = (Pos){caret.p, to};
     curfmt = f;
