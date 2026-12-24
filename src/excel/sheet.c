@@ -509,9 +509,15 @@ static int date_part(const char *code, char out[64])
             out[n++] = *p++;
         else if (!quoted && *p == '[') {
             const char *e = strchr(p, ']');
-            if (!e || !(p[1] == '$' && p[2] == '-')) return 0; /* a currency sign or an elapsed time */
-            p = e;
-            continue;
+            if (!e) return 0;
+            if (p[1] == '$' && p[2] == '-') { /* a language */
+                p = e;
+                continue;
+            }
+            if (e == p + 1 || !strchr("hmsHMS", p[1]) || (int)strspn(p + 1, "hmsHMS") != e - p - 1)
+                return 0;           /* a currency sign or a colour */
+            while (p < e && n < 62) /* elapsed hours, minutes or seconds */
+                out[n++] = *p++;
         } else if (!quoted && strchr("#0?@_*%", *p))
             return 0;
         out[n++] = *p;
@@ -2804,6 +2810,16 @@ static void date_text(double serial, const char *f, char *out, int size)
         int c = tolower((unsigned char)*f), len = 1;
         while (tolower((unsigned char)f[len]) == c)
             len++;
+        if (*f == '[' && f[1] && strchr("hmsHMS", f[1])) { /* all of them, past a day or an hour */
+            int u = tolower((unsigned char)f[1]), digits = (int)strcspn(f + 1, "]");
+            double total = floor(serial * 86400 + 0.5);
+            total = floor(total / (u == 'h' ? 3600 : u == 'm' ? 60 : 1));
+            n += snprintf(out + n, size - n, "%0*.0f", digits, total);
+            if (n > size - 1) n = size - 1;
+            if (u == 'h') after_hour = 1;
+            f += 1 + digits + (f[1 + digits] == ']');
+            continue;
+        }
         if (!strncasecmp(f, "AM/PM", 5))
             word = h < 12 ? "AM" : "PM", len = 5;
         else if (!strncasecmp(f, "A/P", 3))
