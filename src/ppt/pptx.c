@@ -174,6 +174,9 @@ typedef struct {
     float gx, gy, gw, gh, gcx, gcy, gcw, gch;
     float ox, oy, ow, oh;
     Buf runs, words; /* the paragraph's runs as they came, and the words in them */
+    Buf frame;       /* the spacing and bullet elements of its pPr, as they came */
+    int framing;     /* how deep in one of those we are */
+    int margin, hang, level, have_margin;
     int in_run, bad_run, hide, run_t, styled;
 } P;
 
@@ -301,8 +304,20 @@ static u32 para_look(const SPara *s)
     return mix(h, &s->color, sizeof s->color);
 }
 
+/* What a paragraph's pPr says beyond what is edited here: its margins and its spacing and bullet elements. They are
+ * given back while it still has the kind of bullet it was read with */
+#define MAXFRAME 300
+static struct {
+    u8 bullet;
+    int margin, hang;
+    char *xml;
+} pfmts[MAXFRAME];
+static int npfmt;
+
 static void rich_clear(void)
 {
+    while (npfmt)
+        free(pfmts[--npfmt].xml);
     while (nrich) {
         --nrich;
         free(rich[nrich].plain);
@@ -338,6 +353,46 @@ static void run_start(P *p, const char *el, const char **a)
         buf_s(&p->runs, "\"");
     }
     buf_s(&p->runs, ">");
+}
+
+/* collects the parts of pPr that are kept */
+static void frame_start(P *p, const char *el, const char **a)
+{
+    static const char *const kept[10] = {"a:spcBef",  "a:spcAft", "a:buClr",  "a:buClrTx",   "a:buSzPct",
+                                         "a:buSzPts", "a:buFont", "a:buChar", "a:buAutoNum", "a:buNone"};
+    if (!p->framing) {
+        int i = 0;
+        while (i < 10 && strcmp(el, kept[i]))
+            i++;
+        if (i == 10) return;
+    }
+    p->framing++;
+    buf_f(&p->frame, "<%.40s", el);
+    for (int k = 0; a[k]; k += 2) {
+        if (strchr(a[k], ':')) continue;
+        buf_f(&p->frame, " %.40s=\"", a[k]);
+        buf_esc(&p->frame, a[k + 1], strlen(a[k + 1]));
+        buf_s(&p->frame, "\"");
+    }
+    buf_s(&p->frame, ">");
+}
+
+static void frame_keep(P *p, SPara *s)
+{
+    if (!s || (!p->have_margin && !p->frame.n) || p->frame.n > 1500) return;
+    const char *xml = p->frame.n ? (const char *)p->frame.b : "";
+    int i = 0;
+    while (i < npfmt && !(pfmts[i].bullet == s->bullet && pfmts[i].margin == p->margin && pfmts[i].hang == p->hang &&
+                          !strcmp(pfmts[i].xml, xml)))
+        i++;
+    if (i == npfmt) {
+        if (npfmt >= MAXFRAME || !(pfmts[i].xml = strdup(xml))) return;
+        pfmts[i].bullet = s->bullet;
+        pfmts[i].margin = p->margin;
+        pfmts[i].hang = p->hang;
+        npfmt++;
+    }
+    s->frame = i + 1;
 }
 
 static void run_end(P *p, const char *el)
@@ -547,6 +602,7 @@ static void sl_start(void *ud, const char *el0, const char **a)
         return;
     }
     if (p->in_p && !p->math_depth) run_start(p, el0, a);
+    if (p->in_pPr && !p->math_depth) frame_start(p, el0, a);
     if (!strcmp(el, "Choice")) {
         p->alt_objs = p->sl ? p->sl->n : 0;
         p->alt_math = 0;
@@ -756,6 +812,11 @@ static void sl_start(void *ud, const char *el0, const char **a)
         }
     } else if (!strcmp(el, "p") && p->in_tx) {
         p->runs.n = p->words.n = 0;
+        p->frame.n = 0;
+        if (p->frame.b) p->frame.b[0] = 0;
+        p->framing = p->have_margin = 0;
+        p->margin = -1;
+        p->hang = 0;
         if (p->runs.b) p->runs.b[0] = 0;
         if (p->words.b) p->words.b[0] = 0;
         p->in_run = p->bad_run = p->hide = p->run_t = p->styled = 0;
@@ -777,6 +838,12 @@ static void sl_start(void *ud, const char *el0, const char **a)
                        : !strcmp(v, "r")                          ? AL_R
                        : !strcmp(v, "just") || !strcmp(v, "dist") ? AL_J
                                                                   : AL_L;
+        const char *lvl = attr(a, "lvl"), *mar = attr(a, "marL"), *ind = attr(a, "indent");
+        int deep = lvl ? atoi(lvl) : 0;
+        if (s) s->level = deep >= 0 && deep <= 8 ? deep : 0;
+        p->have_margin = mar || ind;
+        p->margin = mar ? atoi(mar) : -1;
+        p->hang = ind ? atoi(ind) : 0;
         p->in_pPr = 1;
     } else if (!strcmp(el, "lnSpc") && p->in_pPr) {
         p->in_lnSpc = 1;
@@ -876,6 +943,10 @@ static void sl_end(void *ud, const char *el0)
         if (strcmp(el0, "m:t")) return;
     }
     if (p->in_p && !p->math_depth) run_end(p, el0);
+    if (p->framing && !p->math_depth) {
+        p->framing--;
+        buf_f(&p->frame, "</%.40s>", el0);
+    }
     if (!strcmp(el, "bg"))
         p->in_bg = 0;
     else if (!strcmp(el, "solidFill"))
@@ -901,6 +972,7 @@ static void sl_end(void *ud, const char *el0)
         p->in_r = 0;
     else if (!strcmp(el, "p") && p->in_p) {
         run_keep(p, cur_para(p));
+        frame_keep(p, cur_para(p));
         p->in_p = 0;
     } else if (!strcmp(el, "grpSp")) {
         if (p->ngrp) p->ngrp--;
@@ -1607,20 +1679,27 @@ static void put_para(Buf *b, const SPara *p)
           : p->align == AL_R ? "r"
           : p->align == AL_J ? "just"
                              : "l");
+    if (p->level) buf_f(b, " lvl=\"%d\"", p->level);
     char gap[72] = "";
     if (p->spread) snprintf(gap, sizeof gap, "<a:lnSpc><a:spcPct val=\"%d\"/></a:lnSpc>", p->spread * 10000);
-    if (p->bullet == 2)
+    int f = p->frame && p->frame <= npfmt && pfmts[p->frame - 1].bullet == p->bullet ? p->frame - 1 : -1;
+    if (f >= 0) { /* as the file had it */
+        if (pfmts[f].margin >= 0) buf_f(b, " marL=\"%d\" indent=\"%d\"", pfmts[f].margin, pfmts[f].hang);
+        buf_s(b, ">");
+        buf_s(b, gap);
+        buf_s(b, pfmts[f].xml);
+        if (!p->bullet && !strstr(pfmts[f].xml, "<a:buNone")) buf_s(b, "<a:buNone/>");
+        buf_s(b, "</a:pPr>");
+    } else if (p->bullet == 2)
         buf_f(b,
-              " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum "
+              " marL=\"%d\" indent=\"-342900\">%s<a:buFont typeface=\"+mj-lt\"/><a:buAutoNum "
               "type=\"arabicPeriod\"/></a:pPr>",
-              gap);
+              342900 + p->level * 457200, gap);
     else if (p->bullet)
-        buf_f(
-            b,
-            " marL=\"342900\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",
-            gap);
+        buf_f(b, " marL=\"%d\" indent=\"-342900\">%s<a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/></a:pPr>",
+              342900 + p->level * 457200, gap);
     else
-        buf_f(b, " marL=\"0\" indent=\"0\">%s<a:buNone/></a:pPr>", gap);
+        buf_f(b, " marL=\"%d\" indent=\"0\">%s<a:buNone/></a:pPr>", p->level * 457200, gap);
     const char *s = p->s;
     int len = strlen(s);
     int kept = rich_of(p);

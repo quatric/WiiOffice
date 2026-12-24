@@ -281,22 +281,46 @@ SPara *obj_add_para(Obj *o, const char *text)
 
 void obj_set_text(Obj *o, const char *text)
 {
-    SPara base;
-    if (o->np)
-        base = o->p[0];
+    SPara base, *old = o->p;
+    int nold = o->np;
+    if (nold)
+        base = old[0];
     else
         fmt_default_para(&base, o->ph);
-    for (int i = 0; i < o->np; i++)
-        free(o->p[i].s);
-    o->np = 0;
+    /* each line keeps the settings of the line it was: lines are matched from both ends, so that adding or removing
+     * one does not shift every list level below it */
+    int lines = 1, head = 0, tail = 0;
+    for (const char *c = text; *c; c++)
+        lines += *c == '\n';
     const char *a = text;
-    for (;;) {
+    while (head < nold && head < lines) {
         const char *nl = strchr(a, '\n');
-        int n = nl ? nl - a : (int)strlen(a);
+        int n = nl ? (int)(nl - a) : (int)strlen(a);
+        if ((int)strlen(old[head].s) != n || memcmp(old[head].s, a, n)) break;
+        head++;
+        a = nl ? nl + 1 : a + n;
+    }
+    const char *end = text + strlen(text);
+    while (tail < nold - head && tail < lines - head) {
+        const char *from = end;
+        while (from > text && from[-1] != '\n')
+            from--;
+        const SPara *o1 = &old[nold - 1 - tail];
+        if ((int)strlen(o1->s) != (int)(end - from) || memcmp(o1->s, from, end - from)) break;
+        tail++;
+        end = from > text ? from - 1 : from;
+    }
+    o->p = NULL;
+    o->np = o->pcap = 0;
+    a = text;
+    for (int i = 0;; i++) {
+        const char *nl = strchr(a, '\n');
+        int n = nl ? (int)(nl - a) : (int)strlen(a);
         SPara *p = obj_add_para(o, "");
         if (!p) break;
         free(p->s);
-        SPara keep = base;
+        int was = i < head ? i : i >= lines - tail ? nold - (lines - i) : i < nold - tail ? i : nold - tail - 1;
+        SPara keep = was >= 0 && was < nold ? old[was] : base;
         keep.s = NULL;
         *p = keep;
         p->s = strndup(a, n);
@@ -307,6 +331,9 @@ void obj_set_text(Obj *o, const char *text)
         if (!nl) break;
         a = nl + 1;
     }
+    for (int i = 0; i < nold; i++)
+        free(old[i].s);
+    free(old);
     deck_modified = 1;
 }
 
@@ -808,7 +835,7 @@ static void layout_at(const Obj *o, float scale, TLayout *L)
         const SPara *p = &o->p[pi];
         float pt = p->size2 / 2.0f * scale;
         int face = pface(p);
-        float ind = p->bullet ? BULLET_IND * scale : 0, wmax = avail - ind;
+        float ind = (p->bullet ? BULLET_IND * scale : 0) + p->level * 36.0f * scale, wmax = avail - ind;
         if (wmax < 10) wmax = 10;
         float asc = gfx_ascent_em(face) * pt, desc = gfx_descent_em(face) * pt;
         float lh = (asc + desc) * 1.08f * (p->spread ? p->spread / 10.f : 1);
@@ -1308,8 +1335,9 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             float at = x + (l->x - BULLET_IND * L.scale * 0.8f) * k;
             if (p->bullet == 2) { /* numbered: one more than the run of numbered lines above */
                 int no = 1;
-                for (int q = l->para - 1; q >= 0 && o->p[q].bullet == 2; q--)
-                    no++;
+                for (int q = l->para - 1;
+                     q >= 0 && (o->p[q].level > p->level || (o->p[q].level == p->level && o->p[q].bullet == 2)); q--)
+                    no += o->p[q].level == p->level; /* deeper lines do not take a number from this list */
                 char num[8];
                 snprintf(num, sizeof num, "%d.", no);
                 float wide = 0;

@@ -41,7 +41,9 @@ typedef struct {
     u16 face;  /* 1 + the typeface the file named, where font is only the nearest of ours */
     u16 size2;
     u32 color;
-} SPara; /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
+    u8 level;  /* how deep in the list, 0 to 8 */
+    u16 frame; /* 1 + the list and spacing settings the file gave it; see pptx.c */
+} SPara;       /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
 
 typedef struct {
     int type, ph;
