@@ -1871,6 +1871,43 @@ static int box_beside(int *field, unsigned *mark)
     return -1;
 }
 
+/* the run of the line that the drop-down list beside the caret covers; 0 when there is none */
+static int list_at(int *from, int *to, char (*out)[64], int max)
+{
+    const Para *p = &D.p[caret.p];
+    for (int i = caret.i; i >= caret.i - 1; i--) {
+        if (i < 0 || i >= p->len) continue;
+        int field = fmt_of(p->f[i]).rtl >> 2, n = field ? docx_choices(field, out, max) : 0;
+        if (!n) continue;
+        int a = i, b = i + 1;
+        while (a > 0 && fmt_of(p->f[a - 1]).rtl >> 2 == field)
+            a--;
+        while (b < p->len && fmt_of(p->f[b]).rtl >> 2 == field)
+            b++;
+        if (from) *from = a, *to = b;
+        return n;
+    }
+    return 0;
+}
+
+int ed_choices(char (*out)[64], int max)
+{
+    return list_at(NULL, NULL, out, max);
+}
+
+void ed_choose(const char *text)
+{
+    static char spare[32][64];
+    int from, to;
+    if (!list_at(&from, &to, spare, 32)) return;
+    Fmt f = fmt_of(D.p[caret.p].f[from]), was = curfmt;
+    anchor = (Pos){caret.p, from};
+    caret = (Pos){caret.p, to};
+    curfmt = f;
+    ed_insert_utf8(text);
+    curfmt = was;
+}
+
 void ed_box_new(void)
 {
     int field = docx_new_box();

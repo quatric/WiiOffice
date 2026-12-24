@@ -95,6 +95,7 @@ enum {
     CMD_SYMBOLMENU,
     CMD_SYMBOL,
     CMD_CHECKBOX,
+    CMD_CHOOSE,
     CMD_SPACING,
     CMD_FLAG,
     CMD_CASE,
@@ -1470,6 +1471,14 @@ static void do_cmd(int cmd, int arg)
         for (int i = 0; i < NSYMBOLS; i++)
             popup_add(symbol_name[i], CMD_SYMBOL, symbol_cp[i], 0xFFFFFFFF, 0);
         break;
+    case CMD_CHOOSE: {
+        static char words[32][64];
+        if (arg >= 0 && arg < ed_choices(words, 32)) {
+            ck(0);
+            ed_choose(words[arg]);
+        }
+        break;
+    }
     case CMD_CHECKBOX:
         ck(0);
         ed_box_new();
@@ -2900,6 +2909,23 @@ static void status_draw(void)
             if (*c == '\n') *c = ' ';
     }
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
+    static char choices[32][64];
+    int nchoice = ed_has_sel() ? 0 : ed_choices(choices, 32);
+    if (nchoice) { /* a drop-down list: its choices are offered from here */
+        const char *say = "Choose...";
+        float at = 8 + gfx_text_w(0, 11, t) + 16;
+        gfx_text(0, 11, say, at, y + 14, C_WHITE);
+        if (ui_click && my >= y && mx >= at && mx < at + gfx_text_w(0, 11, say)) {
+            ui_click = 0;
+            click_raw = 0;
+            popup_close();
+            for (int i = 0; i < nchoice; i++)
+                popup_add(choices[i], CMD_CHOOSE, i, 0xFFFFFFFF, 0);
+            px_ = at;
+            py_ = TITLE_H + TAB_H + 2;
+        }
+    }
+
     if (ed_box_at_caret() && !ed_has_sel()) { /* a tick box: clicked here, it is turned */
         const char *say = "Tick / untick box";
         float at = 8 + gfx_text_w(0, 11, t) + 16;

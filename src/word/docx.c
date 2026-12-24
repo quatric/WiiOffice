@@ -1196,6 +1196,37 @@ int docx_set_running(int end_para, int footer, const char *text)
     return ok;
 }
 
+int docx_choices(int field, char (*out)[64], int max)
+{
+    if (field < 1 || field > nfields || fields[field - 1][0] != 2) return 0;
+    int k = atoi(fields[field - 1] + 1), n = 0;
+    if (k < 0 || k >= nsdts || (!strstr(sdts[k], "<w:dropDownList") && !strstr(sdts[k], "<w:comboBox"))) return 0;
+    for (const char *at = sdts[k]; n < max && (at = strstr(at, "<w:listItem ")) != NULL; at++) {
+        const char *end = strchr(at, '>'), *v = strstr(at, "w:displayText=\"");
+        if (!end) break;
+        if (!v || v > end) v = strstr(at, "w:value=\""); /* shown by its value when it has no other words */
+        if (!v || v > end) continue;
+        v = strchr(v, '"') + 1;
+        static const struct {
+            const char *code;
+            char c;
+        } ent[5] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
+        int len = 0;
+        while (*v && *v != '"' && len < 63) {
+            int e = 0;
+            while (e < 5 && strncmp(v, ent[e].code, strlen(ent[e].code)))
+                e++;
+            out[n][len++] = e < 5 ? ent[e].c : *v;
+            v += e < 5 ? strlen(ent[e].code) : 1;
+        }
+        while (len && ((u8)out[n][len - 1] & 0xC0) == 0x80 && *v && *v != '"') /* not half a character */
+            len--;
+        out[n][len] = 0;
+        if (len) n++;
+    }
+    return n;
+}
+
 int docx_new_box(void)
 {
     static unsigned made;

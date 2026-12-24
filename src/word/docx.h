@@ -18,6 +18,8 @@ int docx_section_of(int para);
 int docx_set_running(int end_para, int footer, const char *text);
 /* and the words it has at present */
 const char *docx_section_running(int end_para, int footer);
+/* what a drop-down list within a line offers; 0 when the field is not one */
+int docx_choices(int field, char (*out)[64], int max);
 int docx_new_box(void);            /* the field number of a new, unticked tick box; 0 when there is no room */
 int docx_field(const char *instr); /* a number for a field the text can come out of, or 0 */
 int md_save(const char *path);     /* Markdown, to hand on: the document is not counted as saved by it */
