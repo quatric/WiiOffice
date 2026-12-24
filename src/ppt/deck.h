@@ -158,6 +158,7 @@ typedef struct {
     u16 start, len; /* bytes of the text */
     u8 flags;       /* F_B, F_I, F_U, F_S */
     u32 color;      /* as SPara.color */
+    u32 mark;       /* the colour highlighted behind it, as SPara.color; COLOR_NONE for none */
 } SRun;
 /* the stretches of a paragraph that still is what the file formatted; NULL and 0 otherwise */
 const SRun *deck_runs(const SPara *p, int *n);

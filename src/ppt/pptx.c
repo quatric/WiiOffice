@@ -610,6 +610,7 @@ static int read_runs(const char *xml, int len, u32 color, SRun *out, int max)
         SRun *r = &out[n];
         r->flags = 0;
         r->color = color;
+        r->mark = COLOR_NONE;
         const char *pr = strstr(p, "<a:rPr"), *stop = pr ? strstr(pr, "</a:rPr>") : NULL;
         if (pr && stop && stop < end) {
             const char *open = strchr(pr, '>');
@@ -624,6 +625,15 @@ static int read_runs(const char *xml, int len, u32 color, SRun *out, int max)
                 fill = after ? strstr(after, "<a:solidFill>") : NULL;
             }
             if (fill && fill < stop) r->color = run_colour(fill, r->color);
+            const char *hl = strstr(open, "<a:highlight>"), *done = hl ? strstr(hl, "</a:highlight>") : NULL;
+            if (done && done < stop) { /* read as a filling would be, which is how the colour inside is written */
+                char as[200];
+                int inner = (int)(done - hl) - 13;
+                if (inner > 0 && inner < 150) {
+                    snprintf(as, sizeof as, "<a:solidFill>%.*s</a:solidFill>", inner, hl + 13);
+                    r->mark = run_colour(as, COLOR_NONE);
+                }
+            }
         }
         int took = 0;
         for (const char *q = t + 5; q < close; took++) {
