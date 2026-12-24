@@ -2479,6 +2479,10 @@ static void row_borders(const Para *p, float pl)
     float top = sy(p->ln[0].absy - p->ln[0].yoff), high = p->rowh * zoom;
     float left = pl + (PG.ml + p->ln[0].cx0) * zoom, cw = col_width() / p->tbl * zoom;
     const Para *next = p + 1 < D.p + D.n && p[1].tbl == p->tbl ? p + 1 : NULL;
+    for (int k = 0; k < p->tbl; k++) {
+        u32 rgb = cell_joined(p, k, 0) ? 0 : cell_fill(p, k);
+        if (rgb) gfx_rect(left + cw * k, top, cw * cell_across(p, k), high, ((rgb & 0xFFFFFF) << 8) | 255);
+    }
     for (int k = 0; k < p->tbl; k++) { /* no line between cells that are one */
         if (!cell_joined(p, k, 1)) gfx_rect(left + cw * k, top, cw, 2, RGB(110, 110, 110));
         if (!next || !cell_joined(next, k, 1)) gfx_rect(left + cw * k, top + high, cw, 2, RGB(110, 110, 110));

@@ -213,6 +213,10 @@ static void row_borders(PdfOut *o, const Para *p, int k)
     float left = PG.ml + p->ln[0].cx0, cw = col_width() / p->tbl;
     const Para *next = p + 1 < D.p + D.n && p[1].tbl == p->tbl ? p + 1 : NULL;
     for (int i = 0; i < p->tbl; i++) {
+        u32 rgb = cell_joined(p, i, 0) ? 0 : cell_fill(p, i);
+        if (rgb) pdfw_box(o, left + cw * i, top, cw * cell_across(p, i), p->rowh, rgb & 0xFFFFFF);
+    }
+    for (int i = 0; i < p->tbl; i++) {
         if (!cell_joined(p, i, 1)) pdfw_box(o, left + cw * i, top, cw, 0.8f, 0x6E6E6E);
         if (!next || !cell_joined(next, i, 1)) pdfw_box(o, left + cw * i, top + p->rowh, cw, 0.8f, 0x6E6E6E);
     }

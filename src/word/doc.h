@@ -69,6 +69,7 @@ typedef struct {
     u8 tabs;     /* 1 + its own tab stops in doc_tabs, or 0 */
 
     u8 tbl;            /* a table row of this many cells, separated by tabs */
+    u8 fill[32];       /* each cell's own shading, as fill_add numbered it; 0 is none */
     u32 joinl, joinup; /* cells merged with the one to their left, or above: bit per column; honoured while empty */
     float rowh;        /* its height, set by layout */
     u8 heads;          /* on a table's first row: it is shown again at the top of each page the table runs onto */
@@ -284,14 +285,16 @@ int ed_split_cell(void);      /* 0 when the caret's cell is not a merged one */
  * guillemets) replaced by that row's value. Returns how many copies, or a MERGE_* reason for none. */
 enum { MERGE_NO_ROWS = -1, MERGE_NO_FIELDS = -2, MERGE_FEET = -3, MERGE_TOO_BIG = -4 };
 int ed_mail_merge(const char *csv);
-float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
-float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
-int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */
-int ed_first_line(int on);      /* 0 when the caret is not at the start of a paragraph that can take it */
-void ed_shade(u32 rgb);         /* the selected paragraphs' background; 0 removes it */
-void ed_toggle_line(void);      /* a line under the caret's paragraph */
-void ed_toggle_box(void);       /* a box round the selected paragraphs, or off again */
-void ed_move_para(int by);      /* the caret's paragraph up or down */
+u8 fill_add(u32 rgb);                  /* the number for a cell colour; 0 when there is no room */
+u32 cell_fill(const Para *p, int col); /* 0xRRGGBB with the top byte set, or 0 */
+float drop_size(const Para *p);        /* the size in points of its tall first letter, or 0 when it has none */
+float drop_fall(const Para *p);        /* how far below the first baseline that letter stands */
+int ed_drop_cap(void);                 /* 1 on, 0 off, -1 when this paragraph can't have one */
+int ed_first_line(int on);             /* 0 when the caret is not at the start of a paragraph that can take it */
+void ed_shade(u32 rgb);                /* the selected paragraphs' background; 0 removes it */
+void ed_toggle_line(void);             /* a line under the caret's paragraph */
+void ed_toggle_box(void);              /* a box round the selected paragraphs, or off again */
+void ed_move_para(int by);             /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */
 float para_indent(const Para *p);

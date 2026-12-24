@@ -311,6 +311,8 @@ typedef struct {
     int dropped;       /* the paragraph just read was a drop cap: the next one continues it */
     int head_row;      /* this table row asked to be repeated */
     int span, vmerged; /* of the cell being read */
+    int in_tcpr;
+    u32 cellrgb;
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
     Fmt base, rf;
@@ -631,6 +633,12 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         if (s->in_body) math_part(s, el, 1);
         return;
     }
+    if (!strcmp(el, "w:tcPr")) s->in_tcpr = 1;
+    if (!strcmp(el, "w:shd") && s->in_tcpr && !s->in_ppr) {
+        const char *f = attr(a, "w:fill");
+        if (f && strlen(f) == 6 && strcmp(f, "auto")) s->cellrgb = (u32)strtoul(f, NULL, 16) | 0x1000000;
+        return;
+    }
     if (!strcmp(el, "w:shd") && s->in_ppr && !s->in_rpr) {
         const char *f = attr(a, "w:fill");
         if (f && strlen(f) == 6 && strcmp(f, "auto")) s->shade = (u32)strtoul(f, NULL, 16) | 0x1000000;
@@ -707,6 +715,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         s->cell_pars = 0;
         s->span = 1;
         s->vmerged = 0;
+        s->cellrgb = 0;
         if (s->cell_idx > 0) {
             curfmt = s->base;
             ed_insert_cp('\t');
@@ -744,6 +753,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         }
         if (s->in_tbl && s->row_new) {
             D.p[caret.p].joinl = D.p[caret.p].joinup = 0;
+            memset(D.p[caret.p].fill, 0, sizeof D.p[caret.p].fill);
             s->row_new = 0;
             s->cell_pars = 1;
         }
@@ -1025,7 +1035,9 @@ static void XMLCALL on_end(void *ud, const char *el)
         if (s->in_tbl) s->in_tbl--;
         return;
     }
+    if (!strcmp(el, "w:tcPr")) s->in_tcpr = 0;
     if (!strcmp(el, "w:tc")) {
+        if (s->in_tbl == 1 && s->cellrgb && s->cell_idx < 32) D.p[caret.p].fill[s->cell_idx] = fill_add(s->cellrgb);
         int span = s->span < 1 ? 1 : s->span > 63 ? 63 : s->span;
         for (int k = 0; s->in_tbl == 1 && k < span; k++, s->cell_idx++) {
             if (k) ed_insert_cp('\t'); /* the columns a merged cell covers stay, empty */
@@ -1723,6 +1735,11 @@ static int write_table(Buf *b, int first)
                 buf_s(b, "<w:vMerge/>");
             else if (i + 1 < D.n && D.p[i + 1].tbl == cols && cell_joined(&D.p[i + 1], k, 1))
                 buf_s(b, "<w:vMerge w:val=\"restart\"/>");
+            if (cell_fill(p, k)) {
+                snprintf(t, sizeof t, "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"%06X\"/>",
+                         cell_fill(p, k) & 0xFFFFFF);
+                buf_s(b, t);
+            }
             buf_s(b, "</w:tcPr>");
             write_para(b, p, at < p->len ? at : p->len, end);
             buf_s(b, "</w:tc>");

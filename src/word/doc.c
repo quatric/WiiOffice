@@ -370,6 +370,24 @@ static float adv_at(const Para *p, int i, float xcur)
     return gfx_adv_em(fmt_face(f), shown_char(c, f)) * char_pt(c, f);
 }
 
+static u32 fills[255];
+static int nfills;
+
+u8 fill_add(u32 rgb)
+{
+    rgb = (rgb & 0xFFFFFF) | 0x1000000;
+    for (int i = 0; i < nfills; i++)
+        if (fills[i] == rgb) return i + 1;
+    if (nfills >= 255) return 0;
+    fills[nfills++] = rgb;
+    return nfills;
+}
+
+u32 cell_fill(const Para *p, int col)
+{
+    return p->tbl && col >= 0 && col < 32 && p->fill[col] ? fills[p->fill[col] - 1] : 0;
+}
+
 int cell_joined(const Para *p, int col, int up)
 {
     if (!p->tbl || col < 0 || col >= p->tbl || col >= 32 || !(((up ? p->joinup : p->joinl) >> col) & 1)) return 0;
@@ -1866,8 +1884,20 @@ void ed_shade(u32 rgb)
 {
     Pos a = caret, b = anchor;
     int from = a.p < b.p ? a.p : b.p, to = a.p < b.p ? b.p : a.p;
-    for (int i = from; i <= to && i < D.n; i++)
-        if (!D.p[i].tbl) D.p[i].shade = rgb ? rgb | 0x1000000 : 0;
+    Para *here = &D.p[caret.p];
+    if (here->tbl && from == to) { /* one row: the cells the selection runs over */
+        int lo = 0, hi = 0, first = a.i < b.i ? a.i : b.i, last = a.i < b.i ? b.i : a.i;
+        for (int k = 0; k < last && k < here->len; k++)
+            if (here->t[k] == '\t') hi++, lo += k < first;
+        for (int col = lo; col <= hi && col < here->tbl && col < 32; col++)
+            here->fill[col] = rgb ? fill_add(rgb) : 0;
+    } else
+        for (int i = from; i <= to && i < D.n; i++)
+            if (D.p[i].tbl)
+                for (int col = 0; col < D.p[i].tbl && col < 32; col++)
+                    D.p[i].fill[col] = rgb ? fill_add(rgb) : 0;
+            else
+                D.p[i].shade = rgb ? rgb | 0x1000000 : 0;
     doc_modified = 1;
 }
 
@@ -2435,6 +2465,11 @@ void ed_table_col(int add)
             p->len++;
             p->tbl = cols + 1;
             p->joinl = p->joinup = 0; /* the columns moved */
+            int new_col = add == 2 ? k : k + 1;
+            if (new_col < 32) {
+                memmove(p->fill + new_col + 1, p->fill + new_col, 31 - new_col);
+                p->fill[new_col] = 0;
+            }
             if (r == caret.p) at = add == 2 ? e : e + 1;
         } else {
             /* the last column takes the wall before it, any other the one after */
@@ -2445,6 +2480,10 @@ void ed_table_col(int add)
             p->len -= to - from;
             p->tbl = cols - 1;
             p->joinl = p->joinup = 0;
+            if (k < 32) {
+                memmove(p->fill + k, p->fill + k + 1, 31 - k);
+                p->fill[31] = 0;
+            }
             if (r == caret.p) at = from;
         }
         p->dirty = 1;
