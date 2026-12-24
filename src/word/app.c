@@ -2696,11 +2696,12 @@ static void doc_draw(void)
         if (PG.header[0] && !bare) running_text(PG.header, pl, top + 34 * zoom);
         if (PG.footer[0] && !bare) running_text(PG.footer, pl, top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom);
         if (PG.pagenum && !bare) {
-            char num[32];
+            char num[48], at[16];
+            page_label(k, at, sizeof at);
             if (PG.pagenum == 2)
-                snprintf(num, sizeof num, "Page %d of %d", k + 1, doc_pages);
+                snprintf(num, sizeof num, "Page %s of %d", at, doc_pages);
             else
-                snprintf(num, sizeof num, "%d", k + 1);
+                snprintf(num, sizeof num, "%s", at);
             gfx_text(0, (int)(11 * zoom + 0.5f), num,
                      pl + PG.w * zoom / 2 - gfx_text_w(0, (int)(11 * zoom + 0.5f), num) / 2, top + (PG.h - 30) * zoom,
                      RGB(89, 89, 89));

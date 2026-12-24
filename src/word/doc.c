@@ -680,6 +680,23 @@ static void para_break(Para *p)
     p->dirty = 0;
 }
 
+void foot_label(int n, int end, char *out, int size);
+
+void page_label(int k, char *out, int size)
+{
+    int n = k + (PG.numfrom ? PG.numfrom - 1 : 1);
+    if ((PG.numfmt == 1 || PG.numfmt == 2) && n > 0 && n < 400) {
+        foot_label(n, 1, out, size);
+        for (char *c = out; PG.numfmt == 2 && *c; c++)
+            *c -= 'a' - 'A';
+    } else if (PG.numfmt >= 3 && n > 0 && n <= 26 * 8 && size > 9) { /* z, then aa, bb */
+        int len = (n - 1) / 26 + 1;
+        memset(out, (PG.numfmt == 4 ? 'A' : 'a') + (n - 1) % 26, len);
+        out[len] = 0;
+    } else
+        snprintf(out, size, "%d", n);
+}
+
 void foot_label(int n, int end, char *out, int size)
 {
     if (!end) {

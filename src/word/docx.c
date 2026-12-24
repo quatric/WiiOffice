@@ -1557,6 +1557,19 @@ int docx_load(const char *path)
             PG.border = strstr(sect, "<w:pgBorders") != NULL;
             PG.linenums = strstr(sect, "<w:lnNumType") != NULL;
             PG.titlepg = strstr(sect, "<w:titlePg") != NULL;
+            PG.numfmt = PG.numfrom = 0;
+            char *nt = strstr(sect, "<w:pgNumType"), *ne = nt ? strchr(nt, '>') : NULL;
+            if (ne) {
+                *ne = 0; /* look no further than the tag itself */
+                static const char *const style[4] = {"\"lowerRoman\"", "\"upperRoman\"", "\"lowerLetter\"",
+                                                     "\"upperLetter\""};
+                for (int i = 0; i < 4; i++)
+                    if (strstr(nt, style[i])) PG.numfmt = i + 1;
+                const char *st = strstr(nt, "w:start=\"");
+                int from = st ? whole(st + 9) : -1;
+                if (from >= 0 && from < 100000) PG.numfrom = from + 1;
+                *ne = '>';
+            }
             const char *pc = strstr(sect, "<w:cols ");
             const char *num = pc ? strstr(pc, "w:num=\"") : NULL;
             PG.two = num && num < strchr(pc, '>') && whole(num + 7) >= 2;
@@ -2093,6 +2106,16 @@ int docx_save(const char *path)
         buf_s(&doc, "</w:pgBorders>");
     }
     if (PG.linenums) buf_s(&doc, "<w:lnNumType w:countBy=\"1\" w:restart=\"continuous\"/>");
+    if (PG.numfmt || PG.numfrom) {
+        static const char *const style[5] = {"decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter"};
+        snprintf(t, sizeof t, "<w:pgNumType w:fmt=\"%s\"", style[PG.numfmt % 5]);
+        buf_s(&doc, t);
+        if (PG.numfrom) {
+            snprintf(t, sizeof t, " w:start=\"%d\"", PG.numfrom - 1);
+            buf_s(&doc, t);
+        }
+        buf_s(&doc, "/>");
+    }
     if (PG.two) buf_s(&doc, "<w:cols w:num=\"2\" w:space=\"480\"/>");
     if (PG.titlepg) buf_s(&doc, "<w:titlePg/>");
     buf_s(&doc, "</w:sectPr></w:body></w:document>");

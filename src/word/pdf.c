@@ -295,11 +295,12 @@ static void page_out(PdfOut *o, int k)
     if (PG.header[0] && !bare) running_text(o, PG.header, 34);
     if (PG.footer[0] && !bare) running_text(o, PG.footer, PG.h - (PG.pagenum ? 46 : 30));
     if (PG.pagenum && !bare) {
-        char num[32];
+        char num[48], at[16];
+        page_label(k, at, sizeof at);
         if (PG.pagenum == 2)
-            snprintf(num, sizeof num, "Page %d of %d", k + 1, doc_pages);
+            snprintf(num, sizeof num, "Page %s of %d", at, doc_pages);
         else
-            snprintf(num, sizeof num, "%d", k + 1);
+            snprintf(num, sizeof num, "%s", at);
         pdfw_label(o, num, 11, PG.w / 2, PG.h - 30, 1 ? 1 : 2, 0, 0x595959);
     }
     int lineno = 0, nth = 0;

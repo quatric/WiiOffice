@@ -118,6 +118,8 @@ typedef struct {
     int two;          /* the text runs in two columns */
     int mark;         /* a faint word across every page: 0 none, else an entry of WATERMARKS */
     int titlepg;      /* the first page is a title page: no header, footer or number on it */
+    int numfmt;       /* how page numbers are written: 0 1,2 1 i,ii 2 I,II 3 a,b 4 A,B */
+    int numfrom;      /* 1 + the number of the first page, or 0 to start at one */
 } Page;
 #define NWATERMARKS 4
 extern const char *const WATERMARKS[NWATERMARKS];
@@ -230,6 +232,8 @@ void ed_paste(void);
 int ed_move_sel(Pos to);  /* put the selection, within one paragraph, at `to`; 0 if it cannot go there */
 void ed_paste_text(void); /* the words only, taking the looks of where they land */
 void ed_set_pagenum(int on);
+/* the number printed on the page that is k on from the first */
+void page_label(int k, char *out, int size);
 void ed_set_header(const char *s);
 void ed_set_footer(const char *s);
 
