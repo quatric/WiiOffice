@@ -58,6 +58,7 @@ enum {
     CMD_FONT,
     CMD_COLORMENU,
     CMD_COLOR,
+    CMD_MARK,
     CMD_BULLET,
     CMD_ALIGN,
     CMD_FILLMENU,
@@ -1962,6 +1963,11 @@ static void f_color(SPara *p, int a)
 {
     p->color = a;
 }
+static void f_mark(SPara *p, int a)
+{
+    p->lit = (u32)a != COLOR_NONE;
+    p->hl = p->lit ? (u32)a : 0;
+}
 static void f_bullet(SPara *p, int a)
 {
     p->bullet = a;
@@ -2721,6 +2727,12 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Automatic", CMD_COLOR, COLOR_AUTO, THEMES[DK.theme].text, 0);
         for (int i = 0; i < 10; i++)
             ui_popup_add(palette_names[i], CMD_COLOR, palette[i], palette[i], 0);
+        ui_popup_add("Highlight yellow", CMD_MARK, 0xFFFF00, 0xFFFF00, 0);
+        ui_popup_add("Highlight green", CMD_MARK, 0x00FF00, 0x00FF00, 0);
+        ui_popup_add("No highlight", CMD_MARK, COLOR_NONE, 0xFFFFFFFF, 0);
+        break;
+    case CMD_MARK:
+        apply_paras(f_mark, arg);
         break;
     case CMD_COLOR:
         apply_paras(f_color, arg);

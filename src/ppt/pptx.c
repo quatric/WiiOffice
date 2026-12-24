@@ -353,7 +353,9 @@ static u32 para_look(const SPara *s)
     u32 h = mix(2166136261u, &s->flags, sizeof s->flags);
     h = mix(h, &s->font, sizeof s->font);
     h = mix(h, &s->size2, sizeof s->size2);
-    return mix(h, &s->color, sizeof s->color);
+    h = mix(h, &s->color, sizeof s->color);
+    h = mix(h, &s->lit, sizeof s->lit);
+    return s->lit ? mix(h, &s->hl, sizeof s->hl) : h;
 }
 
 /* What a paragraph's pPr says beyond what is edited here: its margins and its spacing and bullet elements. They are
@@ -1030,6 +1032,8 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->cellv = v ? !strcmp(v, "ctr") ? 1 : !strcmp(v, "b") ? 2 : 0 : 0;
     } else if (p->in_tcpr && !strncmp(el, "ln", 2)) {
         p->in_edge = 1; /* a border, whose colour is not the cell's */
+    } else if (!strcmp(el, "highlight") && (p->in_rPr || p->in_end)) {
+        p->fctx = 7;
     } else if (!strcmp(el, "solidFill")) {
         p->fctx = p->in_tcpr   ? p->in_edge ? 0 : 6
                   : p->in_rPr  ? 3
@@ -1051,7 +1055,10 @@ static void sl_start(void *ud, const char *el0, const char **a)
             o->fill = o->clearfill = c, o->clear = 0, p->tone = &o->fill;
         else if (p->fctx == 2)
             o->line = c, p->tone = &o->line;
-        else if (p->fctx == 3) {
+        else if (p->fctx == 7) {
+            SPara *s = cur_para(p);
+            if (s && !p->p_has_text) s->hl = c, s->lit = 1, p->tone = &s->hl;
+        } else if (p->fctx == 3) {
             SPara *s = cur_para(p);
             if (s && !p->p_has_text) s->color = c, p->tone = &s->color;
         }
@@ -1269,6 +1276,8 @@ static void sl_end(void *ud, const char *el0)
         p->in_ln = 0;
     else if (!strcmp(el, "txBody"))
         p->in_tx = 0;
+    else if (!strcmp(el, "highlight"))
+        p->fctx = 0;
     else if (!strcmp(el, "lnSpc"))
         p->in_lnSpc = 0;
     else if (!strcmp(el, "pPr"))
@@ -2072,6 +2081,14 @@ static void put_face(Buf *b, const SPara *p)
     buf_s(b, "\"/>");
 }
 
+static void put_mark(Buf *b, const SPara *p)
+{
+    if (!p->lit) return;
+    buf_s(b, "<a:highlight>");
+    put_color(b, p->hl);
+    buf_s(b, "</a:highlight>");
+}
+
 static void put_para(Buf *b, const SPara *p)
 {
     buf_f(b, "<a:p><a:pPr algn=\"%s\"",
@@ -2125,6 +2142,7 @@ static void put_para(Buf *b, const SPara *p)
     if (!len) {
         buf_f(b, "<a:endParaRPr %s>", attrs);
         put_fill(b, p->color);
+        put_mark(b, p);
         put_face(b, p);
         buf_s(b, "</a:endParaRPr></a:p>");
         return;
@@ -2135,6 +2153,7 @@ static void put_para(Buf *b, const SPara *p)
             if (k > st || k == len) {
                 buf_f(b, "<a:r><a:rPr %s>", attrs);
                 put_fill(b, p->color);
+                put_mark(b, p);
                 put_face(b, p);
                 buf_s(b, "</a:rPr><a:t>");
                 buf_esc(b, s + st, k - st);

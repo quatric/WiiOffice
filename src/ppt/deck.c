@@ -1628,8 +1628,8 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
             u32 ink = run ? rgba(theme_color(run->color, 0)) : col;
             u8 look_as = run ? run->flags : p->flags;
             float adv = (font_adv(fa, ch, pt) + (ch == ' ' && c < l->jend ? l->sp : 0)) * k;
-            if (run && run->mark != COLOR_NONE)
-                gfx_rect(pen, base - px * 0.85f, adv + 0.5f, px * 1.1f, rgba(theme_color(run->mark, 1)));
+            if (run ? run->mark != COLOR_NONE : p->lit)
+                gfx_rect(pen, base - px * 0.85f, adv + 0.5f, px * 1.1f, rgba(theme_color(run ? run->mark : p->hl, 1)));
             if (ch != ' ')
                 gfx_glyph(fa, (int)(px + 0.5f), ch, (float)(int)(pen + 0.5f), (float)(int)(base + 0.5f), ink);
             if (look_as & F_U)

@@ -52,7 +52,9 @@ typedef struct {
     u8 numbering;     /* NUM_ kind in the low three bits, NUM_ punctuation above */
     u8 filled, cellv; /* a table cell: whether it has a colour of its own, and 0 top, 1 middle, 2 foot */
     u32 cfill;        /* that colour, as Obj.fill */
-} SPara;              /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
+    u8 lit;           /* highlighted, in hl, a colour as Obj.fill */
+    u32 hl;
+} SPara; /* font: 0 Calibri 1 Times 2 Arial 3 Cambria */
 
 typedef struct {
     int type, ph;
