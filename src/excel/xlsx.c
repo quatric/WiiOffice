@@ -55,6 +55,7 @@ typedef struct {
     char titles[MAXSHEETS][200]; /* and its repeated rows and columns */
     int in_area, in_titles;      /* the sheet being read, plus one */
     int front;                   /* the sheet that was showing */
+    int iterate;                 /* times round a circular formula may go, 0 is none */
 } WbInfo;
 
 static void wb_start(void *ud, const char *el, const char **a)
@@ -63,7 +64,7 @@ static void wb_start(void *ud, const char *el, const char **a)
     if (!strcmp(local(el), "calcPr")) {
         const char *on = attr(a, "iterate"), *n = attr(a, "iterateCount");
         int times = n ? atoi(n) : 100;
-        if (on && (*on == '1' || *on == 't')) B.iterate = times < 1 ? 1 : times > 32767 ? 32767 : times;
+        if (on && (*on == '1' || *on == 't')) w->iterate = times < 1 ? 1 : times > 32767 ? 32767 : times;
     }
     if (!strcmp(local(el), "definedName")) {
         const char *nm = attr(a, "name");
@@ -1683,6 +1684,7 @@ int xlsx_load(const char *path)
     }
 
     book_reset();
+    B.iterate = info->iterate;
     book_dropped = info->dropped;
     int ok = 0;
     for (int i = 0; i < info->n; i++) {
