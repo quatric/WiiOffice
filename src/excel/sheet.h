@@ -204,6 +204,7 @@ CStyle style_get(u16 id);
 int code_add(const char *code, int nearest); /* what goes in CStyle.code; 0 when there is no room */
 const char *code_text(int code);             /* the format as written, or NULL */
 int code_count(void);
+u32 code_colour(int code, double v); /* the colour the format asks for this number, or 0 */
 int code_shows(const char *code);    /* whether numbers can be shown the way it asks */
 static inline int style_nf(CStyle s) /* what to show a number with */
 {

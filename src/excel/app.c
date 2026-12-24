@@ -6216,7 +6216,9 @@ static void draw_grid(void)
                     u32 col = st.color ? ((st.color << 8) | 255) : (err ? RGB(192, 0, 0) : RGB(0, 0, 0));
                     int linked = link_at(r, c) != NULL;
                     if (linked) col = RGB(5, 99, 193);
-                    if (num && st.numfmt == NF_NEGRED && t[0] == '(') col = RGB(192, 0, 0);
+                    if (num && st.numfmt == NF_NEGRED && !st.code && t[0] == '(') col = RGB(192, 0, 0);
+                    u32 own = num && st.code && v.t == V_NUM ? code_colour(st.code, v.n) : 0;
+                    if (own) col = (own << 8) | 255;
                     gfx_clip(fmaxf(x, gx0), y, fminf(clipw, gx0 + gw - x), h);
                     float base = y + h - (h - spx * 0.72f) / 2 - 1;
                     if (st.valign == 1)

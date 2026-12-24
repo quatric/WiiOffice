@@ -147,7 +147,8 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
                  : st.valign == 0 && st.size ? y + h - pt * 0.25f - 1
                                              : y + h - (h - pt * 0.72f) / 2;
     u32 ink = st.color & 0xFFFFFF;
-    if (v.t == V_NUM && st.numfmt == NF_NEGRED && t[0] == '(') ink = 0xC00000;
+    if (v.t == V_NUM && st.numfmt == NF_NEGRED && !st.code && t[0] == '(') ink = 0xC00000;
+    if (v.t == V_NUM && st.code && code_colour(st.code, v.n)) ink = code_colour(st.code, v.n);
     const char *url = NULL;
     for (int i = 0; i < sh->nlinks && !url; i++)
         if (sh->links[i].r == r && sh->links[i].c == c) url = sh->links[i].url;

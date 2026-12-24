@@ -629,6 +629,37 @@ static int own_format(double v, const char *code, char *out, int n)
     return 1;
 }
 
+u32 code_colour(int code, double v)
+{
+    static const struct {
+        const char *name;
+        u32 rgb;
+    } named[] = {{"Red]", 0xC00000},  {"Blue]", 0x0000FF},    {"Green]", 0x00803C},
+                 {"Cyan]", 0x00A0C0}, {"Magenta]", 0xC000C0}, {"Yellow]", 0xB89000}};
+    const char *part[3] = {code_text(code)};
+    if (!part[0]) return 0;
+    int parts = 1, quoted = 0;
+    for (const char *p = part[0]; *p && parts < 3; p++) {
+        if (*p == '"')
+            quoted = !quoted;
+        else if (!quoted && *p == '\\' && p[1])
+            p++;
+        else if (!quoted && *p == ';')
+            part[parts++] = p + 1;
+    }
+    const char *s = part[v < 0 && parts > 1 ? 1 : v == 0 && parts > 2 ? 2 : 0];
+    for (quoted = 0; *s && (quoted || *s != ';'); s++) {
+        if (*s == '"')
+            quoted = !quoted;
+        else if (!quoted && *s == '\\' && s[1])
+            s++;
+        else if (!quoted && *s == '[')
+            for (unsigned i = 0; i < sizeof named / sizeof named[0]; i++)
+                if (!strncasecmp(s + 1, named[i].name, strlen(named[i].name))) return named[i].rgb;
+    }
+    return 0;
+}
+
 int code_shows(const char *code)
 {
     char o[128], when[64];
