@@ -1502,6 +1502,11 @@ static void do_cmd(int cmd, int arg)
         {
             int land = PG.w > PG.h;
             float w, h;
+            if (arg >= 4) { /* an envelope lies on its side, with narrow margins */
+                ed_set_margins(36, 36, 36, 36);
+                ed_set_page(arg == 4 ? 624 : 649, arg == 4 ? 312 : 459);
+                break;
+            }
             if (arg == 0) {
                 w = 612;
                 h = 792;
@@ -2029,13 +2034,16 @@ static void ribbon_draw(void)
         vsep(x, y, 62);
         x += 6;
         x0 = x;
-        static const char *sn2[4] = {"Letter", "A4", "Legal", "A5"};
-        int ps = fabsf(fminf(PG.w, PG.h) - 420) < 2   ? 3
-                 : fabsf(fminf(PG.w, PG.h) - 612) < 2 ? (fmaxf(PG.w, PG.h) > 900 ? 2 : 0)
-                                                      : 1;
-        for (int i = 0; i < 4; i++)
-            if (btn(x + (i % 2) * 70, y + (i / 2) * 28, 68, 26, sn2[i], 0, 11, ps == i, 1)) do_cmd(CMD_PAGESIZE, i);
-        x += 144;
+        static const char *sn2[6] = {"Letter", "A4", "Legal", "A5", "DL env.", "C5 env."};
+        float less = fminf(PG.w, PG.h), more = fmaxf(PG.w, PG.h);
+        int ps = fabsf(less - 420) < 2   ? 3
+                 : fabsf(less - 312) < 2 ? 4
+                 : fabsf(less - 459) < 2 ? 5
+                 : fabsf(less - 612) < 2 ? (more > 900 ? 2 : 0)
+                                         : 1;
+        for (int i = 0; i < 6; i++) /* three columns of two */
+            if (btn(x + (i / 2) * 54, y + (i % 2) * 28, 52, 26, sn2[i], 0, 11, ps == i, 1)) do_cmd(CMD_PAGESIZE, i);
+        x += 164;
         group_label(x0, x - x0, "Page Size");
         vsep(x, y, 62);
         x += 6;
