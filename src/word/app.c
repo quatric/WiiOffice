@@ -17,6 +17,7 @@
 #include <wiiosk_input_wii.h>
 #include <wiiupdate.h>
 #include "gfx.h"
+#include "ribscroll.h"
 #include "doc.h"
 #include "spell.h"
 #include "docx.h"
@@ -250,6 +251,7 @@ static float text_cx(int face, int px, const char *s, float x, float w)
 /* returns 1 when clicked */
 static int btn(float x, float y, float w, float h, const char *label, int face, int px, int active, int enabled)
 {
+    ribscroll_mark(x + w);
     int hv = enabled && hover(x, y, w, h);
     if (active) {
         gfx_rect(x, y, w, h, hv ? C_PRESS : C_ACTIVE);
@@ -1865,7 +1867,11 @@ static void ribbon_draw(void)
     float ry = TITLE_H + TAB_H, W = gfx_w();
     gfx_rect(0, ry, W, RIB_H, C_RIBBON);
     gfx_line(0, ry + RIB_H - 1, W, ry + RIB_H - 1, C_LINE);
-    float y = ry + 4, x = 6;
+    static RibScroll rib;
+    int took;
+    float y = ry + 4;
+    float x = 6 - ribscroll_begin(&rib, cur_tab, ry, RIB_H, mx, my, cursor_on && ui_click, &took);
+    if (took) ui_click = 0, click_raw = 0;
     int target_menu = 0;
     (void)target_menu;
 
@@ -2210,6 +2216,7 @@ static void ribbon_draw(void)
         x += 278;
         group_label(x0, x - x0, "Fit");
     }
+    ribscroll_end(&rib, x, ry, RIB_H);
 }
 
 /* ----------------------------------------------------------- chrome */

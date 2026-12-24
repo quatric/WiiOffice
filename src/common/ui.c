@@ -8,6 +8,7 @@
 #include <wiiosk_input_wii.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "ribscroll.h"
 #include "icons.h"
 
 UIState ui;
@@ -127,6 +128,7 @@ float ui_cx(int face, int px, const char *s, float x, float w)
 
 int ui_btn(float x, float y, float w, float h, const char *label, int face, int px, int active, int enabled)
 {
+    ribscroll_mark(x + w);
     int hv = enabled && ui_hover(x, y, w, h);
     if (active) {
         gfx_rect(x, y, w, h, hv ? ui_theme.press : ui_theme.light);

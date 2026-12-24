@@ -14,6 +14,7 @@
 #include <wiiosk.h>
 #include <wiiupdate.h>
 #include "ui.h"
+#include "ribscroll.h"
 #include "icons.h"
 #include "help.h"
 #include "symbols.h"
@@ -5233,7 +5234,11 @@ static CStyle cur_style(void)
 static void ribbon_draw(void)
 {
     ui_ribbon_bg();
-    float y = TITLE_H + TAB_H + 4, x = 5, x0;
+    static RibScroll rib;
+    int took;
+    float y = TITLE_H + TAB_H + 4, x0;
+    float x = 5 - ribscroll_begin(&rib, cur_tab, TITLE_H + TAB_H, RIB_H, ui.mx, ui.my, ui.cursor_on && ui.click, &took);
+    if (took) ui_consume();
     CStyle cs = cur_style();
     if (cur_tab == TAB_HOME) {
         x0 = x;
@@ -5638,6 +5643,7 @@ static void ribbon_draw(void)
         x += 132;
         ui_group_label(x0, x - x0, "Find");
     }
+    ribscroll_end(&rib, x, TITLE_H + TAB_H, RIB_H);
 }
 
 /* ------------------------------------------------------------ charts */
