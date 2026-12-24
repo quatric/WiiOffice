@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "docx.h"
 #include "doc.h"
 #include "gfx.h"
 #include "image.h"
@@ -292,8 +293,9 @@ static void page_out(PdfOut *o, int k)
         PUT(o, "1 w 24 24 %.2f %.2f re S\n", PG.w - 48, PG.h - 48);
     }
     int bare = PG.titlepg && !k;
-    if (PG.header[0] && !bare) running_text(o, PG.header, 34);
-    if (PG.footer[0] && !bare) running_text(o, PG.footer, PG.h - (PG.pagenum ? 46 : 30));
+    const char *head = docx_running(k, 0), *foot = docx_running(k, 1);
+    if (head[0] && !bare) running_text(o, head, 34);
+    if (foot[0] && !bare) running_text(o, foot, PG.h - (PG.pagenum ? 46 : 30));
     if (PG.pagenum && !bare) {
         char num[48], at[16];
         page_label(k, at, sizeof at);

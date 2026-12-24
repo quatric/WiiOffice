@@ -1092,6 +1092,44 @@ static void close_field(Buf *b, int field)
     buf_s(b, field > 0 && field <= nfields && fields[field - 1][0] == 2 ? "</w:sdtContent></w:sdt>" : "</w:fldSimple>");
 }
 
+int docx_starts_page(int para)
+{
+    if (para <= 0 || para >= D.n || !D.p[para - 1].sect) return 0;
+    for (int i = para; i < D.n; i++) /* how a section begins is said at its end */
+        if (D.p[i].sect && D.p[i].sect <= nsects)
+            return !strstr(sects[D.p[i].sect - 1], "<w:type w:val=\"continuous\"");
+    return !PG.runs_on;
+}
+
+const char *docx_running(int page, int footer)
+{
+    const char *last = footer ? PG.footer : PG.header;
+    if (!nhparts) return last;
+    int i = 0;
+    while (i < D.n &&
+           (!D.p[i].nln || (int)(D.p[i].ln[D.p[i].nln - 1].absy / (PG.h + PAGE_GAP)) < page)) /* up to this page */
+        i++;
+    while (i < D.n && !D.p[i].sect) /* the break that closes the section the page is in */
+        i++;
+    if (i >= D.n) {
+        if (*last) return last;
+        i = D.n - 1; /* the last section, with none of its own, goes on with the one before */
+    }
+    const char *tag = footer ? "<w:footerReference w:type=\"default\" r:id=\"rSec"
+                             : "<w:headerReference w:type=\"default\" r:id=\"rSec";
+    for (; i >= 0; i--) { /* a section without one carries on with the one before it */
+        if (!D.p[i].sect || D.p[i].sect > nsects) continue;
+        const char *at = strstr(sects[D.p[i].sect - 1], tag);
+        if (!at) continue;
+        int k = atoi(at + strlen(tag));
+        static char words[2][256];
+        if (k < 0 || k >= nhparts || strstr(hparts[k].xml, "PAGE")) return ""; /* the page number is drawn apart */
+        part_text(hparts[k].xml, words[footer], sizeof words[footer]);
+        return words[footer];
+    }
+    return "";
+}
+
 int docx_new_box(void)
 {
     static unsigned made;
@@ -2183,6 +2221,7 @@ int docx_load(const char *path)
             PG.border = strstr(sect, "<w:pgBorders") != NULL;
             PG.linenums = strstr(sect, "<w:lnNumType") != NULL;
             PG.titlepg = strstr(sect, "<w:titlePg") != NULL;
+            PG.runs_on = strstr(sect, "<w:type w:val=\"continuous\"") != NULL;
             const char *gut = strstr(sect, "w:gutter=\""), *va = strstr(sect, "<w:vAlign w:val=\"");
             int wide = gut ? atoi(gut + 10) : 0;
             PG.gutter = wide > 0 && wide < 30000 ? (u16)wide : 0;
@@ -2807,10 +2846,11 @@ int docx_save(const char *path)
     }
     snprintf(
         t, sizeof t,
-        "<w:sectPr>%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"%d\"/>",
+        "<w:sectPr>%s%s%s<w:pgSz w:w=\"%d\" w:h=\"%d\"/><w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"708\" w:footer=\"708\" w:gutter=\"%d\"/>",
         PG.header[0] || PG.mark ? "<w:headerReference w:type=\"default\" r:id=\"rId4\"/>" : "",
-        PG.pagenum || PG.footer[0] ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "", (int)(PG.w * 20),
-        (int)(PG.h * 20), (int)(PG.mt * 20), (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20), PG.gutter);
+        PG.pagenum || PG.footer[0] ? "<w:footerReference w:type=\"default\" r:id=\"rId3\"/>" : "",
+        PG.runs_on ? "<w:type w:val=\"continuous\"/>" : "", (int)(PG.w * 20), (int)(PG.h * 20), (int)(PG.mt * 20),
+        (int)(PG.mr * 20), (int)(PG.mb * 20), (int)(PG.ml * 20), PG.gutter);
     buf_s(&doc, t);
     if (PG.border) {
         buf_s(&doc, "<w:pgBorders w:offsetFrom=\"page\">");

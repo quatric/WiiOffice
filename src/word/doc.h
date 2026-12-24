@@ -124,6 +124,7 @@ typedef struct {
     int two;          /* the text runs in two columns */
     int mark;         /* a faint word across every page: 0 none, else an entry of WATERMARKS */
     int titlepg;      /* the first page is a title page: no header, footer or number on it */
+    u8 runs_on;       /* the last section begins without a new page */
     int numfmt;       /* how page numbers are written: 0 1,2 1 i,ii 2 I,II 3 a,b 4 A,B */
     int numfrom;      /* 1 + the number of the first page, or 0 to start at one */
     u16 gutter;       /* extra room at the binding, in twentieths of a point, and */

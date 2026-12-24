@@ -914,7 +914,7 @@ void doc_layout(void)
             heading = -1;
         else if (!pi || D.p[pi - 1].tbl != p->tbl)
             heading = p->heads ? pi : -1;
-        if (p->pagebreak && (y > 0 || column)) {
+        if ((p->pagebreak || (!p->tbl && docx_starts_page(pi))) && (y > 0 || column)) {
             page++;
             y = 0;
             column = 0;

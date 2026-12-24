@@ -2732,8 +2732,9 @@ static void doc_draw(void)
             gfx_text(0, px, word, pl + (PG.w * zoom - wide) / 2, top + PG.h * zoom / 2, COL(128, 128, 128, 60));
         }
         int bare = PG.titlepg && !k;
-        if (PG.header[0] && !bare) running_text(PG.header, pl, top + 34 * zoom);
-        if (PG.footer[0] && !bare) running_text(PG.footer, pl, top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom);
+        const char *head = docx_running(k, 0), *foot = docx_running(k, 1);
+        if (head[0] && !bare) running_text(head, pl, top + 34 * zoom);
+        if (foot[0] && !bare) running_text(foot, pl, top + (PG.h - (PG.pagenum ? 46 : 30)) * zoom);
         if (PG.pagenum && !bare) {
             char num[48], at[16];
             page_label(k, at, sizeof at);
