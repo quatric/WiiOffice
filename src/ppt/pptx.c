@@ -183,6 +183,7 @@ typedef struct {
     int framing;     /* how deep in one of those we are */
     int margin, hang, level, have_margin;
     int in_run, bad_run, hide, run_t, styled;
+    u32 *tone, tone_of; /* the colour just read, which shades that follow it change */
 } P;
 
 #define MAXFRAMES 32
@@ -194,6 +195,47 @@ static Obj *cur(P *p)
     return p->cur >= 0 && p->cur < p->sl->n ? &p->sl->o[p->cur] : NULL;
 }
 
+/* the file's own theme colours: dk1, lt1, dk2, lt2, accent1 to 6; none when it has no theme */
+static u32 file_clr[10];
+static int have_clr;
+
+static void theme_clrs(const char *theme)
+{
+    static const char *const name[10] = {"dk1",     "lt1",     "dk2",     "lt2",     "accent1",
+                                         "accent2", "accent3", "accent4", "accent5", "accent6"};
+    have_clr = 0;
+    for (int i = 0; theme && i < 10; i++) {
+        char open[16], close[16];
+        snprintf(open, sizeof open, "<a:%s>", name[i]);
+        snprintf(close, sizeof close, "</a:%s>", name[i]);
+        const char *from = strstr(theme, open), *to = from ? strstr(from, close) : NULL;
+        if (!to) return;
+        const char *v = strstr(from, "lastClr=\"");
+        if (!v || v > to) v = strstr(from, "srgbClr val=\"");
+        if (!v || v > to) return;
+        file_clr[i] = (u32)strtoul(strchr(v, '"') + 1, NULL, 16) & 0xFFFFFF;
+    }
+    have_clr = theme != NULL;
+}
+
+/* the lighter and darker shades of a colour: its lightness scaled by mod and moved by off */
+static u32 shaded(u32 rgb, double mod, double off)
+{
+    double c[3] = {(rgb >> 16 & 255) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0};
+    double hi = c[0], lo = c[0];
+    for (int i = 1; i < 3; i++)
+        hi = c[i] > hi ? c[i] : hi, lo = c[i] < lo ? c[i] : lo;
+    double l = (hi + lo) / 2, to = l * mod + off;
+    to = to < 0 ? 0 : to > 1 ? 1 : to;
+    double room = 1 - (l > 0.5 ? 2 * l - 1 : 1 - 2 * l), then = 1 - (to > 0.5 ? 2 * to - 1 : 1 - 2 * to);
+    u32 out = 0;
+    for (int i = 0; i < 3; i++) {
+        double x = to + (c[i] - l) * (room > 0 ? then / room : 0);
+        out = out << 8 | (u32)(x < 0 ? 0 : x > 1 ? 255 : (int)(x * 255 + 0.5));
+    }
+    return out;
+}
+
 static u32 parse_clr(const char *el, const char **a)
 {
     if (!strcmp(el, "srgbClr")) {
@@ -202,9 +244,11 @@ static u32 parse_clr(const char *el, const char **a)
     }
     const char *v = attr(a, "val");
     if (v && (!strcmp(v, "tx1") || !strcmp(v, "dk1") || !strcmp(v, "tx2") || !strcmp(v, "dk2"))) return COLOR_AUTO;
-    if (v && !strcmp(v, "accent1")) return COLOR_ACCENT;
+    if (v && !strcmp(v, "accent1")) /* the app's own accent, unless the file's theme has another */
+        return have_clr && file_clr[4] != THEMES[DK.theme].accent[0] ? file_clr[4] : COLOR_ACCENT;
     if (v && (!strcmp(v, "bg1") || !strcmp(v, "lt1"))) return 0xFFFFFF;
-    if (v && !strncmp(v, "accent", 6) && v[6] >= '2' && v[6] <= '6') return THEMES[DK.theme].accent[v[6] - '1'];
+    if (v && !strncmp(v, "accent", 6) && v[6] >= '2' && v[6] <= '6')
+        return have_clr ? file_clr[4 + v[6] - '1'] : THEMES[DK.theme].accent[v[6] - '1'];
     return COLOR_AUTO;
 }
 
@@ -887,15 +931,31 @@ static void sl_start(void *ud, const char *el0, const char **a)
                                : 0;
     } else if ((!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr")) && p->fctx) {
         u32 c = parse_clr(el, a);
+        const char *which = attr(a, "val");
+        p->tone = NULL;
+        p->tone_of = c;
+        if (!strcmp(el, "schemeClr") && which && have_clr && (c == COLOR_ACCENT || c == COLOR_AUTO))
+            p->tone_of = file_clr[c == COLOR_ACCENT ? 4 : strstr(which, "2") ? 2 : 0];
         if (p->fctx == 6)
-            p->cfill = c, p->filled = 1;
+            p->cfill = c, p->filled = 1, p->tone = &p->cfill;
         else if (p->fctx == 1)
-            o->fill = o->clearfill = c, o->clear = 0;
+            o->fill = o->clearfill = c, o->clear = 0, p->tone = &o->fill;
         else if (p->fctx == 2)
-            o->line = c;
+            o->line = c, p->tone = &o->line;
         else if (p->fctx == 3) {
             SPara *s = cur_para(p);
-            if (s && !p->p_has_text) s->color = c;
+            if (s && !p->p_has_text) s->color = c, p->tone = &s->color;
+        }
+    } else if (p->tone &&
+               (!strcmp(el, "lumMod") || !strcmp(el, "lumOff") || !strcmp(el, "tint") || !strcmp(el, "shade"))) {
+        const char *v = attr(a, "val");
+        double by = v ? atoi(v) / 100000.0 : 1;
+        if (by >= 0 && by <= 10) {
+            p->tone_of = !strcmp(el, "lumOff") ? shaded(p->tone_of, 1, by)
+                         : !strcmp(el, "tint") ? shaded(p->tone_of, by, 1 - by)
+                                               : shaded(p->tone_of, by, 0);
+            *p->tone = p->tone_of;
+            if (p->fctx == 1 && cur(p)) cur(p)->clearfill = p->tone_of;
         }
     } else if (!strcmp(el, "alpha") && p->fctx == 1) {
         const char *v = attr(a, "val");
@@ -1062,6 +1122,8 @@ static void sl_end(void *ud, const char *el0)
     }
     if (!strcmp(el, "bg"))
         p->in_bg = 0;
+    else if (!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr"))
+        p->tone = NULL; /* the shades that change a colour are all inside it */
     else if (!strcmp(el, "solidFill"))
         p->fctx = 0;
     else if (!strcmp(el, "tcPr"))
@@ -1621,6 +1683,7 @@ int pptx_load(const char *path)
             size_t k = strlen(THEMES[i].name);
             if (!strncmp(at + 7, THEMES[i].name, k) && at[7 + k] == '"') DK.theme = i;
         }
+        theme_clrs((const char *)th);
         theme_face((const char *)th, "<a:majorFont", DK.headfont);
         theme_face((const char *)th, "<a:minorFont", DK.bodyfont);
         free(th);
