@@ -3039,6 +3039,14 @@ static void complex_str(char *o, int cap, double re, double im, char unit)
         snprintf(o, cap, "%s%s%s%c", a, im > 0 ? "+" : "", b, unit);
 }
 
+/* what a piece of text counts as, read the way a typed cell is */
+static int typed_number(const char *s, double *out)
+{
+    int pct;
+    return parse_time(s, out) || parse_date(s, out) || parse_datetime(s, out) || parse_number(s, out, &pct) ||
+           parse_fraction(s, out) || parse_amount(s, out);
+}
+
 #include "fns.inc"
 
 /* the names newer workbooks use for functions known here under their older ones */
@@ -3337,9 +3345,8 @@ static Val call_fn(const char *name, Val *a, int n)
         NEED(1);
         Val v = to_scalar(a[0]);
         if (v.t == V_NUM) return v;
-        char *en;
-        double d = strtod(v.s, &en);
-        return en != v.s && !*en ? vnum(d) : verr("#VALUE!");
+        double d;
+        return typed_number(v.s, &d) ? vnum(d) : verr("#VALUE!");
     }
     if (!strcasecmp(name, "TODAY")) return vnum(date_serial_today());
     if (!strcasecmp(name, "NOW")) return vnum((double)time(NULL) / 86400.0 + 25569.0);

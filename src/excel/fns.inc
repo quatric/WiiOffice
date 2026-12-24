@@ -2421,23 +2421,16 @@ static int more_fn(const char *name, Val *a, int n, Val *out)
         if (d2 == 31 && d1 == 30) d2 = 30;
         NUMRET((y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1);
     }
-    if (IS("DATEVALUE")) {
+    if (IS("DATEVALUE") || IS("TIMEVALUE")) {
         WANT(1);
         arg_text(a[0], t, sizeof t);
-        int y = 0, m = 0, d = 0;
-        char tail;
-        if (sscanf(t, "%d-%d-%d%c", &y, &m, &d, &tail) != 3 && sscanf(t, "%d/%d/%d%c", &m, &d, &y, &tail) != 3)
-            RET(verr("#VALUE!"));
-        if (y < 1900 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) RET(verr("#VALUE!"));
-        RET(vnum(ymd_serial(y, m, d)));
-    }
-    if (IS("TIMEVALUE")) {
-        WANT(1);
-        arg_text(a[0], t, sizeof t);
-        int h = 0, m = 0, sec = 0;
-        if (sscanf(t, "%d:%d:%d", &h, &m, &sec) < 2 || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 59)
-            RET(verr("#VALUE!"));
-        RET(vnum((h * 3600 + m * 60 + sec) / 86400.0));
+        double v;
+        if (IS("DATEVALUE")) { /* the day alone */
+            if (!parse_date(t, &v) && !parse_datetime(t, &v)) RET(verr("#VALUE!"));
+            RET(vnum(floor(v)));
+        }
+        if (!parse_time(t, &v) && !parse_datetime(t, &v)) RET(verr("#VALUE!"));
+        RET(vnum(v - floor(v)));
     }
     if (IS("EFFECT") || IS("NOMINAL")) {
         WANT(2);
