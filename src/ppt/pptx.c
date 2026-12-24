@@ -786,6 +786,11 @@ typedef struct {
     float w, h;
     char ids[200][24];
     int n, dropped;
+    long num[200]; /* each slide's own number, which sections go by */
+    char sect[48]; /* a section whose first slide has not been seen yet */
+    long first[64];
+    char name[64][48];
+    int nsect;
 } PInfo;
 static void pinfo_start(void *ud, const char *el0, const char **a)
 {
@@ -795,15 +800,30 @@ static void pinfo_start(void *ud, const char *el0, const char **a)
         const char *x = attr(a, "cx"), *y = attr(a, "cy");
         if (x) info->w = emu_pt(x);
         if (y) info->h = emu_pt(y);
-    } else if (!strcmp(el, "sldId") && info->n >= 200)
-        info->dropped++;
-    else if (!strcmp(el, "sldId")) {
+    } else if (!strcmp(el, "section")) {
+        const char *v = attr(a, "name");
+        snprintf(info->sect, sizeof info->sect, "%s", v && *v ? v : "Section");
+    } else if (!strcmp(el, "sldId")) {
         const char *rid = NULL;
         for (const char **q = a; q[0]; q += 2) {
             const char *c = strrchr(q[0], ':');
             if (c && !strcmp(c + 1, "id")) rid = q[1];
         }
-        if (rid) snprintf(info->ids[info->n++], 24, "%s", rid);
+        const char *num = NULL;
+        for (const char **q = a; q[0]; q += 2)
+            if (!strcmp(q[0], "id")) num = q[1];
+        if (!rid) { /* the list inside a section: its first names where the section starts */
+            if (info->sect[0] && num && info->nsect < 64) {
+                info->first[info->nsect] = atol(num);
+                memcpy(info->name[info->nsect++], info->sect, sizeof info->sect);
+                info->sect[0] = 0;
+            }
+        } else if (info->n >= 200)
+            info->dropped++;
+        else {
+            info->num[info->n] = num ? atol(num) : 0;
+            snprintf(info->ids[info->n++], 24, "%s", rid);
+        }
     }
 }
 
@@ -1067,6 +1087,8 @@ int pptx_load(const char *path)
         resolve("ppt/presentation.xml", r->target, part, sizeof part);
         Slide *s = slide_new(DK.n);
         if (!s) break;
+        for (int k = 0; k < info.nsect; k++)
+            if (info.first[k] == info.num[i]) memcpy(s->section, info.name[k], sizeof s->section);
         if (!parse_slide(z, zn, part, s, 0)) {
             slide_delete(DK.n - 1);
             deck_dropped++;
@@ -1621,9 +1643,27 @@ int pptx_save(const char *path)
     buf_s(&b, "<p:sldIdLst>");
     for (int i = 0; i < DK.n; i++)
         buf_f(&b, "<p:sldId id=\"%d\" r:id=\"rId%d\"/>", 256 + i, i + 3);
-    buf_f(&b,
-          "</p:sldIdLst><p:sldSz cx=\"%ld\" cy=\"%ld\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>",
+    buf_f(&b, "</p:sldIdLst><p:sldSz cx=\"%ld\" cy=\"%ld\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/>",
           (long)(DK.w * EMU), (long)(DK.h * EMU));
+    int sections = 0;
+    for (int i = 0; i < DK.n; i++)
+        sections += DK.s[i]->section[0] != 0;
+    if (sections) { /* every slide belongs to one, so those ahead of the first get one too */
+        buf_s(&b, "<p:extLst><p:ext uri=\"{521415D9-36F7-43E2-AB2F-B90AF26B5E84}\">"
+                  "<p14:sectionLst xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\">");
+        for (int i = 0, n = 0; i < DK.n;) {
+            const char *name = DK.s[i]->section[0] ? DK.s[i]->section : "Default Section";
+            buf_s(&b, "<p14:section name=\"");
+            buf_esc(&b, name, (int)strlen(name));
+            buf_f(&b, "\" id=\"{00000000-0000-4000-8000-%012d}\"><p14:sldIdLst>", ++n);
+            do
+                buf_f(&b, "<p14:sldId id=\"%d\"/>", 256 + i++);
+            while (i < DK.n && !DK.s[i]->section[0]);
+            buf_s(&b, "</p14:sldIdLst></p14:section>");
+        }
+        buf_s(&b, "</p14:sectionLst></p:ext></p:extLst>");
+    }
+    buf_s(&b, "</p:presentation>");
     FLUSH("ppt/presentation.xml");
     buf_s(
         &b, XMLHDR

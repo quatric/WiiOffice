@@ -95,6 +95,7 @@ enum {
     CMD_NUMBERS,
     CMD_DATE,
     CMD_FOOTER,
+    CMD_SECTION,
     CMD_SNAPGRID,
     CMD_PICMENU,
     CMD_ALBUM,
@@ -1073,6 +1074,14 @@ static void on_osk_alt(const char *s)
     if (!o || o->type != OB_PIC || !strcmp(o->alt, s)) return;
     ckpt();
     snprintf(SO()->alt, sizeof SO()->alt, "%s", s);
+    deck_modified = 1;
+}
+
+static void on_osk_section(const char *s)
+{
+    if (!*s || !strcmp(CS()->section, s)) return;
+    ckpt();
+    snprintf(CS()->section, sizeof CS()->section, "%s", s);
     deck_modified = 1;
 }
 
@@ -2838,6 +2847,17 @@ static void do_cmd(int cmd, int arg)
         ui_popup_open(px_, py_);
         for (int i = 0; i < 7; i++)
             ui_popup_add(layout_names[i], CMD_NEWSLIDE, i, 0xFFFFFFFF, 0);
+        ui_popup_add("Section starts here...", CMD_SECTION, 0, 0xFFFFFFFF, 0);
+        if (CS()->section[0]) ui_popup_add("Remove section break", CMD_SECTION, 1, 0xFFFFFFFF, 0);
+        break;
+    case CMD_SECTION:
+        if (!arg)
+            ui_osk("Name of the section", CS()->section, 0, sizeof CS()->section - 1, on_osk_section);
+        else {
+            ckpt();
+            CS()->section[0] = 0;
+            deck_modified = 1;
+        }
         break;
     case CMD_LAYOUTMENU:
         ui_popup_open(px_, py_);
@@ -3937,6 +3957,12 @@ static void thumbs_draw(void)
         if (DK.s[i]->hidden) {
             gfx_rect(x, y, 104, DK.h * 104.0f / DK.w, COL(230, 230, 230, 170));
             gfx_text(0, 10, "hidden", x + 34, y + 30, RGB(80, 80, 80));
+        }
+        if (DK.s[i]->section[0]) { /* a section starts here */
+            gfx_bound((int)x, (int)top, 104, (int)fmaxf(bottom - top, 0));
+            gfx_rect(x, y, 104, 13, COL(60, 60, 60, 220));
+            gfx_text(FACE(0, 1, 0), 10, DK.s[i]->section, x + 3, y + 10, RGB(255, 255, 255));
+            gfx_unbound();
         }
         gfx_clip(0, (int)y0, PANE_W - 1, (int)ph);
         gfx_frame(x, y, 104, th, i == cur ? C_ORANGE : RGB(170, 170, 170));

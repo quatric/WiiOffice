@@ -78,6 +78,7 @@ typedef struct {
     u8 after;  /* seconds before the show moves on by itself; 0 waits for a click */
     u8 hidden; /* left out of the show */
     char *notes;
+    char section[48]; /* the name of the section that starts at this slide; empty when none does */
 } Slide;
 
 typedef struct {

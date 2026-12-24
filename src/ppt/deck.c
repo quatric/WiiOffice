@@ -602,9 +602,19 @@ Slide *slide_dup(int at)
     return d;
 }
 
+/* a section heading stays where it is when its first slide goes elsewhere */
+static void section_stays(int at)
+{
+    Slide *s = DK.s[at], *next = at + 1 < DK.n ? DK.s[at + 1] : NULL;
+    if (!s->section[0] || !next || next->section[0]) return;
+    memcpy(next->section, s->section, sizeof next->section);
+    s->section[0] = 0;
+}
+
 void slide_delete(int at)
 {
     if (DK.n <= 1 || at < 0 || at >= DK.n) return;
+    section_stays(at);
     slide_free(DK.s[at]);
     memmove(&DK.s[at], &DK.s[at + 1], (DK.n - at - 1) * sizeof(Slide *));
     DK.n--;
@@ -614,6 +624,7 @@ void slide_delete(int at)
 void slide_move(int from, int to)
 {
     if (from < 0 || from >= DK.n || to < 0 || to >= DK.n || from == to) return;
+    section_stays(from);
     Slide *s = DK.s[from];
     if (from < to)
         memmove(&DK.s[from], &DK.s[from + 1], (to - from) * sizeof(Slide *));
@@ -642,6 +653,7 @@ static Slide *slide_clone(const Slide *src)
     d->speed = src->speed;
     d->after = src->after;
     d->hidden = src->hidden;
+    memcpy(d->section, src->section, sizeof d->section);
     d->notes = src->notes ? strdup(src->notes) : NULL;
     d->o = malloc((src->n ? src->n : 1) * sizeof(Obj));
     if (!d->o) {
