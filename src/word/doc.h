@@ -65,17 +65,19 @@ typedef struct {
     u8 keep; /* KEEP_NEXT, KEEP_LINES: not to be parted at a page break */
     u8 pic;  /* 1 + picture number when the paragraph is a picture */
     float pw, ph;
-    int crop[4]; /* what is cut off the picture: left, top, right, bottom, in 100000ths */
-    u8 spread;   /* line spacing in tenths; 0 is single */
-    u16 rind;    /* how far its lines stop short of the right margin, in twentieths of a point */
-    u8 indent;   /* steps of half an inch */
-    u8 hr;       /* 1 a line across the page under it, 2 a box round it */
-    u8 drop;     /* its first letter stands three lines tall */
-    u16 firstw;  /* how far in the first line starts, in twentieths of a point, when the file said; 0 is half an inch */
-    u8 first;    /* 1 its first line starts half an inch in, 2 all the lines after it do */
-    u32 shade;   /* 0xRRGGBB behind it, with the top byte set; 0 is none */
-    u8 note;     /* 1 + its comment in doc_notes, or 0 */
-    u8 tabs;     /* 1 + its own tab stops in doc_tabs, or 0 */
+    int crop[4];    /* what is cut off the picture: left, top, right, bottom, in 100000ths */
+    u8 spread;      /* line spacing in tenths; 0 is single */
+    u16 rind;       /* how far its lines stop short of the right margin, in twentieths of a point */
+    u8 indent;      /* steps of half an inch */
+    u8 hr;          /* 1 a line across the page under it, 2 a box round it */
+    u8 drop;        /* its first letter stands three lines tall */
+    u16 inw, hangw; /* the file's own left and hanging indents, in twentieths of a point */
+    u8 inq, inkind; /* what indent and first became of them: while those stay, the file's own are used */
+    u16 firstw; /* how far in the first line starts, in twentieths of a point, when the file said; 0 is half an inch */
+    u8 first;   /* 1 its first line starts half an inch in, 2 all the lines after it do */
+    u32 shade;  /* 0xRRGGBB behind it, with the top byte set; 0 is none */
+    u8 note;    /* 1 + its comment in doc_notes, or 0 */
+    u8 tabs;    /* 1 + its own tab stops in doc_tabs, or 0 */
 
     u8 tbl;            /* a table row of this many cells, separated by tabs */
     u16 colw[32];      /* how wide each column is, against the others; all 0 is even */
@@ -312,5 +314,6 @@ void ed_move_para(int by);      /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */
 float para_indent(const Para *p);
+int indent_from_file(const Para *p); /* are the file's own indents still the ones in force? */
 int para_number(int pi);
 #endif

@@ -142,6 +142,7 @@ static void para_copy_props(Para *d, const Para *s)
     d->align = s->align;
     d->spread = s->spread;
     d->indent = s->indent;
+    d->inw = s->inw, d->hangw = s->hangw, d->inq = s->inq, d->inkind = s->inkind;
     d->first = s->first;
     d->firstw = s->firstw;
     d->drop = s->drop;
@@ -265,8 +266,16 @@ static void style_props(int st, float *before, float *after, int *size2, int *bo
 }
 
 /* ---------------------------------------------------------------- layout */
+int indent_from_file(const Para *p)
+{
+    return !p->list && (p->inw || p->hangw) && p->indent == p->inq && p->first == p->inkind;
+}
 float para_indent(const Para *p)
 {
+    if (indent_from_file(p)) {
+        int tw = p->inw - (p->first == 2 ? p->hangw : 0);
+        return tw > 0 ? tw / 20.0f : 0;
+    }
     return (p->list ? 36.f : 0.f) + p->indent * 36.f;
 }
 
@@ -531,7 +540,9 @@ static void para_break(Para *p)
         /* the first line's indent, or a hanging one on the lines after it */
         float big = drop_size(p);
         float lead = !big && !p->list && (p->first == 1 ? !start : p->first == 2 && start)
-                         ? p->first == 1 && p->firstw ? p->firstw / 20.0f : 36
+                         ? p->first == 1 && p->firstw             ? p->firstw / 20.0f
+                           : p->first == 2 && indent_from_file(p) ? p->hangw / 20.0f
+                                                                  : 36
                          : 0;
         if (big && (p->nln == 1 || p->nln == 2)) lead = adv_at(p, 0, 0); /* beside the tall letter */
         float room = avail - lead > 20 ? avail - lead : 20;
@@ -2402,7 +2413,7 @@ int ed_text_to_table(void)
             p->t[out] = '\t', p->f[out] = f, out++;
         p->len = out;
         p->tbl = cols;
-        p->list = p->style = p->align = p->indent = 0;
+        p->list = p->style = p->align = p->indent = p->inw = p->hangw = 0;
         p->before = p->after = 0;
         p->dirty = 1;
     }
@@ -2961,7 +2972,7 @@ int ed_insert_cover(const char *date)
         Para *p = &D.p[i];
         p->style = ST_NORMAL;
         p->before = p->after = 0;
-        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = p->keep = p->rind = 0;
+        p->list = p->tbl = p->pic = p->align = p->indent = p->pagebreak = p->keep = p->rind = p->inw = p->hangw = 0;
     }
     D.p[n - spare].pagebreak = 1;
     D.p[n - spare].dirty = 1;
@@ -3018,7 +3029,7 @@ int ed_insert_caption(const char *words)
     if (!doc_ins_para(++at)) return 0;
     Para *p = &D.p[at];
     p->style = ST_NORMAL;
-    p->list = p->tbl = p->pic = p->pagebreak = p->indent = p->keep = p->rind = 0;
+    p->list = p->tbl = p->pic = p->pagebreak = p->indent = p->keep = p->rind = p->inw = p->hangw = 0;
     p->align = D.p[at - 1].pic ? D.p[at - 1].align : AL_LEFT;
     const char *kind = table ? "Table" : "Figure";
     char line[NOTELEN];

@@ -750,7 +750,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             s->dropped = 0;
             Para *np = &D.p[caret.p];
             np->drop = 1;
-            np->spread = np->indent = np->first = np->firstw = 0;
+            np->spread = np->indent = np->first = np->firstw = np->inw = np->hangw = 0;
             np->align = AL_LEFT;
             np->after = 8;
         } else if (!s->first_para) {
@@ -765,7 +765,7 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             np->pagebreak = 0;
             np->hr = 0;
             np->tbl = np->heads = 0;
-            np->spread = np->indent = 0;
+            np->spread = np->indent = np->inw = np->hangw = 0;
             np->first = np->firstw = 0;
         }
         if (s->in_tbl && s->row_new) {
@@ -838,9 +838,18 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
             const char *first = attr(a, "w:firstLine"), *hang = attr(a, "w:hanging");
             D.p[caret.p].first = first && whole(first) > 0;
             D.p[caret.p].firstw = first && whole(first) > 0 && whole(first) <= 8640 ? whole(first) : 0;
-            if (hang && !s->list && whole(hang) >= 360) { /* w:left is where the later lines start */
+            if (hang && !s->list && whole(hang) > 0) { /* w:left is where the later lines start */
                 D.p[caret.p].first = 2;
                 if (D.p[caret.p].indent) D.p[caret.p].indent--;
+            }
+            if (!s->list) { /* the sizes as written, which half inch steps would lose */
+                Para *ip = &D.p[caret.p];
+                const char *lw = attr(a, "w:left");
+                if (!lw) lw = attr(a, "w:start");
+                int l = lw ? whole(lw) : 0, h = ip->first == 2 ? whole(hang) : 0;
+                ip->inw = l > 0 && l <= 31680 ? l : 0;
+                ip->hangw = h > 0 && h <= 31680 ? h : 0;
+                ip->inq = ip->indent, ip->inkind = ip->first;
             }
         } else if (!strcmp(el, "w:spacing")) {
             const char *b = attr(a, "w:before"), *f = attr(a, "w:after"), *line = attr(a, "w:line");
@@ -1260,8 +1269,8 @@ static void make_room(void)
     caret.p += after;
     Para *p = &D.p[caret.p];
     p->style = ST_NORMAL;
-    p->align = p->list = p->pagebreak = p->keep = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first =
-        p->firstw = p->note = 0;
+    p->align = p->list = p->pagebreak = p->keep = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->inw =
+        p->hangw = p->firstw = p->note = 0;
     p->before = 0;
     p->after = 8;
     caret.i = 0;
@@ -1645,7 +1654,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(b, t);
     }
     buf_s(b, "/>");
-    if (p->indent || p->first || p->rind) {
+    if (p->indent || p->first || p->rind || indent_from_file(p)) {
         char lead[32];
         snprintf(lead, sizeof lead, " w:firstLine=\"%d\"", p->firstw ? p->firstw : 720);
         int hang = p->first == 2 && !p->list;
@@ -1653,6 +1662,12 @@ static void write_para(Buf *b, const Para *p, int from, int to)
                  hang                   ? " w:hanging=\"720\""
                  : p->first && !p->list ? lead
                                         : "");
+        if (indent_from_file(p)) {
+            if (p->first == 2)
+                snprintf(t, sizeof t, "<w:ind w:left=\"%d\" w:hanging=\"%d\"/>", p->inw, p->hangw);
+            else
+                snprintf(t, sizeof t, "<w:ind w:left=\"%d\"%s/>", p->inw, p->first ? lead : "");
+        }
         if (p->rind) { /* into the element just written */
             char *end = strstr(t, "/>");
             if (end) snprintf(end, sizeof t - (end - t), " w:right=\"%d\"/>", p->rind);
