@@ -2036,10 +2036,22 @@ int xlsx_save(const char *path)
     buf_s(
         &stx,
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
-    buf_f(&stx, "<numFmts count=\"%d\">", 2 + code_count());
+    /* only the formats this workbook's cells use: the list is kept for the whole run, and another file's formats,
+     * words and all, do not belong in this one */
+    u8 used[MAXCODES + 1] = {0};
+    int nused = 0;
+    for (int k = 0; k < B.n; k++)
+        for (int r = 0; r <= B.s[k]->maxr; r++)
+            for (int c = 0; c <= B.s[k]->maxc; c++) {
+                const Cell *x = sheet_cell(B.s[k], r, c, 0);
+                int code = x ? style_get(x->style).code : 0;
+                if (code && !used[code]) used[code] = 1, nused++;
+            }
+    buf_f(&stx, "<numFmts count=\"%d\">", 2 + nused);
     buf_s(&stx, "<numFmt numFmtId=\"164\" formatCode=\"&quot;$&quot;#,##0.00\"/>"
                 "<numFmt numFmtId=\"165\" formatCode=\"d mmmm yyyy\"/>");
     for (int i = 1; i <= code_count(); i++) {
+        if (!used[i]) continue;
         const char *c = code_text(i);
         buf_f(&stx, "<numFmt numFmtId=\"%d\" formatCode=\"", 199 + i);
         buf_esc(&stx, c, strlen(c));
@@ -2102,7 +2114,7 @@ int xlsx_save(const char *path)
         buf_f(
             &stx,
             "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">",
-            s.code ? 199 + s.code : nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0,
+            s.code && used[s.code] ? 199 + s.code : nf_to_id(s.numfmt), i, s.hasfill ? i + 2 : 0,
             any_border ? s.border & (BD_ALL | BD_DBL) : 0);
         if (s.align || s.valign || s.indent || s.turn || (s.flags & (S_WRAP | S_SHRINK))) {
             buf_s(&stx, "<alignment");
