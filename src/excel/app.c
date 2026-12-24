@@ -196,6 +196,7 @@ enum {
     CMD_LIST,
     CMD_PICK,
     CMD_FREEZE,
+    CMD_PANES,
     CMD_AREAMENU,
     CMD_GROUPMENU,
     CMD_PROTMENU,
@@ -500,29 +501,35 @@ static float rh(int r)
 /* frozen panes: rows and columns above and left of these stay put */
 #define FR (SH()->frozen_r)
 #define FC (SH()->frozen_c)
+/* a split is drawn the same way, its upper and left panes starting further on: LR and LC are where they start,
+ * ER and EC the row and column after them */
+#define LR (FR ? SH()->lead_r : 0)
+#define LC (FC ? SH()->lead_c : 0)
+#define ER (FR ? SH()->lead_r + FR : 0)
+#define EC (FC ? SH()->lead_c + FC : 0)
 static int first_row(void)
 {
-    return FR ? 0 : top_row;
+    return FR ? LR : top_row;
 }
 static int first_col(void)
 {
-    return FC ? 0 : left_col;
+    return FC ? LC : left_col;
 }
 static int next_row(int r)
 {
-    return r + 1 == FR && top_row > FR ? top_row : r + 1;
+    return FR && r + 1 == ER && top_row > ER ? top_row : r + 1;
 }
 static int next_col(int c)
 {
-    return c + 1 == FC && left_col > FC ? left_col : c + 1;
+    return FC && c + 1 == EC && left_col > EC ? left_col : c + 1;
 }
 static int row_shown(int r)
 {
-    return r < FR || r >= top_row;
+    return (r >= LR && r < ER) || r >= top_row;
 }
 static int col_shown(int c)
 {
-    return c < FC || c >= left_col;
+    return (c >= LC && c < EC) || c >= left_col;
 }
 
 static float abs_x(int c)
@@ -869,6 +876,7 @@ static const HelpRow help_rows[] = {
     {"Ctrl+Backspace", "Show the active cell"},
     {"Ctrl+F3", "Named ranges"},
     {"Ctrl+Shift+F3", "Names from headings"},
+    {"Ctrl+Alt+arrows", "Scroll the upper, left pane"},
     {"Ctrl+`", "Show formulas"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
@@ -2276,6 +2284,7 @@ static void duplicate_sheet(void)
     memcpy(to->protect, from->protect, sizeof to->protect);
     to->no_grid = from->no_grid, to->no_head = from->no_head, to->no_zero = from->no_zero;
     to->frozen_r = from->frozen_r, to->frozen_c = from->frozen_c;
+    to->split = from->split, to->lead_r = from->lead_r, to->lead_c = from->lead_c;
     memcpy(to->fcrit, from->fcrit, sizeof to->fcrit);
     memcpy(to->foot, from->foot, sizeof to->foot);
     to->nnotes = from->nnotes;
@@ -2563,7 +2572,7 @@ static void filter_apply(int which)
     keep_filter(sh, which);
     ar = sr = filter_head;
     ac = sc = filter_col;
-    top_row = FR;
+    top_row = ER;
     static char msg[48];
     snprintf(msg, sizeof msg, "%d of %d rows shown.", shown, total);
     ui_toast(msg);
@@ -4970,10 +4979,25 @@ static void do_cmd(int cmd, int arg)
         book_touch();
         ui_toast(arg ? "Export PDF will print this area" : "Export PDF will print the whole sheet");
         break;
-    case CMD_FREEZE:
-        if (FR || FC)
+    case CMD_PANES:
+        if (FR || FC) { /* one split or frozen arrangement at a time: this takes it away */
+            if (SH()->split) top_row = LR, left_col = LC;
             FR = FC = 0;
-        else if ((ar || ac) && ar < 12 && ac < 8) {
+            SH()->split = 0, SH()->lead_r = SH()->lead_c = 0;
+        } else if ((ar > top_row && ar - top_row < 40) || (ac > left_col && ac - left_col < 20)) {
+            /* above and left of the active cell become the other panes, so nothing moves as it is split */
+            SH()->split = 1;
+            if (ar > top_row && ar - top_row < 40) SH()->lead_r = (u16)top_row, FR = (u8)(ar - top_row), top_row = ar;
+            if (ac > left_col && ac - left_col < 20)
+                SH()->lead_c = (u16)left_col, FC = (u8)(ac - left_col), left_col = ac;
+        } else
+            ui_toast("Pick a cell in the middle of what is shown, to split there.");
+        break;
+    case CMD_FREEZE:
+        if (FR || FC) {
+            FR = FC = 0;
+            SH()->split = 0, SH()->lead_r = SH()->lead_c = 0;
+        } else if ((ar || ac) && ar < 12 && ac < 8) {
             FR = ar;
             FC = ac;
             top_row = ar;
@@ -5792,7 +5816,7 @@ static void ribbon_draw(void)
         if (ui_btn(x, y, 90, 18, "Gridlines", 0, 10, show_grid, 1)) do_cmd(CMD_GRID, 0);
         if (ui_btn(x + 92, y, 62, 18, "Formulas", 0, 10, show_formulas, 1)) do_cmd(CMD_FORMULAS, 0);
         if (ui_btn(x, y + 19, 90, 18, "Headings", 0, 10, show_head, 1)) do_cmd(CMD_HEAD, 0);
-        if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, FR || FC, 1)) do_cmd(CMD_FREEZE, 0);
+        if (ui_btn(x, y + 38, 90, 18, "Freeze Panes", 0, 10, (FR || FC) && !SH()->split, 1)) do_cmd(CMD_FREEZE, 0);
         if (ui_btn(x + 92, y + 38, 62, 18, "Zeros", 0, 10, !SH()->no_zero, 1)) do_cmd(CMD_ZEROS, 0);
         if (ui_btn(x + 92, y + 19, 62, 18, "Print Area", 0, 10, SH()->nparea, 1)) {
             px_ = x + 92;
@@ -5804,10 +5828,11 @@ static void ribbon_draw(void)
         ui_vsep(x, y, 62);
         x += 4;
         x0 = x;
-        if (ui_btn(x, y, 100, 25, "Collapse Ribbon", 0, 10, 0, 1)) do_cmd(CMD_RIBBON, 0);
-        if (ui_btn(x, y + 27, 100, 25, "Protect v", 0, 10, SH()->protect[0] != 0, 1)) {
+        if (ui_btn(x, y, 100, 18, "Collapse Ribbon", 0, 10, 0, 1)) do_cmd(CMD_RIBBON, 0);
+        if (ui_btn(x, y + 38, 100, 18, "Split", 0, 10, SH()->split, 1)) do_cmd(CMD_PANES, 0);
+        if (ui_btn(x, y + 19, 100, 18, "Protect v", 0, 10, SH()->protect[0] != 0, 1)) {
             px_ = x;
-            py_ = y + 52;
+            py_ = y + 37;
             do_cmd(CMD_PROTMENU, 0);
         }
         x += 104;
@@ -6669,8 +6694,8 @@ static void draw_grid(void)
         }
         y += h;
     }
-    if (FR) gfx_rect(gx0, cell_sy(FR - 1) + rh(FR - 1) - 1, gw, 2, RGB(90, 90, 90));
-    if (FC) gfx_rect(cell_sx(FC - 1) + cw(FC - 1) - 1, gy0, 2, gh, RGB(90, 90, 90));
+    if (FR) gfx_rect(gx0, cell_sy(ER - 1) + rh(ER - 1) - 1, gw, SH()->split ? 4 : 2, RGB(90, 90, 90));
+    if (FC) gfx_rect(cell_sx(EC - 1) + cw(EC - 1) - 1, gy0, SH()->split ? 4 : 2, gh, RGB(90, 90, 90));
     for (int i = 0; i < sh->nmerge; i++) {
         const Merge *m = &sh->merges[i];
         if (!row_shown(m->r1) || !col_shown(m->c1)) continue;
@@ -6722,8 +6747,8 @@ static void draw_grid(void)
     /* charts */
     for (int i = 0; i < sh->nchart; i++) {
         Chart *ch = &sh->charts[i];
-        float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
-              cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom;
+        float cx = gx0 + (ch->x - (abs_x(left_col) - (abs_x(EC) - abs_x(LC)))) * zoom,
+              cy = gy0 + (ch->y - (abs_y(top_row) - (abs_y(ER) - abs_y(LR)))) * zoom;
         draw_chart(ch, cx, cy, ch->w * zoom, ch->h * zoom, i == sel_chart);
     }
     /* the extra ranges, while the selection they go with stands */
@@ -7206,8 +7231,9 @@ static void grid_pointer(void)
             int hitc = -1, resz = 0;
             for (int i = sh->nchart - 1; i >= 0; i--) {
                 Chart *ch = &sh->charts[i];
-                float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
-                      cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom, w = ch->w * zoom, h = ch->h * zoom;
+                float cx = gx0 + (ch->x - (abs_x(left_col) - (abs_x(EC) - abs_x(LC)))) * zoom,
+                      cy = gy0 + (ch->y - (abs_y(top_row) - (abs_y(ER) - abs_y(LR)))) * zoom, w = ch->w * zoom,
+                      h = ch->h * zoom;
                 if (mx >= cx && mx < cx + w && my >= cy && my < cy + h) {
                     hitc = i;
                     resz = mx > cx + w - 12 && my > cy + h - 12;
@@ -7425,8 +7451,8 @@ static void grid_pointer(void)
                     break;
                 }
                 Chart *ch = &sh->charts[drag_idx];
-                ch->x = (int)((mx - drag_ox - gx0) / zoom + (abs_x(left_col) - abs_x(FC)));
-                ch->y = (int)((my - drag_oy - gy0) / zoom + (abs_y(top_row) - abs_y(FR)));
+                ch->x = (int)((mx - drag_ox - gx0) / zoom + (abs_x(left_col) - (abs_x(EC) - abs_x(LC))));
+                ch->y = (int)((my - drag_oy - gy0) / zoom + (abs_y(top_row) - (abs_y(ER) - abs_y(LR))));
                 if (ch->x < 0) ch->x = 0;
                 if (ch->y < 0) ch->y = 0;
                 book_modified = 1;
@@ -7438,8 +7464,8 @@ static void grid_pointer(void)
                     break;
                 }
                 Chart *ch = &sh->charts[drag_idx];
-                float cx = gx0 + (ch->x - (abs_x(left_col) - abs_x(FC))) * zoom,
-                      cy = gy0 + (ch->y - (abs_y(top_row) - abs_y(FR))) * zoom;
+                float cx = gx0 + (ch->x - (abs_x(left_col) - (abs_x(EC) - abs_x(LC)))) * zoom,
+                      cy = gy0 + (ch->y - (abs_y(top_row) - (abs_y(ER) - abs_y(LR)))) * zoom;
                 if (ch->type == CHART_PICTURE) { /* keeps its shape */
                     int pw = 0, ph = 0, w = (int)((mx - cx) / zoom);
                     long n = 0;
@@ -7696,6 +7722,20 @@ static void handle_key(const input_key_event *ev)
     }
     if (painting && ev->code == 0x29) { /* Esc puts the brush down */
         painting = 0;
+        return;
+    }
+    if (SH()->split && (ev->mods & INPUT_MOD_CTRL) && (ev->mods & INPUT_MOD_ALT) && ev->code >= 0x4F &&
+        ev->code <= 0x52) { /* Ctrl+Alt+arrows: the upper or left pane, never past where the other one starts */
+        int down = ev->code == 0x51 ? 1 : ev->code == 0x52 ? -1 : 0;
+        int over = ev->code == 0x4F ? 1 : ev->code == 0x50 ? -1 : 0;
+        if (FR && down) {
+            int to = SH()->lead_r + down;
+            if (to >= 0 && to <= top_row - FR) SH()->lead_r = (u16)to;
+        }
+        if (FC && over) {
+            int to = SH()->lead_c + over;
+            if (to >= 0 && to <= left_col - FC) SH()->lead_c = (u16)to;
+        }
         return;
     }
     if ((ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) && !(ev->mods & INPUT_MOD_CTRL) &&
@@ -8098,15 +8138,17 @@ static void handle_key(const input_key_event *ev)
 
 static void ensure_visible(void)
 {
-    if (ar < top_row && ar >= FR) top_row = ar;
-    if (ac < left_col && ac >= FC) left_col = ac;
-    for (; ar >= FR && top_row < ar; top_row++) {
+    if (SH()->split && FR && ar < LR) SH()->lead_r = (u16)ar; /* the upper pane follows it */
+    if (SH()->split && FC && ac < LC) SH()->lead_c = (u16)ac;
+    if (ar < top_row && ar >= ER) top_row = ar;
+    if (ac < left_col && ac >= EC) left_col = ac;
+    for (; ar >= ER && top_row < ar; top_row++) {
         float h = 0;
         for (int r = first_row(); r <= ar; r = next_row(r))
             h += rh(r);
         if (h <= grid_h()) break;
     }
-    for (; ac >= FC && left_col < ac; left_col++) {
+    for (; ac >= EC && left_col < ac; left_col++) {
         float w = 0;
         for (int c = first_col(); c <= ac; c = next_col(c))
             w += cw(c);
@@ -8275,17 +8317,23 @@ int main(int argc, char **argv)
             }
         }
         if (ui.wheel && !modal) {
-            top_row -= ui.wheel * 3;
-            if (top_row < 0) top_row = 0;
-            if (top_row > MAXR - 2) top_row = MAXR - 2;
+            if (SH()->split && FR && ui.my >= grid_y0() && ui.my < cell_sy(ER - 1) + rh(ER - 1)) {
+                int to = SH()->lead_r - ui.wheel * 3; /* over the upper pane, it is the one that moves */
+                if (to > top_row - FR) to = top_row - FR;
+                SH()->lead_r = (u16)(to < 0 ? 0 : to);
+            } else {
+                top_row -= ui.wheel * 3;
+                if (top_row < 0) top_row = 0;
+                if (top_row > MAXR - 2) top_row = MAXR - 2;
+            }
         }
         if (ar == sr && ac == sc && !editing) {
             const Merge *m = merge_at(ar, ac);
             if (m) ar = m->r1, ac = m->c1, sr = m->r2, sc = m->c2;
         }
         sheet_zoom(); /* after switching, undo or a new book */
-        if (top_row < FR) top_row = FR;
-        if (left_col < FC) left_col = FC;
+        if (top_row < ER) top_row = ER;
+        if (left_col < EC) left_col = EC;
         if (want_visible) {
             ensure_visible();
             want_visible = 0;

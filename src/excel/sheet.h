@@ -210,6 +210,8 @@ typedef struct {
     u8 no_grid, no_head;   /* gridlines, and row and column headings, switched off */
     u8 no_zero;            /* cells that come to nought are left blank */
     u8 frozen_r, frozen_c; /* rows and columns kept in view at the top and left */
+    u8 split;              /* they are the upper and left panes of a split instead, and scroll */
+    u16 lead_r, lead_c;    /* the row and column those panes start at; 0 while frozen */
 
     int maxr, maxc; /* used extents (0-based inclusive, -1 when empty) */
 } Sheet;

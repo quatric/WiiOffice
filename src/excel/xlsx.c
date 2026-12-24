@@ -976,6 +976,7 @@ static int map_numfmt(Styles *s, int id)
 /* ================================================================ sheet */
 typedef struct {
     Sheet *sh;
+    long split_x, split_y; /* where a split's bars are, in twips, until the rows' heights are known */
     int rule;
     int tinting, ntints; /* 1 + the bar or scale rule whose colours are being read */
     u32 tints[3];
@@ -1452,6 +1453,10 @@ static void sx_start(void *ud, const char *el, const char **a)
         const char *grid = attr(a, "showGridLines"), *head = attr(a, "showRowColHeaders");
         x->sh->no_grid = grid && (grid[0] == '0' || grid[0] == 'f');
         x->sh->no_head = head && (head[0] == '0' || head[0] == 'f');
+        const char *first = attr(a, "topLeftCell"); /* where the upper left pane starts, if there is a split */
+        int fr, fc;
+        if (first && !ref_parse(first, &fr, &fc) && fr >= 0 && fc >= 0 && fr < MAXR && fc < MAXC)
+            x->sh->lead_r = (u16)fr, x->sh->lead_c = (u16)fc;
         const char *rtl = attr(a, "rightToLeft");
         x->sh->rtl = rtl && (*rtl == '1' || *rtl == 't');
         const char *size = attr(a, "zoomScale");
@@ -1466,7 +1471,10 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->sh->cur_r = r, x->sh->cur_c = c;
     } else if (!strcmp(l, "pane")) {
         const char *state = attr(a, "state");
-        if (state && !strncmp(state, "frozen", 6)) {
+        if (!state || !strcmp(state, "split")) { /* bars placed by distance: see split_panes */
+            x->split_x = (v = attr(a, "xSplit")) ? atol(v) : 0;
+            x->split_y = (v = attr(a, "ySplit")) ? atol(v) : 0;
+        } else if (!strncmp(state, "frozen", 6)) {
             int across = (v = attr(a, "xSplit")) ? atoi(v) : 0, down = (v = attr(a, "ySplit")) ? atoi(v) : 0;
             x->sh->frozen_c = across > 0 && across < 64 ? across : 0;
             x->sh->frozen_r = down > 0 && down < 64 ? down : 0;
@@ -2274,6 +2282,31 @@ static void load_notes(const u8 *z, long zn, Sheet *sh, const char *sheet_path)
     free(cm);
 }
 
+/* A split says where its bars are as distances, which take in the headings. Rows are 15 twips to each of our
+ * units, as are columns. The starting cell means nothing without a split */
+#define HEAD_TALL 300
+#define HEAD_WIDE 520
+static void split_panes(SX *x)
+{
+    Sheet *sh = x->sh;
+    if (sh->frozen_r || sh->frozen_c || (x->split_x <= 0 && x->split_y <= 0)) {
+        sh->lead_r = sh->lead_c = 0;
+        return;
+    }
+    long to = x->split_y - HEAD_TALL, at = 0;
+    int n = 0;
+    while (x->split_y > 0 && n < 40 && sh->lead_r + n < MAXR && at + (long)(sh->rowh[sh->lead_r + n] * 15) / 2 < to)
+        at += (long)(sh->rowh[sh->lead_r + n++] * 15);
+    sh->frozen_r = (u8)n;
+    to = x->split_x - HEAD_WIDE, at = 0, n = 0;
+    while (x->split_x > 0 && n < 20 && sh->lead_c + n < MAXC && at + (long)(sh->colw[sh->lead_c + n] * 15) / 2 < to)
+        at += (long)(sh->colw[sh->lead_c + n++] * 15);
+    sh->frozen_c = (u8)n;
+    sh->split = sh->frozen_r || sh->frozen_c;
+    if (!sh->frozen_r) sh->lead_r = 0;
+    if (!sh->frozen_c) sh->lead_c = 0;
+}
+
 int xlsx_load(const char *path)
 {
     long zn;
@@ -2414,6 +2447,7 @@ int xlsx_load(const char *path)
         x->arrays = 0;
         if (!parse_xml(sd, n, sx_start, sx_end, sx_chars, x)) book_dropped++; /* the rest of a damaged sheet */
         if (x->arrays) fill_arrays(sh);
+        split_panes(x);
         free(sd);
         load_notes(z, zn, sh, sp);
         load_links(z, zn, sh, sp);
@@ -3027,8 +3061,28 @@ int xlsx_save(const char *path)
         if (sh->no_zero) buf_s(&sx, " showZeros=\"0\"");
         if (sh->zoompct) buf_f(&sx, " zoomScale=\"%d\" zoomScaleNormal=\"%d\"", sh->zoompct, sh->zoompct);
         if (sh->rtl) buf_s(&sx, " rightToLeft=\"1\"");
+        if (sh->split && (sh->lead_r || sh->lead_c)) {
+            char first[16];
+            ref_str(sh->lead_r, sh->lead_c, first);
+            buf_f(&sx, " topLeftCell=\"%s\"", first);
+        }
         buf_s(&sx, " workbookViewId=\"0\">");
-        if (sh->frozen_r || sh->frozen_c) {
+        if (sh->split && (sh->frozen_r || sh->frozen_c)) {
+            long tall = 0, wide = 0;
+            for (int k = 0; k < sh->frozen_r && sh->lead_r + k < MAXR; k++)
+                tall += (long)(sh->rowh[sh->lead_r + k] * 15);
+            for (int k = 0; k < sh->frozen_c && sh->lead_c + k < MAXC; k++)
+                wide += (long)(sh->colw[sh->lead_c + k] * 15);
+            char corner[16];
+            ref_str(sh->lead_r + sh->frozen_r, sh->lead_c + sh->frozen_c, corner);
+            buf_s(&sx, "<pane");
+            if (sh->frozen_c) buf_f(&sx, " xSplit=\"%ld\"", wide + HEAD_WIDE);
+            if (sh->frozen_r) buf_f(&sx, " ySplit=\"%ld\"", tall + HEAD_TALL);
+            buf_f(&sx, " topLeftCell=\"%s\" activePane=\"%s\"/>", corner,
+                  !sh->frozen_c   ? "bottomLeft"
+                  : !sh->frozen_r ? "topRight"
+                                  : "bottomRight");
+        } else if (sh->frozen_r || sh->frozen_c) {
             char corner[16];
             ref_str(sh->frozen_r, sh->frozen_c, corner);
             buf_s(&sx, "<pane");

@@ -5213,7 +5213,8 @@ typedef struct {
     char psextra[192];
     u8 vcentred;
     char fcrit[1024];
-    u8 hidden, no_grid, no_head, no_zero, frozen_r, frozen_c;
+    u8 hidden, no_grid, no_head, no_zero, frozen_r, frozen_c, split;
+    u16 lead_r, lead_c;
     Note notes[MAXNOTES];
     Link links[MAXLINKS];
     int nlinks;
@@ -5281,6 +5282,7 @@ BookSnap *book_snap(void)
         memcpy(d->protect, sh->protect, sizeof d->protect);
         d->hidden = sh->hidden, d->no_grid = sh->no_grid, d->no_head = sh->no_head, d->no_zero = sh->no_zero;
         d->frozen_r = sh->frozen_r, d->frozen_c = sh->frozen_c;
+        d->split = sh->split, d->lead_r = sh->lead_r, d->lead_c = sh->lead_c;
         memcpy(d->fcrit, sh->fcrit, sizeof d->fcrit);
         memcpy(d->foot, sh->foot, sizeof d->foot);
         memcpy(d->notes, sh->notes, sizeof d->notes);
@@ -5362,6 +5364,7 @@ void book_snap_restore(BookSnap *b)
         memcpy(sh->protect, d->protect, sizeof sh->protect);
         sh->hidden = d->hidden, sh->no_grid = d->no_grid, sh->no_head = d->no_head, sh->no_zero = d->no_zero;
         sh->frozen_r = d->frozen_r, sh->frozen_c = d->frozen_c;
+        sh->split = d->split, sh->lead_r = d->lead_r, sh->lead_c = d->lead_c;
         memcpy(sh->fcrit, d->fcrit, sizeof sh->fcrit);
         memcpy(sh->foot, d->foot, sizeof sh->foot);
         memcpy(sh->notes, d->notes, sizeof sh->notes);
