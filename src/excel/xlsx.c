@@ -905,7 +905,8 @@ typedef struct {
     Buf v, f, t;
     char ftype[12];
     int si;
-    char fref[24];
+    int arows, acols; /* the block of the array formula being read */
+    int arrays;       /* this sheet has some */
     struct {
         int r, c;
         char *f;
@@ -1272,6 +1273,16 @@ static void sx_start(void *ud, const char *el, const char **a)
         x->in_f = 1;
         if ((v = attr(a, "t"))) snprintf(x->ftype, sizeof x->ftype, "%s", v);
         if ((v = attr(a, "si"))) x->si = atoi(v);
+        x->arows = x->acols = 0;
+        const char *kind = attr(a, "t"), *ref = attr(a, "ref"), *colon = ref ? strchr(ref, ':') : NULL;
+        if (kind && !strcmp(kind, "array") && colon) {
+            char one[16];
+            int r1, c1, r2, c2;
+            snprintf(one, sizeof one, "%.*s", (int)(colon - ref), ref);
+            if (!ref_parse(one, &r1, &c1) && !ref_parse(colon + 1, &r2, &c2) && r2 >= r1 && c2 >= c1 && r2 < MAXR &&
+                c2 < MAXC && (r2 - r1 + 1) * (c2 - c1 + 1) > 1 && (r2 - r1 + 1) * (c2 - c1 + 1) <= 500)
+                x->arows = r2 - r1 + 1, x->acols = c2 - c1 + 1;
+        }
     } else if (x->in_c && !strcmp(l, "is"))
         x->in_is = 1, runs_reset(&x->runs);
     else if (x->in_is && !x->in_rph && strcmp(l, "rPh") && strcmp(l, "t"))
@@ -1284,6 +1295,50 @@ static void sx_start(void *ud, const char *el, const char **a)
         v = attr(a, "r:id");
         if (v) snprintf(x->drawing_rid, sizeof x->drawing_rid, "%s", v);
     }
+}
+
+/* gives the cells under an array formula's block their share of it, over the values the file cached for them */
+static void fill_arrays(Sheet *sh)
+{
+    for (int r = 0; r < MAXR; r++)
+        for (int c = 0; c < MAXC; c++) {
+            Cell *x = sh->cells[r][c];
+            if (!x || !x->isf || x->member || !x->arows) continue;
+            for (int i = 0; i < x->arows; i++)
+                for (int j = 0; j < x->acols; j++) {
+                    char f[520];
+                    if ((!i && !j) || !array_member(x->text, i, j, f, sizeof f)) continue;
+                    Cell *m = sheet_cell(sh, r + i, c + j, 1);
+                    if (!m) continue;
+                    free(m->text);
+                    free(m->vs);
+                    m->vs = NULL;
+                    m->text = strdup(f);
+                    m->isf = m->text != NULL;
+                    m->type = V_EMPTY;
+                    m->member = 1;
+                    m->arows = i, m->acols = j;
+                    m->rich = 0;
+                    m->gen = 0;
+                }
+        }
+}
+
+/* is every member of the block still what was put there? Only then can it be saved as one formula again */
+static int array_intact(Sheet *sh, int r, int c)
+{
+    const Cell *x = sheet_cell(sh, r, c, 0);
+    if (!x || !x->isf || x->member || !x->arows) return 0;
+    for (int i = 0; i < x->arows; i++)
+        for (int j = 0; j < x->acols; j++) {
+            if (!i && !j) continue;
+            char f[520];
+            const Cell *m = r + i < MAXR && c + j < MAXC ? sheet_cell(sh, r + i, c + j, 0) : NULL;
+            if (!m || !m->member || !m->isf || m->arows != i || m->acols != j ||
+                !array_member(x->text, i, j, f, sizeof f) || strcmp(f, m->text))
+                return 0;
+        }
+    return 1;
 }
 
 /* files mark functions newer than Excel 2007 with _xlfn., which is not shown here */
@@ -1407,6 +1462,9 @@ static void sx_end(void *ud, const char *el)
             if (out && out[0]) {
                 c->text = out;
                 c->isf = 1;
+                c->arows = x->arows, c->acols = x->acols;
+                if (x->arows) x->arrays = 1;
+                x->arows = x->acols = 0;
                 return;
             }
             free(out);
@@ -2055,7 +2113,9 @@ int xlsx_load(const char *path)
         x->ss = &ss;
         x->xf2style = xf2style;
         x->nxf = nxf;
+        x->arrays = 0;
         if (!parse_xml(sd, n, sx_start, sx_end, sx_chars, x)) book_dropped++; /* the rest of a damaged sheet */
+        if (x->arrays) fill_arrays(sh);
         free(sd);
         load_notes(z, zn, sh, sp);
         load_links(z, zn, sh, sp);
@@ -2734,14 +2794,25 @@ int xlsx_save(const char *path)
                         buf_s(&sx, " t=\"b\"");
                     else if (v.t == V_ERR)
                         buf_s(&sx, " t=\"e\"");
-                    if (formula_makes_lists(sh, x->text)) {
+                    int part =
+                        x->member && r >= x->arows && c >= x->acols && array_intact(sh, r - x->arows, c - x->acols);
+                    if (part)
+                        buf_s(&sx, ">");
+                    else if (array_intact(sh, r, c)) {
+                        char from[16], to[16];
+                        ref_str(r, c, from);
+                        ref_str(r + x->arows - 1, c + x->acols - 1, to);
+                        buf_f(&sx, "><f t=\"array\" ref=\"%s:%s\">", from, to);
+                    } else if (formula_makes_lists(sh, x->text)) {
                         char at[16];
                         ref_str(r, c, at);
                         buf_f(&sx, "><f t=\"array\" ref=\"%s\">", at);
                     } else
                         buf_s(&sx, "><f>");
-                    write_formula(&sx, x->text);
-                    buf_s(&sx, "</f>");
+                    if (!part) {
+                        write_formula(&sx, x->text);
+                        buf_s(&sx, "</f>");
+                    }
                     if (v.t == V_STR || v.t == V_ERR) {
                         buf_s(&sx, "<v>");
                         buf_esc(&sx, v.s, strlen(v.s));

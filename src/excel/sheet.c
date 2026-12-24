@@ -275,6 +275,8 @@ void sheet_clear_cell(Sheet *sh, int r, int c)
         x->isf = 0;
         x->num = 0;
         x->gen = 0;
+        x->arows = x->acols = 0;
+        x->member = 0;
     } else {
         cell_free(x);
         sh->cells[r][c] = NULL;
@@ -492,6 +494,8 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
     x->text = NULL;
     free(x->vs);
     x->vs = NULL;
+    x->arows = x->acols = 0;
+    x->member = 0;
     x->isf = 0;
     x->gen = 0;
     double v;
@@ -3623,6 +3627,11 @@ static Val eval_formula(Sheet *sh, const char *f)
     return v;
 }
 
+int array_member(const char *f, int i, int j, char *out, int n)
+{
+    return snprintf(out, n, "INDEX(%s,%d,%d)", f, i + 1, j + 1) < n;
+}
+
 int formula_makes_lists(Sheet *sh, const char *f)
 {
     list_made = 0;
@@ -3694,7 +3703,11 @@ static __attribute__((noinline)) int try_cell(Sheet *sh, Cell *x, Val *res)
     const Cell *outer_cell = working;
     Sheet *outer_sheet = working_sheet;
     working = x, working_sheet = sh;
-    *res = eval_formula(sh, x->text);
+    char first[520];
+    if (!x->member && x->arows && array_member(x->text, 0, 0, first, sizeof first))
+        *res = eval_formula(sh, first); /* the first cell of an array formula shows its first answer */
+    else
+        *res = eval_formula(sh, x->text);
     working = outer_cell, working_sheet = outer_sheet;
     list_made = outer;
     chain--;

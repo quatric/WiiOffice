@@ -69,9 +69,13 @@ typedef struct {
     double vn;
     char *vs;
     u32 gen;
-    u8 busy;  /* type: V_EMPTY, V_NUM, V_STR, or for a typed or loaded constant V_BOOL (in num) or V_ERR (in text) */
+    u8 busy;
     u16 rich; /* 1 + the formatted runs the text had in the file, which saving puts back while the words match */
-} Cell;
+    /* an array formula a file entered across a block: its first cell has the formula and the block's size; the
+     * others are members, holding INDEX() of it and how far they are from the first */
+    u16 arows, acols;
+    u8 member;
+} Cell; /* type: V_EMPTY, V_NUM, V_STR, or for a typed or loaded constant V_BOOL (in num) or V_ERR (in text) */
 
 /* A picture on a sheet is kept as one of its objects, beside the charts: type CHART_PICTURE, r1 its place in the
    workbook's picture store, sheet -1 so that nothing treats it as data */
@@ -260,6 +264,8 @@ int formula_makes_lists(Sheet *sh, const char *f);
    Writes them only when apply is set. Returns how many cells, 0 if the formula makes no list, -1 if something is in the
    way, -2 if it is too long */
 int sheet_spill(Sheet *sh, int r, int c, int apply);
+/* the formula of a member of the array formula f, i rows and j columns from its first cell; 0 if too long */
+int array_member(const char *f, int i, int j, char *out, int n);
 void val_text(const Val *v, u8 numfmt, char *out, int n); /* display string */
 void cell_display(Sheet *sh, int r, int c, char *out, int n);
 /* Flash Fill: works out how the typed cells of column c come from the columns to their left, and fills the rest.
