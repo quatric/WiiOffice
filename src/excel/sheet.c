@@ -373,6 +373,19 @@ static int parse_number(const char *s, double *out, int *pct)
 }
 
 /* an amount as people write one: $5, -$2.50, 1,234.50 or ($3,000); the format to show it in, or 0 */
+/* 1 1/2 or 0 3/4: a whole number, a space and a fraction. Without the whole number it would read as a date. */
+static int parse_fraction(const char *s, double *out)
+{
+    const char *p = s + (*s == '-');
+    int whole, num, den, used = 0;
+    if (!isdigit((unsigned char)*p) || sscanf(p, "%7d %3d/%3d%n", &whole, &num, &den, &used) != 3 || !used || p[used])
+        return 0;
+    const char *sp = strchr(p, ' ');
+    if (!sp || strchr(sp, '-') || strchr(sp, '+') || den < 1 || num >= den) return 0;
+    *out = (whole + (double)num / den) * (*s == '-' ? -1 : 1);
+    return 1;
+}
+
 static int parse_amount(const char *s, double *out)
 {
     char digits[64];
@@ -472,6 +485,15 @@ void sheet_set_input(Sheet *sh, int r, int c, const char *txt)
         if (pct && !style_get(x->style).numfmt) {
             CStyle s = style_get(x->style);
             s.numfmt = NF_PERCENT0;
+            s.code = 0;
+            x->style = style_intern(s);
+        }
+    } else if (parse_fraction(txt, &v)) {
+        x->type = V_NUM;
+        x->num = v;
+        if (!style_get(x->style).numfmt) {
+            CStyle s = style_get(x->style);
+            s.numfmt = NF_FRACTION;
             s.code = 0;
             x->style = style_intern(s);
         }
@@ -4006,7 +4028,8 @@ void cell_input_text(Sheet *sh, int r, int c, char *out, int n)
         const char *t = x->text ? x->text : "";
         double d;
         int pct;
-        if (parse_number(t, &d, &pct) || parse_time(t, &d) || parse_date(t, &d) || parse_datetime(t, &d) || t[0] == '=')
+        if (parse_number(t, &d, &pct) || parse_time(t, &d) || parse_date(t, &d) || parse_datetime(t, &d) ||
+            parse_fraction(t, &d) || t[0] == '=')
             snprintf(out, n, "'%s", t);
         else
             snprintf(out, n, "%s", t);
