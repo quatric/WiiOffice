@@ -2231,10 +2231,17 @@ int ed_column_width(int wider)
     for (int k = 0; k < cols; k++)
         all += wide[k] = known ? D.p[at].colw[k] : 1000;
     long step = all / 20, least = all / 20; /* a twentieth of the table at a time */
+    if (wider < 0) {                        /* all the same again */
+        if (!known) return 0;
+        step = 0;
+        memset(wide, 0, sizeof wide);
+    }
     int from = wider ? other : col, to = wider ? col : other;
     if (wide[from] - step < least) step = wide[from] - least;
-    if (step <= 0) return 0;
-    wide[from] -= step, wide[to] += step;
+    if (wider >= 0) {
+        if (step <= 0) return 0;
+        wide[from] -= step, wide[to] += step;
+    }
     int first = at, last = at;
     while (first > 0 && D.p[first - 1].tbl == cols)
         first--;

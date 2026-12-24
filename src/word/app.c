@@ -1620,6 +1620,7 @@ static void do_cmd(int cmd, int arg)
             popup_add("Delete column", CMD_COLDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Widen column", CMD_COLWIDTH, 1, 0xFFFFFFFF, 0);
             popup_add("Narrow column", CMD_COLWIDTH, 0, 0xFFFFFFFF, 0);
+            popup_add("Even columns", CMD_COLWIDTH, -1, 0xFFFFFFFF, 0);
             popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Table to text", CMD_TOTEXT, 0, 0xFFFFFFFF, 0);
             popup_add("Sort rows", CMD_ROWSORT, 0, 0xFFFFFFFF, 0);
@@ -1638,7 +1639,8 @@ static void do_cmd(int cmd, int arg)
     }
     case CMD_COLWIDTH:
         ck(0);
-        if (!ed_column_width(arg)) set_toast("That column cannot go any further.");
+        if (!ed_column_width(arg))
+            set_toast(arg < 0 ? "The columns are even already." : "That column cannot go any further.");
         want_scroll = 1;
         break;
     case CMD_TOTABLE:
