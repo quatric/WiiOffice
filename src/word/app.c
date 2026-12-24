@@ -764,6 +764,7 @@ static const HelpRow help_rows[] = {
     {"F9", "Update the contents list"},
     {"Ctrl+Alt+M", "Comment on a paragraph"},
     {"Ctrl+Alt+F / D", "Footnote, endnote"},
+    {"Ctrl+Alt+B / X", "New check box, tick it"},
     {"F6", "Jump to a heading"},
     {"Alt+Shift+Up / Down", "Move paragraph"},
     {"Ctrl+4 / 5 / 6", "Lines: 1, 1.5, 2"},
@@ -3222,6 +3223,17 @@ static void handle_key(const input_key_event *ev)
     }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && (ev->code == 0x09 || ev->code == 0x07)) { /* Ctrl+Alt+F, D */
         do_cmd(CMD_FOOTNOTE, ev->code == 0x07);
+        return;
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x05) { /* Ctrl+Alt+B */
+        do_cmd(CMD_CHECKBOX, 0);
+        return;
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x1B) { /* Ctrl+Alt+X */
+        if (ed_box_at_caret()) {
+            ck(0);
+            ed_box_tick();
+        }
         return;
     }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x10) { /* Ctrl+Alt+M */
