@@ -2389,6 +2389,22 @@ static void on_osk_formula(const char *s)
     book_touch();
 }
 
+/* shades the cells that have these words somewhere in them */
+static void on_osk_contains(const char *s)
+{
+    if (!*s) return;
+    char t[40], f[128], at[16];
+    int n = 0;
+    for (; *s && n < (int)sizeof t - 2; s++) {
+        if (*s == '"') t[n++] = '"'; /* doubled inside a formula's text */
+        t[n++] = *s;
+    }
+    t[n] = 0;
+    ref_str(rmin(), cmin(), at);
+    snprintf(f, sizeof f, "NOT(ISERROR(SEARCH(\"%s\",%s)))", t, at);
+    on_osk_formula(f);
+}
+
 static void on_osk_rule(const char *s)
 {
     char *end;
@@ -4915,6 +4931,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Equal to...", CMD_RULE, RULE_EQ, 0xFFFFFFFF, 0);
         ui_popup_add("Icon arrows", CMD_RULE, RULE_ICONS, 0xFFFFFFFF, 0);
         ui_popup_add("Traffic lights", CMD_RULE, RULE_ICONS + 100, 0xFFFFFFFF, 0);
+        ui_popup_add("Text contains...", CMD_RULE, RULE_FORMULA + 100, 0xFFFFFFFF, 0);
         ui_popup_add("Formula...", CMD_RULE, RULE_FORMULA, 0xFFFFFFFF, 0);
         break;
     case CMD_RULE: {
@@ -4922,6 +4939,10 @@ static void do_cmd(int cmd, int arg)
         const char *icons = arg == RULE_ICONS + 100 ? "3TrafficLights1|0|1;percent:0;percent:33;percent:67"
                                                     : "3Arrows|0|1;percent:0;percent:33;percent:67";
         if (arg == RULE_ICONS + 100) arg = RULE_ICONS;
+        if (arg == RULE_FORMULA + 100) {
+            ui_osk("Colour cells containing", "", 0, 30, on_osk_contains);
+            break;
+        }
         if (arg == RULE_FORMULA) {
             ui_osk("Colour where this is true (for the first cell)", "=", 0, 80, on_osk_formula);
             break;

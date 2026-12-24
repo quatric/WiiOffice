@@ -982,10 +982,12 @@ typedef struct {
     char icons[200];                /* the icon set being read; empty when none is */
     int iconing; /* 1 + its rule */ /* the conditional format being read, or -1 */
     Rule pend;
-    int in_formula; /* the number a highlight rule compares with */
-    int in_band;    /* 1 reading the page header, 2 the footer */
-    int spark;      /* inside a group of sparklines: 1 lines, 2 columns */
-    int spark_text; /* collecting one's range or its cell */
+    int in_formula;                  /* the number a highlight rule compares with */
+    int ranged;                      /* the block of rules being read names cells the sheet has */
+    char cell_op[20], first_of[200]; /* a comparison rule's operator, and the first of two bounds */
+    int in_band;                     /* 1 reading the page header, 2 the footer */
+    int spark;                       /* inside a group of sparklines: 1 lines, 2 columns */
+    int spark_text;                  /* collecting one's range or its cell */
     int spark_from[4];
     int in_filter; /* inside autoFilter; 2 once its choices proved too long to keep */
     int in_breaks; /* 1 reading the row page breaks, 2 the column ones */
@@ -1165,6 +1167,7 @@ static void sx_start(void *ud, const char *el, const char **a)
         }
     } else if (!strcmp(l, "conditionalFormatting")) {
         x->rule = -1;
+        x->ranged = 0;
         const char *ref = attr(a, "sqref");
         char one[16];
         int n = 0, r1, c1, r2, c2;
@@ -1182,9 +1185,13 @@ static void sx_start(void *ud, const char *el, const char **a)
             if (r1 >= 0 && c1 >= 0 && r2 < MAXR && c2 < MAXC && x->sh->nrule < MAXRULES) {
                 x->rule = x->sh->nrule;
                 x->pend = (Rule){r1, c1, r2, c2, 0};
+                x->ranged = 1;
             }
         }
     } else if (!strcmp(l, "cfRule")) {
+        if (x->ranged && x->sh->nrule < MAXRULES) x->rule = x->sh->nrule; /* each of the block's rules in turn */
+        x->pend.type = 0, x->pend.val = 0, x->pend.fill = x->pend.ink = x->pend.mid = 0;
+        x->cell_op[0] = x->first_of[0] = 0;
         const char *t = attr(a, "type");
         if (x->rule >= 0 && t && (!strcmp(t, "dataBar") || !strcmp(t, "colorScale"))) {
             x->pend.type = !strcmp(t, "dataBar") ? RULE_BAR : RULE_SCALE;
@@ -1223,7 +1230,11 @@ static void sx_start(void *ud, const char *el, const char **a)
             x->pend.val = 0;
             x->iconing = x->sh->nrule + 1; /* added when its thresholds are in */
             x->icons[0] = 0;
-        } else if (x->rule >= 0 && t && !strcmp(t, "expression")) {
+        } else if (x->rule >= 0 && t &&
+                   (!strcmp(t, "expression") || !strcmp(t, "containsText") || !strcmp(t, "notContainsText") ||
+                    !strcmp(t, "beginsWith") || !strcmp(t, "endsWith") || !strcmp(t, "notContainsBlanks") ||
+                    !strcmp(t, "containsErrors") || !strcmp(t, "notContainsErrors") || !strcmp(t, "timePeriod"))) {
+            /* each of these comes with the formula that says what it means */
             const char *id = attr(a, "dxfId");
             int d = id ? atoi(id) : -1;
             x->pend.type = RULE_FORMULA;
@@ -1235,6 +1246,13 @@ static void sx_start(void *ud, const char *el, const char **a)
                 x->pend.type = !strcmp(op, "greaterThan") ? RULE_GT : RULE_LT;
             else if (op && !strcmp(op, "equal"))
                 x->pend.type = RULE_EQ;
+            else
+                x->pend.type = RULE_FORMULA;
+            if (op && strlen(op) < sizeof x->cell_op) strcpy(x->cell_op, op);
+            const char *id = attr(a, "dxfId");
+            int d = id ? atoi(id) : -1;
+            x->pend.fill = d >= 0 && d < MAXDXF ? file_dxf[d].fill : 0;
+            x->pend.ink = d >= 0 && d < MAXDXF ? file_dxf[d].ink : 0;
         }
     } else if (!strcmp(l, "formula") && x->rule >= 0 && x->pend.type >= RULE_GT) {
         x->in_formula = 1;
@@ -1596,14 +1614,39 @@ static void sx_end(void *ud, const char *el)
         x->in_formula = 0;
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
         double v = strtod(txt, &end);
-        /* a rule that compares with another cell or a formula is not one this can draw */
-        if (x->rule >= 0 && x->pend.type == RULE_FORMULA) {
-            int kept = x->cf.n && x->cf.n < 400 ? rule_formula_keep(txt) : 0;
+        if (x->rule < 0 || !x->cf.n || x->cf.n >= sizeof x->first_of) {
+            x->rule = -1;
+            return;
+        }
+        int two = !strcmp(x->cell_op, "between") || !strcmp(x->cell_op, "notBetween");
+        if (two && !x->first_of[0]) {
+            strcpy(x->first_of, txt);
+            return;
+        }
+        char built[512];
+        if (x->cell_op[0] && !(x->pend.type != RULE_FORMULA && end != txt && !*end)) {
+            /* compared with another cell, text or a sum, or in a way only a formula says */
+            static const char *const op[][2] = {
+                {"greaterThan", ">"},         {"lessThan", "<"},        {"equal", "="}, {"notEqual", "<>"},
+                {"greaterThanOrEqual", ">="}, {"lessThanOrEqual", "<="}};
+            char at[16];
+            ref_str(x->pend.r1, x->pend.c1, at);
+            built[0] = 0;
+            if (two)
+                snprintf(built, sizeof built, x->cell_op[0] == 'b' ? "AND(%s>=(%s),%s<=(%s))" : "OR(%s<(%s),%s>(%s))",
+                         at, x->first_of, at, txt);
+            for (int k = 0; !two && k < 6; k++)
+                if (!strcmp(x->cell_op, op[k][0])) snprintf(built, sizeof built, "%s%s(%s)", at, op[k][1], txt);
+            x->pend.type = RULE_FORMULA;
+            txt = built;
+        }
+        if (x->pend.type == RULE_FORMULA) {
+            int kept = txt[0] ? rule_formula_keep(txt) : 0;
             if (kept && x->sh->nrule < MAXRULES) {
                 x->pend.val = kept;
                 x->sh->rules[x->sh->nrule++] = x->pend;
             }
-        } else if (x->rule >= 0 && end != txt && !*end && x->sh->nrule < MAXRULES) {
+        } else if (end != txt && !*end && x->sh->nrule < MAXRULES) {
             x->pend.val = v;
             x->sh->rules[x->sh->nrule++] = x->pend;
         }
