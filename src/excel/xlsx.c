@@ -670,16 +670,31 @@ static u32 tinted(u32 rgb, double by)
     return out;
 }
 
-/* attributes with a theme colour turned into the colour itself, so it is shown, and saved without the theme */
+/* attributes with a theme or numbered colour turned into the colour itself, so it is shown, and saved as it looks */
 static const char **themed(const char **a, const char **out, char *rgb)
 {
-    const char *which = attr(a, "theme"), *tint = attr(a, "tint");
-    int i = which ? atoi(which) : -1;
-    if (i < 0 || i > 9) return a;
+    /* the palette a number names, from 8 up; 64 and 65 are whatever the system's text and paper are */
+    static const u32 palette[56] = {0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF,
+                                    0x800000, 0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080,
+                                    0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF,
+                                    0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF, 0x800080, 0x800000, 0x008080, 0x0000FF,
+                                    0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99,
+                                    0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696,
+                                    0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399, 0x333333};
+    const char *which = attr(a, "theme"), *number = attr(a, "indexed"), *tint = attr(a, "tint");
+    int i = which ? atoi(which) : -1, k = number ? atoi(number) : -1;
+    u32 from;
+    if (i >= 0 && i <= 9)
+        from = theme_rgb[i];
+    else if (k >= 0 && k < 64)
+        from = palette[k < 8 ? k : k - 8];
+    else
+        return a;
     int n = 0;
-    for (int k = 0; a[k] && n < 20; k += 2)
-        if (strcmp(a[k], "theme") && strcmp(a[k], "tint") && strcmp(a[k], "rgb")) out[n++] = a[k], out[n++] = a[k + 1];
-    snprintf(rgb, 12, "FF%06X", (unsigned)tinted(theme_rgb[i], tint ? strtod(tint, NULL) : 0));
+    for (int j = 0; a[j] && n < 20; j += 2)
+        if (strcmp(a[j], "theme") && strcmp(a[j], "indexed") && strcmp(a[j], "tint") && strcmp(a[j], "rgb"))
+            out[n++] = a[j], out[n++] = a[j + 1];
+    snprintf(rgb, 12, "FF%06X", (unsigned)tinted(from, tint ? strtod(tint, NULL) : 0));
     out[n++] = "rgb", out[n++] = rgb;
     out[n] = NULL;
     return out;
