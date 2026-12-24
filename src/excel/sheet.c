@@ -135,6 +135,28 @@ int ref_parse(const char *s, int *r, int *c)
     return 0;
 }
 
+/* whole columns (A:C) or whole rows (2:5) written at s: 1 for columns, 2 for rows, 0 for neither. from and to are
+ * counted from nought as written, money says which ends have a $, end is what follows */
+static int whole_ref(const char *s, const char **end, int *from, int *to, int money[2])
+{
+    int kind = 0;
+    for (int k = 0; k < 2; k++) {
+        if (k && *s++ != ':') return 0;
+        money[k] = *s == '$';
+        s += money[k];
+        int v = 0, n = 0, rows = isdigit((unsigned char)*s) != 0;
+        if (k && kind != rows + 1) return 0;
+        kind = rows + 1;
+        for (; rows ? isdigit((unsigned char)*s) && n < 7 : isalpha((unsigned char)*s) && n < 3; s++, n++)
+            v = rows ? v * 10 + (*s - '0') : v * 26 + (toupper((unsigned char)*s) - 'A' + 1);
+        if (!n || v < 1 || isalnum((unsigned char)*s) || *s == '_' || *s == '.' || *s == '$' || *s == '(' || *s == '!')
+            return 0;
+        *(k ? to : from) = v - 1;
+    }
+    *end = s;
+    return kind;
+}
+
 /* ------------------------------------------------------------ book */
 Sheet *book_add_sheet(const char *name)
 {
@@ -1780,6 +1802,32 @@ bad:
     return verr("#VALUE!");
 }
 
+/* the cells that A:C or 2:5 stands for on a sheet; 0 if s is neither */
+static int whole_range(Parser *p, const char *s, Sheet *target, Val *out)
+{
+    const char *end;
+    int from, to, money[2];
+    int kind = whole_ref(s, &end, &from, &to, money);
+    if (!kind) return 0;
+    p->p = end;
+    if (from > to) {
+        int t = from;
+        from = to;
+        to = t;
+    }
+    int last = kind == 1 ? MAXC - 1 : MAXR - 1;
+    if (!target || from > last) {
+        *out = verr("#REF!");
+        return 1;
+    }
+    if (to > last) to = last;
+    int si = 0;
+    for (int i = 0; i < B.n; i++)
+        if (B.s[i] == target) si = i;
+    *out = kind == 1 ? range_val(si, 0, from, MAXR - 1, to) : range_val(si, from, 0, to, MAXC - 1);
+    return 1;
+}
+
 static Val parse_primary_inner(Parser *p)
 {
     skip_ws(p);
@@ -1818,6 +1866,10 @@ static Val parse_primary_inner(Parser *p)
             p->err = 1;
         p->p = s;
         return vstr(buf);
+    }
+    if (isdigit((unsigned char)*s)) {
+        Val v;
+        if (whole_range(p, s, p->sh, &v)) return v;
     }
     if (isdigit((unsigned char)*s) || (*s == '.' && isdigit((unsigned char)s[1]))) {
         char *e;
@@ -1861,6 +1913,8 @@ static Val parse_primary_inner(Parser *p)
                 if (!target) target = NULL;
             }
         }
+        Val whole;
+        if (whole_range(p, q, target, &whole)) return whole;
         /* identifier */
         const char *e = q;
         while (isalnum((unsigned char)*e) || *e == '_' || *e == '.' || *e == '$')
@@ -4113,6 +4167,26 @@ static const char *ref_text, *ref_from, *ref_to; /* the formula, and the referen
 static const char *ref_prefix; /* set by a callback to replace the "Sheet!" in front; "" takes it away */
 
 /* walk refs in a formula and rewrite them */
+/* where one end of a whole column or row goes. It is asked about cells at both ends of the line: if only some move,
+ * the line has not moved; if it is deleted, the next one inwards takes its place */
+static int whole_moved(int (*fn)(void *, int *, int *, int, int, const char *, int), void *ctx, int kind, int *at,
+                       int money, int inwards, int span, const char *sheet, int sl)
+{
+    for (int step = 0; step <= span && step < MAXR; step++) {
+        int here = *at + inwards * step, got[2], ok[2];
+        for (int k = 0; k < 2; k++) {
+            int far = k ? (kind == 1 ? MAXR - 1 : MAXC - 1) : 0;
+            int r = kind == 1 ? far : here, c = kind == 1 ? here : far;
+            ok[k] = fn(ctx, &r, &c, kind == 2 && money, kind == 1 && money, sheet, sl) == 0;
+            got[k] = kind == 1 ? c : r;
+        }
+        if (!ok[0] && !ok[1]) continue;
+        *at = ok[0] && ok[1] ? (got[0] == got[1] ? got[0] : here) : ok[0] ? got[0] : got[1];
+        return 1;
+    }
+    return 0;
+}
+
 static void rewrite_refs(const char *src, char *out, int n,
                          int (*fn)(void *, int *, int *, int, int, const char *, int), void *ctx)
 {
@@ -4132,7 +4206,10 @@ static void rewrite_refs(const char *src, char *out, int n,
             continue;
         }
         int boundary = p == src || !(isalnum((unsigned char)p[-1]) || p[-1] == '_' || p[-1] == '.' || p[-1] == '$');
-        if (boundary && (isalpha((unsigned char)*p) || *p == '$' || *p == '\'')) {
+        const char *we;
+        int wf, wt, wm[2];
+        if (boundary && (isalpha((unsigned char)*p) || *p == '$' || *p == '\'' ||
+                         (isdigit((unsigned char)*p) && whole_ref(p, &we, &wf, &wt, wm)))) {
             const char *q = p;
             int before_prefix = o;
             int quoted = 0;
@@ -4173,6 +4250,28 @@ static void rewrite_refs(const char *src, char *out, int n,
             } else if (quoted) {
                 sheet_prefix = cur_sheet;
                 sl = cur_len;
+            }
+            int wk = whole_ref(q, &we, &wf, &wt, wm);
+            if (wk) {
+                ref_text = src, ref_from = q, ref_to = we, ref_prefix = NULL;
+                int end[2] = {wf, wt}, good = 1;
+                for (int k = 0; k < 2; k++)
+                    good &= whole_moved(fn, ctx, wk, &end[k], wm[k], k ? -1 : 1, abs(wt - wf), sheet_prefix, sl);
+                int w;
+                if (!good)
+                    w = snprintf(out + o, n - o, "#REF!");
+                else if (wk == 2)
+                    w = snprintf(out + o, n - o, "%s%d:%s%d", wm[0] ? "$" : "", end[0] + 1, wm[1] ? "$" : "",
+                                 end[1] + 1);
+                else {
+                    char c1[8], c2[8];
+                    col_name(end[0], c1);
+                    col_name(end[1], c2);
+                    w = snprintf(out + o, n - o, "%s%s:%s%s", wm[0] ? "$" : "", c1, wm[1] ? "$" : "", c2);
+                }
+                if (w > 0) o += (o + w < n) ? w : (n - 1 - o);
+                p = we;
+                continue;
             }
             const char *t = q;
             int ca = 0, ra = 0, col = 0, nl = 0, row = 0;
