@@ -69,6 +69,7 @@ typedef struct {
     char *vs;
     u32 gen;
     u8 busy;
+    u16 rich; /* 1 + the formatted runs the text had in the file, which saving puts back while the words match */
 } Cell;
 
 /* A picture on a sheet is kept as one of its objects, beside the charts: type CHART_PICTURE, r1 its place in the

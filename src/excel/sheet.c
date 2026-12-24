@@ -5089,7 +5089,9 @@ void book_snap_restore(BookSnap *b)
     if (!b) return;
     for (int i = 0; i < B.n; i++)
         sheet_free(B.s[i]);
+    int iterate = B.iterate;
     memset(&B, 0, sizeof B);
+    B.iterate = iterate;
     for (int i = 0; i < b->n; i++) {
         Sheet *sh = book_add_sheet(b->s[i].name);
         if (!sh) continue;

@@ -252,21 +252,91 @@ static int iso_serial(const char *s, double *out)
     return 1;
 }
 
+/* ================================================================ formatted runs */
+/* Text with bold or colour on only part of it is shown plain, but its runs are remembered as they came, so that
+ * saving a cell whose words are unchanged gives them back */
+#define MAXRICH 600
+static struct {
+    char *plain, *xml;
+} rich[MAXRICH];
+static int nrich;
+
+static void rich_clear(void)
+{
+    while (nrich)
+        nrich--, free(rich[nrich].plain), free(rich[nrich].xml);
+}
+
+typedef struct {
+    Buf xml, run;
+    int in_r, in_rpr, styled;
+} Runs;
+
+static void runs_reset(Runs *r)
+{
+    buf_clear(&r->xml);
+    buf_clear(&r->run);
+    r->in_r = r->in_rpr = r->styled = 0;
+}
+
+static void runs_start(Runs *r, const char *l, const char **a)
+{
+    if (!strcmp(l, "r"))
+        r->in_r = 1, buf_s(&r->xml, "<r>");
+    else if (r->in_r && !strcmp(l, "rPr"))
+        r->in_rpr = r->styled = 1, buf_s(&r->xml, "<rPr>");
+    else if (r->in_rpr) {
+        buf_f(&r->xml, "<%.20s", l);
+        for (int k = 0; a[k]; k += 2) {
+            buf_f(&r->xml, " %.20s=\"", local(a[k]));
+            buf_esc(&r->xml, a[k + 1], strlen(a[k + 1]));
+            buf_s(&r->xml, "\"");
+        }
+        buf_s(&r->xml, "/>");
+    }
+}
+
+static void runs_end(Runs *r, const char *l)
+{
+    if (r->in_rpr && !strcmp(l, "rPr"))
+        r->in_rpr = 0, buf_s(&r->xml, "</rPr>");
+    else if (r->in_r && !strcmp(l, "r")) {
+        buf_s(&r->xml, "<t xml:space=\"preserve\">");
+        buf_esc(&r->xml, r->run.b ? (char *)r->run.b : "", r->run.n);
+        buf_s(&r->xml, "</t></r>");
+        buf_clear(&r->run);
+        r->in_r = 0;
+    }
+}
+
+/* the number for a cell's text, once it is all in; 0 when it was plain */
+static u16 runs_keep(const Runs *r, const char *plain)
+{
+    if (!r->styled || !plain || nrich >= MAXRICH || r->xml.n <= 0 || r->xml.n > 6000) return 0;
+    rich[nrich].plain = strdup(plain);
+    rich[nrich].xml = strdup((char *)r->xml.b);
+    if (!rich[nrich].plain || !rich[nrich].xml) return 0;
+    return ++nrich;
+}
+
 /* ================================================================ shared strings */
 typedef struct {
     char **s;
     int n, cap;
     int in_si, in_t, in_rph;
     Buf cur;
+    Runs runs;
+    u16 *ri; /* each string's runs */
 } SS;
 static void ss_start(void *ud, const char *el, const char **a)
 {
     SS *s = ud;
-    (void)a;
     const char *l = local(el);
+    if (s->in_si) runs_start(&s->runs, l, a);
     if (!strcmp(l, "si")) {
         s->in_si = 1;
         buf_clear(&s->cur);
+        runs_reset(&s->runs);
     } else if (!strcmp(l, "rPh"))
         s->in_rph = 1;
     else if (!strcmp(l, "t") && s->in_si && !s->in_rph)
@@ -276,6 +346,7 @@ static void ss_end(void *ud, const char *el)
 {
     SS *s = ud;
     const char *l = local(el);
+    if (s->in_si) runs_end(&s->runs, l);
     if (!strcmp(l, "t"))
         s->in_t = 0;
     else if (!strcmp(l, "rPh"))
@@ -289,11 +360,17 @@ static void ss_end(void *ud, const char *el)
                 return;
             }
             s->s = p;
+            u16 *q = realloc(s->ri, nc * sizeof *q);
+            if (!q) {
+                s->in_si = 0;
+                return;
+            }
+            s->ri = q;
             s->cap = nc;
         }
         char *copy = strdup(s->cur.b ? (char *)s->cur.b : "");
         if (copy) decode_text(copy);
-        if (copy) s->s[s->n++] = copy;
+        if (copy) s->ri[s->n] = runs_keep(&s->runs, copy), s->s[s->n++] = copy;
         s->in_si = 0;
     }
 }
@@ -301,6 +378,7 @@ static void ss_chars(void *ud, const char *t, int n)
 {
     SS *s = ud;
     if (s->in_t) buf_put(&s->cur, t, n);
+    if (s->in_t && s->runs.in_r) buf_put(&s->runs.run, t, n);
 }
 
 /* ================================================================ styles */
@@ -577,6 +655,7 @@ typedef struct {
     PickList list;
     Buf cf;
     SS *ss;
+    Runs runs;
     u16 *xf2style;
     int nxf;
     int in_c, in_v, in_f, in_t, in_is, in_rph, r, c, row_ht_set;
@@ -953,7 +1032,9 @@ static void sx_start(void *ud, const char *el, const char **a)
         if ((v = attr(a, "t"))) snprintf(x->ftype, sizeof x->ftype, "%s", v);
         if ((v = attr(a, "si"))) x->si = atoi(v);
     } else if (x->in_c && !strcmp(l, "is"))
-        x->in_is = 1;
+        x->in_is = 1, runs_reset(&x->runs);
+    else if (x->in_is && !x->in_rph && strcmp(l, "rPh") && strcmp(l, "t"))
+        runs_start(&x->runs, l, a);
     else if (x->in_c && !strcmp(l, "rPh"))
         x->in_rph = 1;
     else if (x->in_c && x->in_is && !x->in_rph && !strcmp(l, "t"))
@@ -1049,6 +1130,8 @@ static void sx_end(void *ud, const char *el)
         x->in_f = 0;
     else if (!strcmp(l, "t"))
         x->in_t = 0;
+    else if (x->in_is && !x->in_rph && (!strcmp(l, "r") || !strcmp(l, "rPr")))
+        runs_end(&x->runs, l);
     else if (!strcmp(l, "is"))
         x->in_is = 0;
     else if (!strcmp(l, "rPh"))
@@ -1092,6 +1175,7 @@ static void sx_end(void *ud, const char *el)
             if (i >= 0 && i < x->ss->n && x->ss->s[i]) {
                 c->type = V_STR;
                 c->text = strdup(x->ss->s[i]);
+                c->rich = x->ss->ri[i];
             }
         } else if (!strcmp(x->type, "str") || !strcmp(x->type, "e")) {
             c->type = V_STR;
@@ -1101,6 +1185,7 @@ static void sx_end(void *ud, const char *el)
             c->type = V_STR;
             c->text = strdup(x->t.b ? (char *)x->t.b : "");
             if (c->text) decode_text(c->text);
+            c->rich = runs_keep(&x->runs, c->text);
         } else if (!strcmp(x->type, "d") && iso_serial(vt, &c->num)) {
             c->type = V_NUM;
             CStyle st = style_get(c->style);
@@ -1126,6 +1211,8 @@ static void sx_chars(void *ud, const char *t, int n)
         buf_put(&x->v, t, n);
     else if (x->in_f)
         buf_put(&x->f, t, n);
+    else if (x->in_t && x->runs.in_r && x->in_is)
+        buf_put(&x->t, t, n), buf_put(&x->runs.run, t, n);
     else if (x->in_t)
         buf_put(&x->t, t, n);
 }
@@ -1623,6 +1710,7 @@ int xlsx_load(const char *path)
         free(rx);
     }
 
+    rich_clear();
     SS ss;
     memset(&ss, 0, sizeof ss);
     u8 *sx = zip_extract(z, zn, "xl/sharedStrings.xml", &n);
@@ -1631,6 +1719,8 @@ int xlsx_load(const char *path)
         free(sx);
     }
     free(ss.cur.b);
+    free(ss.runs.xml.b);
+    free(ss.runs.run.b);
 
     Styles *st = calloc(1, sizeof *st);
     u16 *xf2style = calloc(MAXXF, sizeof(u16));
@@ -1639,6 +1729,8 @@ int xlsx_load(const char *path)
         for (int i = 0; i < ss.n; i++)
             free(ss.s[i]);
         free(ss.s);
+        free(ss.ri);
+        free(ss.ri);
         free(st);
         free(xf2style);
         free(info);
@@ -1726,6 +1818,8 @@ int xlsx_load(const char *path)
         free(x->v.b);
         free(x->f.b);
         free(x->t.b);
+        free(x->runs.xml.b);
+        free(x->runs.run.b);
         free(x->cf.b);
         free(x);
         ok = 1;
@@ -1733,6 +1827,7 @@ int xlsx_load(const char *path)
     for (int i = 0; i < ss.n; i++)
         free(ss.s[i]);
     free(ss.s);
+    free(ss.ri);
     for (int i = 0; i < info->nnames; i++)
         load_name(info->names[i].name, info->names[i].ref);
     for (int i = 0; i < B.n; i++) {
@@ -2393,6 +2488,12 @@ int xlsx_save(const char *path)
                     buf_f(&sx, "><v>%.17g</v></c>", x->num);
                 else if (x->type == V_STR) {
                     const char *t = x->text ? x->text : "";
+                    if (x->rich && x->rich <= nrich && !strcmp(rich[x->rich - 1].plain, t)) {
+                        buf_s(&sx, " t=\"inlineStr\"><is>");
+                        buf_s(&sx, rich[x->rich - 1].xml);
+                        buf_s(&sx, "</is></c>");
+                        continue;
+                    }
                     buf_s(&sx, " t=\"inlineStr\"><is><t xml:space=\"preserve\">");
                     const char *done = t;
                     for (const char *u = t; *u; u++)
