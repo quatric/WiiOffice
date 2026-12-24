@@ -151,6 +151,7 @@ enum {
     CMD_NAMEMENU,
     CMD_NAMEGO,
     CMD_NAMEDEF,
+    CMD_NAMEMAKE,
     CMD_NAMEDEL,
     CMD_HELP,
     CMD_AUTOFIT,
@@ -867,6 +868,7 @@ static const HelpRow help_rows[] = {
     {"F9", "Recalculate"},
     {"Ctrl+Backspace", "Show the active cell"},
     {"Ctrl+F3", "Named ranges"},
+    {"Ctrl+Shift+F3", "Names from headings"},
     {"Ctrl+`", "Show formulas"},
     {"Ctrl+Shift+~", "General format"},
     {"Ctrl+Shift+!", "Thousands format"},
@@ -990,6 +992,62 @@ static void on_osk_namebox(const char *s)
     }
     book_touch();
     ui_toast("Name added.");
+}
+
+/* a heading as a name: its spaces and signs become underscores; 0 if it still cannot be one */
+static int heading_name(int r, int c, char *out, int size)
+{
+    char t[64];
+    cell_display(SH(), r, c, t, sizeof t);
+    int n = 0;
+    for (const char *s = t; *s && n < size - 1 && n < 31; s++) {
+        u8 ch = (u8)*s;
+        if (isalnum(ch) || ch == '_' || ch == '.' || ch >= 0x80)
+            out[n++] = *s;
+        else if (n && out[n - 1] != '_')
+            out[n++] = '_';
+    }
+    while (n && out[n - 1] == '_')
+        n--;
+    out[n] = 0;
+    return n && name_valid(out);
+}
+
+/* a name for each column from its heading, or for each row from its label when the selection is one row or its
+ * top is not headings */
+static void names_from_selection(void)
+{
+    int r1 = rmin(), c1 = cmin(), r2 = rmax(), c2 = cmax(), made = 0;
+    char name[40];
+    for (; r2 > r1; r2--) { /* a whole column or row selected stops where the cells do */
+        char t[8] = "";
+        for (int c = c1; c <= c2 && !t[0]; c++)
+            cell_display(SH(), r2, c, t, sizeof t);
+        if (t[0]) break;
+    }
+    for (; c2 > c1; c2--) {
+        char t[8] = "";
+        for (int r = r1; r <= r2 && !t[0]; r++)
+            cell_display(SH(), r, c2, t, sizeof t);
+        if (t[0]) break;
+    }
+    int tops = r2 > r1 && heading_name(r1, c2, name, sizeof name); /* the last column's top, past any corner */
+    if (!tops && c2 <= c1) {
+        ui_toast("Select the headings together with the cells they head.");
+        return;
+    }
+    ckpt();
+    if (tops)
+        for (int c = c1; c <= c2; c++)
+            made += heading_name(r1, c, name, sizeof name) && name_set(name, B.active, r1 + 1, c, r2, c);
+    else
+        for (int r = r1; r <= r2; r++)
+            made += heading_name(r, c1, name, sizeof name) && name_set(name, B.active, r, c1 + 1, r, c2);
+    static char said[64];
+    snprintf(said, sizeof said, made ? "%d name%s made." : "No heading there can be a name.", made,
+             made == 1 ? "" : "s");
+    if (made) book_touch();
+    ui_toast(said);
 }
 
 /* the name that is exactly the selection, or -1 */
@@ -4661,12 +4719,16 @@ static void do_cmd(int cmd, int arg)
     case CMD_NAMEMENU:
         ui_popup_open(px_, py_);
         ui_popup_add("Name the selection...", CMD_NAMEDEF, 0, 0xFFFFFFFF, 0);
+        ui_popup_add("Create from headings", CMD_NAMEMAKE, 0, 0xFFFFFFFF, 0);
         if (name_of_selection() >= 0) ui_popup_add("Delete this name", CMD_NAMEDEL, 0, 0xFFFFFFFF, 0);
         for (int i = 0; i < B.nnames && i < 100; i++)
             ui_popup_add(B.names[i].name, CMD_NAMEGO, i, 0xFFFFFFFF, 0);
         break;
     case CMD_NAMEGO:
         if (arg >= 0 && arg < B.nnames) go_to(B.names[arg].name);
+        break;
+    case CMD_NAMEMAKE:
+        names_from_selection();
         break;
     case CMD_NAMEDEF:
         ui_osk("Name for the selected cells", "", 0, 31, on_osk_namebox);
@@ -7876,10 +7938,15 @@ static void handle_key(const input_key_event *ev)
         want_visible = 1;
         return;
     }
-    if ((ev->mods & INPUT_MOD_SHIFT) && ev->code == 0x3C) { /* Shift+F3: insert a function */
+    if ((ev->mods & INPUT_MOD_SHIFT) && !(ev->mods & INPUT_MOD_CTRL) &&
+        ev->code == 0x3C) { /* Shift+F3: insert a function */
         px_ = 200;
         py_ = 120;
         do_cmd(CMD_FUNCMENU, 0);
+        return;
+    }
+    if ((ev->mods & INPUT_MOD_CTRL) && (ev->mods & INPUT_MOD_SHIFT) && ev->code == 0x3C) { /* names from headings */
+        do_cmd(CMD_NAMEMAKE, 0);
         return;
     }
     if ((ev->mods & INPUT_MOD_CTRL) && ev->code == 0x3C) { /* Ctrl+F3: names */
