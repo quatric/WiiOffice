@@ -5635,6 +5635,55 @@ static int rule_true(Sheet *sh, const Rule *q, int r, int c)
     return (v.t == V_NUM || v.t == V_BOOL) && v.n != 0;
 }
 
+int icon_boxes(int shape, float size, float box[8][4])
+{
+    int n = 0;
+    float s = size;
+#define BOX(x, y, w, h) (box[n][0] = (x), box[n][1] = (y), box[n][2] = (w), box[n][3] = (h), n++)
+    if (shape == ICON_UP || shape == ICON_DOWN) { /* a head of three steps and a stem */
+        for (int i = 0; i < 3; i++) {
+            float w = s * (i + 1) / 3, y = shape == ICON_UP ? s * i / 6 : s - s * (i + 1) / 6;
+            BOX((s - w) / 2, y, w, s / 6 + 0.5f);
+        }
+        BOX(s * 0.36f, shape == ICON_UP ? s / 2 : 0, s * 0.28f, s / 2);
+    } else if (shape == ICON_SIDE) {
+        for (int i = 0; i < 3; i++) {
+            float h = s * (i + 1) / 3;
+            BOX(s - s * (i + 1) / 6, (s - h) / 2, s / 6 + 0.5f, h);
+        }
+        BOX(0, s * 0.36f, s / 2, s * 0.28f);
+    } else { /* a round dot */
+        static const float wide[6] = {0.5f, 0.84f, 1, 1, 0.84f, 0.5f};
+        for (int i = 0; i < 6; i++)
+            BOX(s * (1 - wide[i]) / 2, s * i / 6, s * wide[i], s / 6 + 0.5f);
+    }
+#undef BOX
+    return n;
+}
+
+/* which icon of a set this number gets, lowest first */
+static int icon_for(const char *set, double v, const RuleSeen *seen, u32 *rgb, float *part)
+{
+    const char *bar = strchr(set, '|'), *at = strchr(set, ';');
+    if (!bar || !at) return PAINT_NONE;
+    int reverse = bar[1] == '1', count = 0, level = 0;
+    for (; at && count < 5; at = strchr(at + 1, ';'), count++) {
+        const char *colon = strchr(at, ':');
+        if (!colon) break;
+        double x = strtod(colon + 1, NULL);
+        if (strncmp(at + 1, "num", 3)) x = seen->lo + (seen->hi - seen->lo) * x / 100;
+        if (count && v >= x - 1e-9) level = count;
+    }
+    if (count < 2) return PAINT_NONE;
+    if (reverse) level = count - 1 - level;
+    float how = (float)level / (count - 1); /* 0 the worst, 1 the best */
+    *rgb = how > 0.67f ? 0x00A048 : how > 0.33f ? 0xE8A800 : 0xD03030;
+    *part = ICON_DOT;
+    if (strstr(set, "Arrow") && strstr(set, "Arrow") < bar)
+        *part = how > 0.67f ? ICON_UP : how > 0.33f ? ICON_SIDE : ICON_DOWN;
+    return PAINT_ICON;
+}
+
 void rule_look(Sheet *sh, const Rule *q, RuleSeen *seen)
 {
     memset(seen, 0, sizeof *seen);
@@ -5692,6 +5741,7 @@ int rule_paint(Sheet *sh, const Rule *q, const RuleSeen *seen, int r, int c, u32
         return v.t == V_EMPTY ? PAINT_FILL : PAINT_NONE;
     }
     if (v.t != V_NUM || seen->hi < seen->lo) return PAINT_NONE;
+    if (q->type == RULE_ICONS) return icon_for(rule_formula((int)q->val), v.n, seen, rgb, part);
     double mean = seen->count ? seen->sum / seen->count : 0;
     int hit = 0;
     switch (q->type) {

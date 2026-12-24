@@ -4889,9 +4889,14 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Bottom 10", CMD_RULE, RULE_BOTTOM, 0xFFFFFFFF, 0);
         ui_popup_add("Blank cells", CMD_RULE, RULE_BLANK, 0xFFFFFFFF, 0);
         ui_popup_add("Equal to...", CMD_RULE, RULE_EQ, 0xFFFFFFFF, 0);
+        ui_popup_add("Icon arrows", CMD_RULE, RULE_ICONS, 0xFFFFFFFF, 0);
+        ui_popup_add("Traffic lights", CMD_RULE, RULE_ICONS + 100, 0xFFFFFFFF, 0);
         break;
     case CMD_RULE: {
         Sheet *sh = SH();
+        const char *icons = arg == RULE_ICONS + 100 ? "3TrafficLights1|0|1;percent:0;percent:33;percent:67"
+                                                    : "3Arrows|0|1;percent:0;percent:33;percent:67";
+        if (arg == RULE_ICONS + 100) arg = RULE_ICONS;
         if (arg == RULE_GT || arg == RULE_LT || arg == RULE_EQ) {
             rule_kind = (u8)arg;
             ui_osk(arg == RULE_GT   ? "Highlight cells greater than"
@@ -4915,6 +4920,8 @@ static void do_cmd(int cmd, int arg)
         else
             sh->rules[sh->nrule++] = (Rule){rmin(), cmin(), rmax(), cmax(), (u8)arg};
         if ((arg == RULE_TOP || arg == RULE_BOTTOM) && sh->nrule) sh->rules[sh->nrule - 1].val = 10;
+        if (arg == RULE_ICONS && sh->nrule && sh->rules[sh->nrule - 1].type == RULE_ICONS)
+            sh->rules[sh->nrule - 1].val = rule_formula_keep(icons);
         book_touch();
         break;
     }
@@ -6415,6 +6422,12 @@ static void draw_grid(void)
                     gfx_rect(x, y, cw(c), rh(r), (rgb << 8) | 255);
                 else if (how == PAINT_BAR)
                     gfx_rect(x + 1, y + 2, (cw(c) - 3) * part, rh(r) - 4, (rgb << 8) | 255);
+                else if (how == PAINT_ICON) {
+                    float box[8][4], size = rh(r) * 0.6f;
+                    for (int n = icon_boxes((int)part, size, box); n--;)
+                        gfx_rect(x + 4 + box[n][0], y + (rh(r) - size) / 2 + box[n][1], box[n][2], box[n][3],
+                                 (rgb << 8) | 255);
+                }
                 x += cw(c);
             }
             y += rh(r);

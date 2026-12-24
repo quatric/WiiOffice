@@ -122,6 +122,11 @@ static void cell_out(PdfOut *o, Sheet *sh, int r, int c, float x, float y, float
         int how = rule_paint(sh, &sh->rules[i], &seen_by[i], r, c, &rgb, &part);
         if (how == PAINT_FILL) pdfw_box(o, x, y, w, h, rgb);
         if (how == PAINT_BAR) pdfw_box(o, x + 1, y + 2, (w - 3) * part, h - 4, rgb);
+        if (how == PAINT_ICON) {
+            float box[8][4], size = h * 0.6f;
+            for (int n = icon_boxes((int)part, size, box); n--;)
+                pdfw_box(o, x + 3 + box[n][0], y + (h - size) / 2 + box[n][1], box[n][2], box[n][3], rgb);
+        }
     }
     if (st.border & BD_T) pdfw_box(o, x, y, w, 0.7f, 0);
     if (st.border & BD_B) pdfw_box(o, x, y + h, w, 0.7f, 0);

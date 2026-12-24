@@ -906,7 +906,9 @@ typedef struct {
     Sheet *sh;
     int rule;
     int tinting, ntints; /* 1 + the bar or scale rule whose colours are being read */
-    u32 tints[3];        /* the conditional format being read, or -1 */
+    u32 tints[3];
+    char icons[200];                /* the icon set being read; empty when none is */
+    int iconing; /* 1 + its rule */ /* the conditional format being read, or -1 */
     Rule pend;
     int in_formula; /* the number a highlight rule compares with */
     int in_band;    /* 1 reading the page header, 2 the footer */
@@ -1140,6 +1142,12 @@ static void sx_start(void *ud, const char *el, const char **a)
                 x->sh->rules[x->sh->nrule++] = x->pend;
             }
             x->rule = -1;
+        } else if (x->rule >= 0 && t && !strcmp(t, "iconSet")) {
+            x->pend.type = RULE_ICONS;
+            x->pend.fill = x->pend.ink = x->pend.mid = 0;
+            x->pend.val = 0;
+            x->iconing = x->sh->nrule + 1; /* added when its thresholds are in */
+            x->icons[0] = 0;
         } else if (x->rule >= 0 && t && !strcmp(t, "expression")) {
             const char *id = attr(a, "dxfId");
             int d = id ? atoi(id) : -1;
@@ -1156,6 +1164,24 @@ static void sx_start(void *ud, const char *el, const char **a)
     } else if (!strcmp(l, "formula") && x->rule >= 0 && x->pend.type >= RULE_GT) {
         x->in_formula = 1;
         buf_clear(&x->cf);
+    } else if (!strcmp(l, "iconSet") && x->iconing) {
+        const char *name = attr(a, "iconSet"), *rev = attr(a, "reverse"), *shown = attr(a, "showValue");
+        if (!name || strlen(name) > 30 || strpbrk(name, "<>&\"|;")) name = "3TrafficLights1";
+        snprintf(x->icons, sizeof x->icons, "%s|%d|%d", name, rev && (rev[0] == '1' || rev[0] == 't'),
+                 !shown || shown[0] == '1' || shown[0] == 't');
+    } else if (!strcmp(l, "cfvo") && x->iconing && x->icons[0]) {
+        const char *kind = attr(a, "type"), *val = attr(a, "val");
+        char *end = NULL;
+        double v = val ? strtod(val, &end) : 0;
+        size_t have = strlen(x->icons);
+        if (val && (end == val || *end)) /* a threshold taken from a cell or formula is not one this can use */
+            x->iconing = 0;
+        else
+            snprintf(x->icons + have, sizeof x->icons - have, ";%s:%.15g",
+                     kind && !strcmp(kind, "num")          ? "num"
+                     : kind && !strcmp(kind, "percentile") ? "percentile"
+                                                           : "percent",
+                     v);
     } else if (!strcmp(l, "color") && x->tinting) {
         const char *rgb = attr(a, "rgb");
         if (x->ntints < 3)
@@ -1467,6 +1493,14 @@ static void sx_end(void *ud, const char *el)
         else if (q->type == RULE_SCALE && x->ntints == 3 && x->tints[0] && x->tints[1] && x->tints[2])
             q->fill = x->tints[0], q->mid = x->tints[1], q->ink = x->tints[2];
         x->tinting = 0;
+    } else if (x->iconing && !strcmp(l, "iconSet")) {
+        int kept = x->icons[0] ? rule_formula_keep(x->icons) : 0;
+        if (kept && x->sh->nrule < MAXRULES) {
+            x->pend.val = kept;
+            x->sh->rules[x->sh->nrule++] = x->pend;
+        }
+        x->iconing = 0;
+        x->rule = -1;
     } else if (!strcmp(l, "formula") && x->in_formula) {
         x->in_formula = 0;
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
@@ -3010,6 +3044,21 @@ int xlsx_save(const char *path)
                       "<cfRule type=\"cellIs\" dxfId=\"%d\" priority=\"%d\" operator=\"%s\"><formula>%.15g</formula>"
                       "</cfRule></conditionalFormatting>",
                       q->type == RULE_GT ? 1 : 0, i + 1, q->type == RULE_GT ? "greaterThan" : "lessThan", q->val);
+                continue;
+            }
+            if (q->type == RULE_ICONS) {
+                const char *set = rule_formula((int)q->val), *bar = strchr(set, '|');
+                if (!bar) set = "3Arrows|0|1;percent:0;percent:33;percent:67", bar = strchr(set, '|');
+                buf_f(&sx, "<cfRule type=\"iconSet\" priority=\"%d\"><iconSet iconSet=\"%.*s\"%s%s>", i + 1,
+                      (int)(bar - set), set, bar[1] == '1' ? " reverse=\"1\"" : "",
+                      bar[3] == '0' ? " showValue=\"0\"" : "");
+                for (const char *at = strchr(set, ';'); at; at = strchr(at + 1, ';')) {
+                    const char *colon = strchr(at, ':');
+                    if (!colon) break;
+                    buf_f(&sx, "<cfvo type=\"%.*s\" val=\"%.15g\"/>", (int)(colon - at - 1), at + 1,
+                          strtod(colon + 1, NULL));
+                }
+                buf_s(&sx, "</iconSet></cfRule></conditionalFormatting>");
                 continue;
             }
             if (q->type == RULE_SCALE && q->fill && q->ink) {
