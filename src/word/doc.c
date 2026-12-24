@@ -181,6 +181,34 @@ static void doc_del_para(int at)
 static char *links[255];
 static int nlinks;
 
+#define MAXMARKS 600
+static char *marks[MAXMARKS];
+static int nmarks;
+
+int mark_keep(const char *names)
+{
+    for (int i = 0; i < nmarks; i++)
+        if (!strcmp(marks[i], names)) return i + 1;
+    if (!names[0] || nmarks >= MAXMARKS || !(marks[nmarks] = strdup(names))) return 0;
+    return ++nmarks;
+}
+
+const char *mark_names(int id)
+{
+    return id > 0 && id <= nmarks ? marks[id - 1] : "";
+}
+
+int mark_find(const char *name, int len)
+{
+    for (int i = 0; i < D.n; i++)
+        for (const char *m = mark_names(D.p[i].mark); *m;) {
+            int n = (int)strcspn(m, " ");
+            if (n == len && !strncmp(m, name, n)) return i;
+            m += n + (m[n] == ' ');
+        }
+    return -1;
+}
+
 int link_add(const char *url)
 {
     if (!url || !url[0]) return 0;
@@ -1264,6 +1292,8 @@ static int raw_split(Pos at)
     /* split at its very start, the comment goes with the text */
     b->note = !a->len && rest ? a->note : 0;
     if (b->note) a->note = 0;
+    b->mark = !a->len && rest ? a->mark : 0; /* a bookmark goes with the text it is on */
+    if (b->mark) a->mark = 0;
     doc_modified = 1;
     return 1;
 }
@@ -1274,6 +1304,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
     if (!para_reserve(a, a->len + b->len + 1)) return 0;
     if (!a->len && !a->pic && !a->tbl && !b->tbl) { /* only an empty line goes: the one below keeps its looks */
         para_copy_props(a, b);
+        a->mark = a->mark ? a->mark : b->mark;
         a->pagebreak |= b->pagebreak;
         a->hr = b->hr;
         a->shade = b->shade;
@@ -1284,6 +1315,7 @@ static int raw_join(int pi) /* merge paragraph pi+1 into pi */
     memcpy(a->f + a->len, b->f, b->len * 2);
     a->len += b->len;
     if (!a->note) a->note = b->note;
+    if (!a->mark) a->mark = b->mark;
     if (a->len)
         a->pic = 0;
     else if (!a->pic)
@@ -1353,6 +1385,7 @@ static int raw_delete_range(Pos a, Pos b)
         pa->pic = pb->pic, pa->pw = pb->pw, pa->ph = pb->ph;
         memcpy(pa->crop, pb->crop, sizeof pa->crop);
         pa->note = pb->note;
+        pa->mark = pb->mark;
         pa->heads = 0;
     }
     pa->len = a.i;
@@ -3714,7 +3747,8 @@ static int merge_copy(int from, int to)
     d->ln = NULL;
     d->nln = d->lncap = 0;
     d->dirty = 1;
-    d->note = 0; /* a comment stays with the first copy */
+    d->note = 0; /* a comment stays with the first copy, and so does a bookmark */
+    d->mark = 0;
     return 1;
 }
 

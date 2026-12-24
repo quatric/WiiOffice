@@ -361,6 +361,7 @@ typedef struct {
     long ext_cx, ext_cy;
     /* equations, which are laid out here as one line of ordinary characters */
     int math_at[8], math_depth;
+    char mark[200]; /* bookmarks begun, for the paragraph that ends next */
 } RS;
 
 static void math_part(RS *s, const char *el, int opening);
@@ -726,17 +727,20 @@ static void part_text(const char *xml, char *out, int cap)
     out[len] = 0;
 }
 
-/* The fields kept: ones whose result Word can work out again from the document by itself. A cross-reference would
- * need its bookmark, which is not kept, and would turn into an error message, so it stays as its words */
+static u8 mark_done[601]; /* bookmarks already written: a name may only be once in a file */
+static int mark_ids;
+
+/* The fields kept: ones whose result Word can work out again from the document by itself. A cross-reference is
+ * only written where its bookmark is, since without it Word would put an error message there */
 #define MAXFIELD 250
 static char fields[MAXFIELD][160];
 static int nfields;
 
 static int field_keep(const char *instr)
 {
-    static const char *const kept[] = {"DATE",     "TIME",  "CREATEDATE", "SAVEDATE",  "PRINTDATE",
-                                       "AUTHOR",   "TITLE", "SUBJECT",    "FILENAME",  "NUMPAGES",
-                                       "NUMWORDS", "PAGE",  "SEQ",        "MERGEFIELD"};
+    static const char *const kept[] = {"DATE",  "TIME",       "CREATEDATE", "SAVEDATE", "PRINTDATE", "AUTHOR",
+                                       "TITLE", "SUBJECT",    "FILENAME",   "NUMPAGES", "NUMWORDS",  "PAGE",
+                                       "SEQ",   "MERGEFIELD", "REF",        "PAGEREF"};
     if (!instr) return 0;
     const char *w = instr + strspn(instr, " ");
     size_t len = strcspn(w, " \\"), i = 0;
@@ -764,6 +768,13 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (!strcmp(el, "w:tcPr")) s->in_tcpr = 1;
+    if (!strcmp(el, "w:bookmarkStart")) {
+        const char *name = attr(a, "w:name");
+        size_t have = strlen(s->mark);
+        if (name && name[0] && strcmp(name, "_GoBack") && !strpbrk(name, " <>&\"") &&
+            have + strlen(name) + 2 < sizeof s->mark)
+            snprintf(s->mark + have, sizeof s->mark - have, "%s%s", have ? " " : "", name);
+    }
     if (!strcmp(el, "w:fldSimple")) field_set(s, field_keep(attr(a, "w:instr")));
     if (!strcmp(el, "w:instrText")) s->in_instr = 1;
     if (!strcmp(el, "w:fldChar")) { /* begin, the instruction, separate, the result, end; fields may nest */
@@ -1052,7 +1063,13 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
         return;
     }
     if (!strcmp(el, "w:hyperlink")) {
-        s->link = (u8)load_link(s, attr(a, "r:id"));
+        const char *to = attr(a, "w:anchor");
+        char here[64];
+        if (!attr(a, "r:id") && to && to[0] && strlen(to) < sizeof here - 1) { /* to a bookmark of its own */
+            snprintf(here, sizeof here, "#%s", to);
+            s->link = (u8)link_add(here);
+        } else
+            s->link = (u8)load_link(s, attr(a, "r:id"));
         return;
     }
     if (!strcmp(el, "w:r")) {
@@ -1335,6 +1352,14 @@ static void XMLCALL on_end(void *ud, const char *el)
         return;
     }
     if (!strcmp(el, "w:hyperlink")) s->link = 0;
+    if (!strcmp(el, "w:p") && s->mark[0] && s->in_body && caret.p >= 0 && caret.p < D.n) {
+        Para *p = &D.p[caret.p];
+        char all[400];
+        const char *had = mark_names(p->mark); /* a table row gathers those of all its cells */
+        snprintf(all, sizeof all, "%s%s%s", had, had[0] ? " " : "", s->mark);
+        p->mark = (u16)mark_keep(all);
+        s->mark[0] = 0;
+    }
     if (!strcmp(el, "w:fldSimple")) field_set(s, 0);
     if (!strcmp(el, "w:instrText")) s->in_instr = 0;
 }
@@ -1455,6 +1480,7 @@ static void make_room(void)
     p->style = ST_NORMAL;
     p->align = p->list = p->pagebreak = p->keep = p->hr = p->tbl = p->pic = p->spread = p->indent = p->first = p->inw =
         p->hangw = p->firstw = p->note = 0;
+    p->mark = 0;
     p->before = 0;
     p->after = 8;
     caret.i = 0;
@@ -1807,6 +1833,16 @@ static int own_element(u32 c)
     return c == '\t' || c == '\n' || c == 0xAD || c == 0x2011 || sym_named(c, &font, &code);
 }
 
+/* whether what a cross-reference points at will be in the file */
+static int field_target_there(const char *instr)
+{
+    const char *w = instr + strspn(instr, " ");
+    if (strncasecmp(w, "REF ", 4) && strncasecmp(w, "PAGEREF ", 8)) return 1;
+    w += strcspn(w, " ");
+    w += strspn(w, " ");
+    return mark_find(w, (int)strcspn(w, " \\")) >= 0;
+}
+
 static void write_para(Buf *b, const Para *p, int from, int to)
 {
     char t[160];
@@ -1909,6 +1945,19 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         buf_s(b, t);
     }
     buf_s(b, "</w:pPr>");
+    int marked = p->mark && !from && p->mark < sizeof mark_done && !mark_done[p->mark];
+    if (marked) {
+        mark_done[p->mark] = 1;
+        for (const char *m = mark_names(p->mark); *m;) {
+            int n = (int)strcspn(m, " ");
+            char t[260];
+            snprintf(t, sizeof t, "<w:bookmarkStart w:id=\"%d\" w:name=\"%.*s\"/><w:bookmarkEnd w:id=\"%d\"/>",
+                     mark_ids, n, m, mark_ids);
+            mark_ids++;
+            buf_s(b, t);
+            m += n + (m[n] == ' ');
+        }
+    }
     int note = p->note && !from ? ++notes_n : 0;
     if (note) {
         char m[160];
@@ -1970,13 +2019,21 @@ static void write_para(Buf *b, const Para *p, int from, int to)
             continue;
         }
         int field = f.rtl >> 2 <= nfields ? f.rtl >> 2 : 0;
+        if (field && !field_target_there(fields[field - 1])) field = 0;
         if (infield && (field != infield || f.link != open)) buf_s(b, "</w:fldSimple>"), infield = 0;
         if (f.link != open) {
             if (open) buf_s(b, "</w:hyperlink>");
             if (f.link) {
                 char h[48];
-                snprintf(h, sizeof h, "<w:hyperlink r:id=\"rIdL%d\">", f.link);
-                buf_s(b, h);
+                const char *url = link_url(f.link);
+                if (url[0] == '#') {
+                    buf_s(b, "<w:hyperlink w:anchor=\"");
+                    buf_esc(b, url + 1, strlen(url + 1));
+                    buf_s(b, "\">");
+                } else {
+                    snprintf(h, sizeof h, "<w:hyperlink r:id=\"rIdL%d\">", f.link);
+                    buf_s(b, h);
+                }
             }
             open = f.link;
         }
@@ -2116,6 +2173,7 @@ static const char *NS = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocess
 
 int docx_save(const char *path)
 {
+    memset(mark_done, 0, sizeof mark_done), mark_ids = 0;
     Buf doc = {0}, out = {0};
     notes_xml.n = 0, notes_xml.bad = 0;
     notes_n = 0;
@@ -2247,6 +2305,7 @@ int docx_save(const char *path)
     }
     for (int i = 1; i <= link_count(); i++) {
         const char *url = link_url(i);
+        if (url[0] == '#') continue; /* within the document: no address to name */
         snprintf(
             t, sizeof t,
             "<Relationship Id=\"rIdL%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" TargetMode=\"External\" Target=\"",

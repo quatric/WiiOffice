@@ -2889,8 +2889,25 @@ static void status_draw(void)
     gfx_text(0, 11, t, 8, y + 14, C_WHITE);
     if (ed_link_at_caret()) { /* where the link under the caret goes */
         char to[64];
-        snprintf(to, sizeof to, "%.56s", link_url(ed_link_at_caret()));
-        gfx_text(0, 11, to, 8 + gfx_text_w(0, 11, t) + 16, y + 14, C_WHITE);
+        const char *url = link_url(ed_link_at_caret());
+        float at = 8 + gfx_text_w(0, 11, t) + 16;
+        if (url[0] == '#') /* a place in this document: clicked here, it is gone to */
+            snprintf(to, sizeof to, "Go to %.50s", url + 1);
+        else
+            snprintf(to, sizeof to, "%.56s", url);
+        gfx_text(0, 11, to, at, y + 14, C_WHITE);
+        if (url[0] == '#' && ui_click && my >= y && mx >= at && mx < at + gfx_text_w(0, 11, to)) {
+            ui_click = 0;
+            click_raw = 0;
+            int p = mark_find(url + 1, (int)strlen(url + 1));
+            if (p < 0)
+                set_toast("That place is not in the document.");
+            else {
+                caret.p = p, caret.i = 0;
+                anchor = caret;
+                want_scroll = 1;
+            }
+        }
     }
     /* the counts open the fuller statistics, as F7 does */
     if (ui_click && my >= y && mx < 8 + gfx_text_w(0, 11, t)) {

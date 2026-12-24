@@ -141,7 +141,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         int id = fmt_of(p->f[i]).link;
         for (j = i + 1; j < l->end && fmt_of(p->f[j]).link == id; j++) {
         }
-        if (id) {
+        if (id && link_url(id)[0] != '#') { /* a bookmark is no address to open */
             float x = line_x_at(p, l, i);
             pdfw_link(o, x, top, line_x_at(p, l, j) - x, l->h, link_url(id));
         }

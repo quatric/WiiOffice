@@ -83,6 +83,8 @@ typedef struct {
     u8 note;    /* 1 + its comment in doc_notes, or 0 */
     u8 tabs;    /* 1 + its own tab stops in doc_tabs, or 0 */
 
+    u16 mark; /* 1 + the names of the bookmarks on it, see mark_keep; 0 is none */
+
     u8 tbl;            /* a table row of this many cells, separated by tabs */
     u16 colw[32];      /* how wide each column is, against the others; all 0 is even */
     u8 fill[32];       /* each cell's own shading, as fill_add numbered it; 0 is none */
@@ -147,6 +149,10 @@ Fmt fmt_default(void);
 u16 fmt_intern(Fmt f);
 int link_add(const char *url); /* the number for an address, 0 if there is no room */
 const char *link_url(int id);
+/* a paragraph's bookmark names, parted by spaces, kept once each; mark_find gives the paragraph with a name, or -1 */
+int mark_keep(const char *names);
+const char *mark_names(int id);
+int mark_find(const char *name, int len);
 int link_count(void);
 void ed_set_link(int id); /* on the selection */
 int ed_link_at_caret(void);
