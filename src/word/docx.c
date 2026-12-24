@@ -368,7 +368,7 @@ typedef struct {
     struct {
         int para;
         u16 id;
-    } breaks[64]; /* put on their lines once all is read: a new line at the end would take a break along */
+    } breaks[256]; /* put on their lines once all is read: a new line at the end would take a break along */
     int nbreaks;
     Buf omml; /* the equation being read, as written */
     int omml_depth, omml_p, omml_i;
@@ -533,7 +533,7 @@ static int num_kind(const char *nx, const char *id)
 }
 
 /* things said about the letters that are of no use here, each run's together as written */
-#define MAXEXTRA 64
+#define MAXEXTRA 1000
 static char extras[MAXEXTRA][240];
 static int nextras;
 
@@ -776,18 +776,18 @@ static void part_text(const char *xml, char *out, int cap)
     out[len] = 0;
 }
 
-static u8 mark_done[601]; /* bookmarks already written: a name may only be once in a file */
+static u8 mark_done[4001]; /* bookmarks already written: a name may only be once in a file */
 static int mark_ids;
 
 /* The fields kept: ones whose result Word can work out again from the document by itself. A cross-reference is
  * only written where its bookmark is, since without it Word would put an error message there */
-#define MAXFIELD 250
+#define MAXFIELD 3000
 static char fields[MAXFIELD][160];
 static int nfields;
 
 /* Equations are shown as a line of text. Each is also kept as written, and goes back that way while its line is
  * still what was made of it */
-#define MAXEQ 100
+#define MAXEQ 1000
 static struct {
     char *xml;
     u32 *text;
@@ -827,7 +827,7 @@ static int field_eq(int field)
 }
 
 /* The settings of a section that ends part way through a document, kept as written */
-#define MAXSECT 64
+#define MAXSECT 1000
 static char *sects[MAXSECT];
 static int nsects;
 
@@ -862,7 +862,7 @@ static void sect_tag(Buf *b, const char *el, const char **a)
 }
 
 /* Fill-in boxes and tick boxes. Their words are ordinary ones here; what makes them a box is kept beside */
-#define MAXSDT 64
+#define MAXSDT 1000
 static char *sdts[MAXSDT];
 static int nsdts;
 
@@ -1680,7 +1680,7 @@ static void XMLCALL on_end(void *ud, const char *el)
     }
     if (!strcmp(el, "w:hyperlink")) s->link = 0;
     if (!strcmp(el, "w:p") && s->sect_done && s->in_body && caret.p >= 0 && caret.p < D.n) {
-        if (s->nbreaks < 64) {
+        if (s->nbreaks < 256) {
             s->breaks[s->nbreaks].para = caret.p;
             s->breaks[s->nbreaks++].id = sect_keep((char *)s->sect.b);
         }

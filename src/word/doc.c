@@ -182,7 +182,7 @@ static void doc_del_para(int at)
 static char *links[255];
 static int nlinks;
 
-#define MAXMARKS 600
+#define MAXMARKS 4000
 static char *marks[MAXMARKS];
 static int nmarks;
 

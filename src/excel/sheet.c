@@ -5463,7 +5463,7 @@ void names_sheets_swapped(int i, int j)
 }
 
 /* --------------------------------------------------------- drop-down lists */
-#define MAXMSG 64
+#define MAXMSG 1000
 static struct {
     char *attrs, *prompt, *error;
 } msgs[MAXMSG];
@@ -5608,7 +5608,7 @@ static int num_order(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-#define MAXRULEF 100
+#define MAXRULEF 4000
 static char *rformulas[MAXRULEF];
 static int nrformulas;
 

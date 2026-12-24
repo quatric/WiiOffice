@@ -367,7 +367,7 @@ static struct {
 static int npfmt;
 
 /* strings kept for objects, so that an object can name one in two bytes */
-#define MAXKEPT 300
+#define MAXKEPT 3000
 static char *kept_xml[MAXKEPT];
 static int nkept;
 
