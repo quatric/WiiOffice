@@ -144,6 +144,11 @@ void ed_set_link(int id); /* on the selection */
 int ed_link_at_caret(void);
 void ed_link_change(int id, const char *url); /* every place that goes there; "" unlinks them */
 Fmt fmt_of(u16 id);
+/* how much wider or narrower than usual this text's letters are drawn */
+static inline float fmt_widen(Fmt f)
+{
+    return f.scale ? f.scale / 100.0f : 1.0f;
+}
 /* the pieces of one character's underline, of the kind the file named (Fmt.uline), from x for w with its top at y;
  * k is how big a point is in those units, thin how thick a plain line is */
 typedef void (*BoxFn)(void *ud, float x, float y, float w, float h);

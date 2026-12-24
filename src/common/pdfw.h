@@ -16,6 +16,7 @@ typedef struct PdfOut {
     struct PdfOut *links; /* the page's clickable areas, as they are collected */
     float zoom;           /* what the drawing is being shrunk by, when it is; 0 is not at all */
     float shift;          /* how far right it is being moved, for the clickable areas */
+    float widen;          /* how much the next words are stretched sideways; 0 is not at all */
 } PdfOut;
 
 typedef struct PdfPic {

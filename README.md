@@ -43,5 +43,5 @@ Copy a folder from `dist/apps/` to `/apps/` on the SD card.
 - Tested in Dolphin only; not checked against real Office.
 - PowerPoint: a paragraph is shown in one format. Its mixed formatting is saved back only while the paragraph is unchanged. Charts and most animations are dropped (tables, appear-on-click and slide transitions are kept). Rotated shapes are drawn rotated but their text stays upright, and the selection box does not turn. PNG and JPEG pictures are drawn, other kinds are kept but shown as placeholders.
 - Excel: formatting on part of a cell's text is shown plain and saved back only while the words are unchanged. Right-to-left sheets and iterative calculation are kept in the file but not acted on.
-- Word: letter width scaling and text effects such as shadow and outline are saved back but not shown.
+- Word: text effects such as shadow and outline are saved back but not shown.
 - Excel: about 220 functions; others evaluate to an error.

@@ -153,6 +153,20 @@ float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color)
     return c->adv;
 }
 
+void gfx_glyph_wide(int face, int px, u32 cp, float x, float baseline, u32 color, float wide)
+{
+    if (to_pdf) {
+        to_pdf->widen = wide;
+        pdfw_glyph(to_pdf, face, px, cp, x, baseline, color);
+        to_pdf->widen = 0;
+        return;
+    }
+    if (px < 2) px = 2;
+    if (px > 250) px = 250;
+    GCell *c = gc_get(face, px, cp);
+    if (c->tex) GRRLIB_DrawImg(x + c->left * wide, baseline - c->top, c->tex, 0, wide, 1, color);
+}
+
 u32 gfx_utf8_next(const char **p)
 {
     const unsigned char *s = (const unsigned char *)*p;

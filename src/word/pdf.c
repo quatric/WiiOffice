@@ -40,12 +40,12 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
     }
     u8 run[256];
     int n = 0, face = 0;
-    float pt = 0, rx = 0, ry = 0;
+    float pt = 0, rx = 0, ry = 0, runw = 1;
     u32 ink = 0;
     for (int i = l->start; i < l->end; i++) {
         u32 cp = p->t[i];
         Fmt f = fmt_of(p->f[i]);
-        int tracked = i > l->start && fmt_of(p->f[i - 1]).track;
+        int tracked = i > l->start && (fmt_of(p->f[i - 1]).track || fmt_of(p->f[i - 1]).scale);
         float size = char_pt(cp, f), full = f.size2 / 2.0f;
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0);
         if (!i && drop_size(p)) size = drop_size(p), by = base + drop_fall(p);
@@ -53,13 +53,13 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         float adv = cp == '\n' ? 0 : line_x_at(p, l, i + 1) - x;
         u32 col = f.link ? 0x0563C1 : f.color & 0xFFFFFF;
         int gap = cp == ' ' || cp == '\t' || cp == '\n' || cp == 0xA0;
-        if (n && (gap || f.track || tracked || n >= (int)sizeof run || face_no(f) != face || size != pt || by != ry ||
-                  col != ink)) {
-            pdfw_words(o, run, n, face, pt, rx, ry, ink);
+        if (n && (gap || f.scale || f.track || tracked || n >= (int)sizeof run || face_no(f) != face || size != pt ||
+                  by != ry || col != ink)) {
+            o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
             n = 0;
         }
         if (f.flags & F_HIDDEN) { /* its room stays, its words do not go out */
-            if (n) pdfw_words(o, run, n, face, pt, rx, ry, ink);
+            if (n) o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
             n = 0;
             continue;
         }
@@ -93,7 +93,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             float natural = (ch >= 'A' && ch <= 'Z' ? wide[ch - 'A'] : 778) / 1000.0f * size;
             float squeeze = adv > 4 ? (adv - 3) / natural * 100 : 100;
             char op[24];
-            pdfw_words(o, run, n, face, pt, rx, ry, ink);
+            o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
             n = 0;
             pdfw_add(o, op, snprintf(op, sizeof op, "%.1f Tz\n", squeeze < 100 ? squeeze : 100));
             pdfw_words(o, &ch, 1, face_no(f), size, x, by, col);
@@ -101,9 +101,10 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
             continue;
         }
         if (!n) face = face_no(f), pt = size, rx = x, ry = by, ink = col;
+        if (!n) runw = fmt_widen(f);
         run[n++] = pdfw_western(shown_char(cp, f));
     }
-    pdfw_words(o, run, n, face, pt, rx, ry, ink);
+    o->widen = runw, pdfw_words(o, run, n, face, pt, rx, ry, ink), o->widen = 0;
     for (int i = l->start, j; i < l->end; i = j) { /* one area for each stretch of a link */
         int id = fmt_of(p->f[i]).link;
         for (j = i + 1; j < l->end && fmt_of(p->f[j]).link == id; j++) {

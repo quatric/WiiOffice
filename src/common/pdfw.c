@@ -57,7 +57,8 @@ void pdfw_words(PdfOut *o, const u8 *s, int n, int face, float pt, float x, floa
 {
     if (n <= 0) return;
     pdfw_colour(o, rgb, "rg");
-    PUT(o, "BT /F%d %.2f Tf %.2f %.2f Td (", face, pt, x, o->high - y);
+    float tz = o->widen > 0 ? o->widen * 100 : 100;
+    PUT(o, "BT %.1f Tz /F%d %.2f Tf %.2f %.2f Td (", tz, face, pt, x, o->high - y);
     for (int i = 0; i < n; i++) {
         if (s[i] == '(' || s[i] == ')' || s[i] == '\\') pdfw_add(o, "\\", 1);
         pdfw_add(o, &s[i], 1);

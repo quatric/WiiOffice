@@ -2421,10 +2421,11 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             float px = x0, c = 0;
             for (int i = s; i < e; i++) {
                 Fmt f = fmt_of(p->f[i]);
-                float adv = p->t[i] == '\t'   ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
-                            : p->t[i] == '\n' ? 0
-                                              : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f) +
-                                                    f.track / 20.0f;
+                float adv = p->t[i] == '\t' ? ((floorf(c / 36.f) + 1.f) * 36.f - c)
+                            : p->t[i] == '\n'
+                                ? 0
+                                : gfx_adv_em(fmt_face(f), shown_char(p->t[i], f)) * char_pt(p->t[i], f) * fmt_widen(f) +
+                                      f.track / 20.0f;
                 adv += ln_stretch(l, p->t[i], i);
                 if (i >= ss && i < se) gfx_rect(px, y, adv * zoom + (p->t[i] == '\n' ? 4 : 0), l->h * zoom, C_SEL);
                 px += adv * zoom;
@@ -2452,7 +2453,7 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         else if (cp == '\n')
             adv = 0;
         else
-            adv = gfx_adv_em(face, shown_char(cp, f)) * pt + (big ? 3 : 0) + f.track / 20.0f;
+            adv = gfx_adv_em(face, shown_char(cp, f)) * pt * (big ? 1 : fmt_widen(f)) + (big ? 3 : 0) + f.track / 20.0f;
         adv += ln_stretch(l, cp, i);
         if (cp == '\t') {
             int lead = tab_leader(p, i, xcur);
@@ -2466,8 +2467,8 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
             gfx_rect(pen, y, adv * zoom + 0.5f, l->h * zoom, (hl_colors[f.hl < HL_COUNT ? f.hl : 0] << 8) | 255);
         if (cp != '\t' && cp != '\n' && cp != ' ' && pen + adv * zoom > 0 && pen < view_w()) {
             u32 col = f.link ? RGB(5, 99, 193) : f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0);
-            gfx_glyph(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
-                      (float)(int)(by + 0.5f), col);
+            gfx_glyph_wide(face, (int)(pt * zoom + 0.5f), shown_char(cp, f), (float)(int)(pen + 0.5f),
+                           (float)(int)(by + 0.5f), col, big ? 1 : fmt_widen(f));
         }
         if ((f.flags & F_DBLU) && cp != '\n') {
             gfx_rect(pen, base + 1.5f * zoom, adv * zoom, 1, f.color ? ((f.color << 8) | 255) : RGB(0, 0, 0));

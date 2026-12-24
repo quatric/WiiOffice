@@ -36,6 +36,8 @@ float gfx_descent_em(int face);
 
 /* Draw one glyph at pixel size px, pen at (x, baseline). Returns pixel advance. */
 float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color);
+/* the same, the letter stretched sideways by wide */
+void gfx_glyph_wide(int face, int px, u32 cp, float x, float baseline, u32 color, float wide);
 /* UI text helpers (UTF-8). */
 float gfx_text(int face, int px, const char *s, float x, float baseline, u32 color);
 float gfx_text_w(int face, int px, const char *s);
