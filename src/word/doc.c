@@ -2552,6 +2552,56 @@ static int cell_column(void)
     return k;
 }
 
+static int column_at(Pos at)
+{
+    int k = 0;
+    for (int i = 0; i < at.i && i < D.p[at.p].len; i++)
+        k += D.p[at.p].t[i] == '\t';
+    return k;
+}
+
+/* the two ends of what is picked, first one first; 0 unless the caret is in a table */
+static int picked_cells(Pos *from, Pos *to)
+{
+    int turned = anchor.p > caret.p || (anchor.p == caret.p && anchor.i > caret.i);
+    *from = turned ? caret : anchor;
+    *to = turned ? anchor : caret;
+    return D.p[caret.p].tbl != 0;
+}
+
+void ed_cell_align(int where)
+{
+    Pos from, to;
+    if (!picked_cells(&from, &to)) return;
+    for (int r = from.p; r <= to.p && r < D.n; r++) {
+        Para *p = &D.p[r];
+        int first = r == from.p ? column_at(from) : 0, last = r == to.p ? column_at(to) : p->tbl - 1;
+        for (int k = first; p->tbl && k <= last && k < 32; k++) {
+            p->vmid &= ~(1u << k), p->vend &= ~(1u << k);
+            if (where == 1) p->vmid |= 1u << k;
+            if (where == 2) p->vend |= 1u << k;
+            p->dirty = 1;
+        }
+    }
+    doc_modified = 1;
+    doc_layout();
+}
+
+void ed_row_height(int step)
+{
+    Pos from, to;
+    if (!picked_cells(&from, &to)) return;
+    for (int r = from.p; r <= to.p && r < D.n; r++) {
+        Para *p = &D.p[r];
+        if (!p->tbl) continue;
+        int high = (int)(p->rowh * 20) + step * 360; /* a quarter of an inch at a time */
+        p->minh = high < 0 ? 0 : high > 31680 ? 31680 : high;
+        p->dirty = 1;
+    }
+    doc_modified = 1;
+    doc_layout();
+}
+
 /* "$1,250.50" and "-3%" are numbers too; 0 when the cell is not one */
 static int cell_number(const Para *p, int k, double *v)
 {

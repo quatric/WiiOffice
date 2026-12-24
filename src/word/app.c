@@ -165,6 +165,8 @@ enum {
     CMD_CELLSUM,
     CMD_CELLMERGE,
     CMD_CELLSPLIT,
+    CMD_CELLALIGN,
+    CMD_ROWHEIGHT,
     CMD_COLWIDTH,
     CMD_LINESP,
     CMD_INDENT,
@@ -1711,6 +1713,11 @@ static void do_cmd(int cmd, int arg)
             popup_add("Merge with the right", CMD_CELLMERGE, 0, 0xFFFFFFFF, 0);
             popup_add("Merge with below", CMD_CELLMERGE, 1, 0xFFFFFFFF, 0);
             popup_add("Split merged cell", CMD_CELLSPLIT, 0, 0xFFFFFFFF, 0);
+            popup_add("Cell text at the top", CMD_CELLALIGN, 0, 0xFFFFFFFF, 0);
+            popup_add("Cell text in the middle", CMD_CELLALIGN, 1, 0xFFFFFFFF, 0);
+            popup_add("Cell text at the foot", CMD_CELLALIGN, 2, 0xFFFFFFFF, 0);
+            popup_add("Taller row", CMD_ROWHEIGHT, 1, 0xFFFFFFFF, 0);
+            popup_add("Shorter row", CMD_ROWHEIGHT, -1, 0xFFFFFFFF, 0);
         } else {
             for (int i = 0; i < 4; i++)
                 popup_add(sizes[i], CMD_TABLE, code[i], 0xFFFFFFFF, 0);
@@ -1749,6 +1756,14 @@ static void do_cmd(int cmd, int arg)
     case CMD_HEADROW:
         ck(0);
         set_toast(ed_table_heading() ? "The first row now repeats on each page." : "The first row no longer repeats.");
+        break;
+    case CMD_CELLALIGN:
+        ck(0);
+        ed_cell_align(arg);
+        break;
+    case CMD_ROWHEIGHT:
+        ck(0);
+        ed_row_height(arg);
         break;
     case CMD_CELLMERGE:
         ck(0);

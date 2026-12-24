@@ -217,7 +217,9 @@ void ed_style(int st);
 void ed_list(int l);
 void ed_pagebreak(void);
 int ed_text_to_table(void);
-int ed_table_heading(void); /* turns the repeated heading row on or off; 1 when it is now on */
+int ed_table_heading(void);    /* turns the repeated heading row on or off; 1 when it is now on */
+void ed_cell_align(int where); /* the text of the cells picked: 0 at the top, 1 in the middle, 2 at the foot */
+void ed_row_height(int step);  /* makes the rows picked taller (1) or shorter (-1) */
 void ed_table_to_text(void);
 int ed_table_sort(int skip_first); /* the rows by the caret's column; 0 when there is nothing to sort */
 int ed_table_sum(void);            /* the numbers above, written into this cell; 0 when there are none */
