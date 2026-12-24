@@ -765,6 +765,7 @@ static const HelpRow help_rows[] = {
     {"F7", "Spelling"},
     {"Ctrl+Shift+G", "Word count"},
     {"F9", "Update the contents list"},
+    {"F11 / Shift+F11", "Next, previous form field"},
     {"Ctrl+Alt+M", "Comment on a paragraph"},
     {"Ctrl+Alt+F / D", "Footnote, endnote"},
     {"Ctrl+Alt+B / X", "New check box, tick it"},
@@ -3621,6 +3622,12 @@ static void handle_key(const input_key_event *ev)
         return;
     case 0x3F:
         do_cmd(CMD_HEADINGS, 0);
+        return;
+    case 0x44: /* F11, as in Office: the next field to fill in; with Shift, the one before */
+        if (ed_next_box((ev->mods & INPUT_MOD_SHIFT) != 0))
+            want_scroll = 1;
+        else
+            set_toast("No fill-in fields in this document.");
         return;
     case 0x40: /* F7, as in Office */
         do_cmd(CMD_SPELL, 0);

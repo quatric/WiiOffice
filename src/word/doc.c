@@ -1910,6 +1910,51 @@ void ed_choose(const char *text)
     curfmt = was;
 }
 
+/* the box a place in the text is in, 0 for none */
+static int box_at(int p, int i)
+{
+    int field = i >= 0 && i < D.p[p].len ? fmt_of(D.p[p].f[i]).rtl >> 2 : 0;
+    return docx_is_box(field) ? field : 0;
+}
+
+static int tick_mark(u32 c)
+{
+    return c == 0x2610 || c == 0x2611 || c == 0x2612;
+}
+
+int ed_next_box(int back)
+{
+    Pos a, b;
+    ed_sel_range(&a, &b);
+    int p = back ? a.p : b.p, i = back ? a.i - 1 : b.i;
+    int here = ed_has_sel() ? 0 : box_at(caret.p, caret.i - 1);
+    if (here && (here == box_at(caret.p, caret.i) || tick_mark(D.p[caret.p].t[caret.i - 1]))) /* past the one in hand */
+        while (box_at(p, i) == here)
+            i += back ? -1 : 1;
+    for (int seen = 0; seen <= D.n; seen++) {
+        for (; i >= 0 && i < D.p[p].len; i += back ? -1 : 1) {
+            int field = box_at(p, i);
+            if (!field) continue;
+            int from = i, to = i + 1;
+            while (box_at(p, from - 1) == field)
+                from--;
+            while (box_at(p, to) == field)
+                to++;
+            caret = (Pos){p, to};
+            curfmt = fmt_of(D.p[p].f[from]);
+            if (tick_mark(D.p[p].t[from])) { /* not selected: typing would take the box away */
+                anchor = caret;
+                curfmt.rtl &= 3;
+            } else
+                anchor = (Pos){p, from}; /* what is typed over it goes into the box */
+            return 1;
+        }
+        p = back ? (p + D.n - 1) % D.n : (p + 1) % D.n;
+        i = back ? D.p[p].len - 1 : 0;
+    }
+    return 0;
+}
+
 void ed_box_new(void)
 {
     int field = docx_new_box();

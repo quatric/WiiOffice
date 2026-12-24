@@ -22,6 +22,7 @@ const char *docx_section_running(int end_para, int footer);
 int docx_choices(int field, char (*out)[64], int max);
 /* for a date box: the same box saying it holds today; 0 when the field is not one */
 int docx_dated(int field);
+int docx_is_box(int field);        /* a fill-in box of any kind, not a field that works itself out */
 int docx_new_box(void);            /* the field number of a new, unticked tick box; 0 when there is no room */
 int docx_field(const char *instr); /* a number for a field the text can come out of, or 0 */
 int md_save(const char *path);     /* Markdown, to hand on: the document is not counted as saved by it */

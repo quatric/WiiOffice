@@ -1259,6 +1259,11 @@ int docx_dated(int field)
     return sdt_keep(x);
 }
 
+int docx_is_box(int field)
+{
+    return field > 0 && field <= nfields && fields[field - 1][0] == 2;
+}
+
 int docx_new_box(void)
 {
     static unsigned made;
