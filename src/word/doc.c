@@ -3,6 +3,7 @@
 #include <strings.h>
 #include <math.h>
 #include "doc.h"
+#include "docx.h"
 #include "spell.h"
 #include "autofix.h"
 #include "gfx.h"
@@ -3259,6 +3260,35 @@ static void number_contents(int at, const int *head, int n)
     }
 }
 
+/* text put in as a link to a bookmark, coming out of a field Word can work out again */
+static void insert_ref(const char *text, const char *name, const char *kind)
+{
+    char instr[64], to[48];
+    snprintf(instr, sizeof instr, " %s %s \\h ", kind, name);
+    snprintf(to, sizeof to, "#%s", name);
+    Fmt was = curfmt;
+    curfmt.link = (u8)link_add(to);
+    curfmt.rtl = (u16)((curfmt.rtl & 3) | docx_field(instr) << 2);
+    ed_insert_utf8(text);
+    curfmt = was;
+}
+
+/* the first of a heading's bookmarks, giving it one if it has none */
+static int ref_name(int heading, char *name, int size)
+{
+    const char *have = mark_names(D.p[heading].mark);
+    if (have[0]) {
+        snprintf(name, size, "%.*s", (int)strcspn(have, " "), have);
+        return 1;
+    }
+    int n = 1;
+    do
+        snprintf(name, size, "_Ref%06d", n++);
+    while (mark_find(name, (int)strlen(name)) >= 0);
+    D.p[heading].mark = (u16)mark_keep(name);
+    return D.p[heading].mark != 0;
+}
+
 void ed_cross_ref(int heading)
 {
     if (heading < 0 || heading >= D.n) return;
@@ -3276,8 +3306,21 @@ void ed_cross_ref(int heading)
             line[len++] = 0xE0 | (c >> 12 & 15), line[len++] = 0x80 | (c >> 6 & 63), line[len++] = 0x80 | (c & 63);
     }
     int page = q->nln ? (int)(q->ln[0].absy / (PG.h + PAGE_GAP)) + 1 : 1;
-    snprintf(line + len, sizeof line - len, " (page %d)", page);
-    ed_insert_utf8(line);
+    line[len] = 0;
+    char name[40], number[16];
+    snprintf(number, sizeof number, "%d", page);
+    if (!ref_name(heading, name, sizeof name)) { /* no room for another bookmark: the words alone */
+        snprintf(line + len, sizeof line - len, " (page %d)", page);
+        ed_insert_utf8(line);
+        return;
+    }
+    Fmt plain = curfmt;
+    plain.link = 0, plain.rtl &= 3; /* not part of a link or field the caret stood in */
+    curfmt = plain;
+    insert_ref(line, name, "REF");
+    ed_insert_utf8(" (page ");
+    insert_ref(number, name, "PAGEREF");
+    ed_insert_utf8(")");
 }
 
 void uline_draw(int kind, int blank, float x, float w, float y, float k, float thin, BoxFn box, void *ud)

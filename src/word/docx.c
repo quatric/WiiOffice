@@ -754,6 +754,11 @@ static int field_keep(const char *instr)
     return ++nfields;
 }
 
+int docx_field(const char *instr)
+{
+    return field_keep(instr);
+}
+
 static void field_set(RS *s, int id)
 {
     s->field = id;
@@ -1946,14 +1951,13 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     }
     buf_s(b, "</w:pPr>");
     int marked = p->mark && !from && p->mark < sizeof mark_done && !mark_done[p->mark];
+    int mark_from = mark_ids;
     if (marked) {
         mark_done[p->mark] = 1;
         for (const char *m = mark_names(p->mark); *m;) {
             int n = (int)strcspn(m, " ");
             char t[260];
-            snprintf(t, sizeof t, "<w:bookmarkStart w:id=\"%d\" w:name=\"%.*s\"/><w:bookmarkEnd w:id=\"%d\"/>",
-                     mark_ids, n, m, mark_ids);
-            mark_ids++;
+            snprintf(t, sizeof t, "<w:bookmarkStart w:id=\"%d\" w:name=\"%.*s\"/>", mark_ids++, n, m);
             buf_s(b, t);
             m += n + (m[n] == ' ');
         }
@@ -2087,6 +2091,11 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     if (infield) buf_s(b, "</w:fldSimple>");
     if (open) buf_s(b, "</w:hyperlink>");
     if (p->pic) write_pic(b, p);
+    for (int id = mark_from; marked && id < mark_ids; id++) {
+        char t[48];
+        snprintf(t, sizeof t, "<w:bookmarkEnd w:id=\"%d\"/>", id);
+        buf_s(b, t);
+    }
     if (note) {
         char m[160];
         snprintf(m, sizeof m, "<w:commentRangeEnd w:id=\"%d\"/><w:r><w:commentReference w:id=\"%d\"/></w:r>", note - 1,
