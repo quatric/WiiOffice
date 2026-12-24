@@ -984,6 +984,8 @@ typedef struct {
     Rule pend;
     int in_formula;                  /* the number a highlight rule compares with */
     int ranged;                      /* the block of rules being read names cells the sheet has */
+    char ranges[400];                /* everything a rule or data-entry rule covers: several ranges, parted by spaces */
+    int rules_from, lists_from;      /* what the sheet had before them */
     char cell_op[20], first_of[200]; /* a comparison rule's operator, and the first of two bounds */
     int in_band;                     /* 1 reading the page header, 2 the footer */
     int spark;                       /* inside a group of sparklines: 1 lines, 2 columns */
@@ -1112,6 +1114,60 @@ static u16 msg_of(const char **a)
     return id;
 }
 
+/* the next range of a list of them; 0 when there are no more that the sheet has room for */
+static int next_range(const char **s, int *r1, int *c1, int *r2, int *c2)
+{
+    while (**s) {
+        char one[2][16] = {"", ""};
+        int part = 0, n = 0;
+        while (**s == ' ')
+            (*s)++;
+        for (; **s && **s != ' '; (*s)++)
+            if (**s == ':')
+                part = 1, n = 0;
+            else if (n < 15)
+                one[part][n++] = **s, one[part][n] = 0;
+        if (!one[0][0] || ref_parse(one[0], r1, c1) != 0) continue;
+        *r2 = *r1, *c2 = *c1;
+        if (one[1][0] && ref_parse(one[1], r2, c2) != 0) continue;
+        if (*r1 >= 0 && *c1 >= 0 && *r2 < MAXR && *c2 < MAXC && *r2 >= *r1 && *c2 >= *c1) return 1;
+    }
+    return 0;
+}
+
+/* what was read for the first range goes for each of the others too */
+static void spread_rules(SX *x)
+{
+    const char *s = x->ranges;
+    int r1, c1, r2, c2, end = x->sh->nrule;
+    if (!next_range(&s, &r1, &c1, &r2, &c2)) return;
+    while (next_range(&s, &r1, &c1, &r2, &c2))
+        for (int i = x->rules_from; i < end && x->sh->nrule < MAXRULES; i++) {
+            Rule q = x->sh->rules[i];
+            if (q.type == RULE_FORMULA) { /* written for the first cell of the first range: moved to this one's */
+                char *f = shift_formula(rule_formula((int)q.val), r1 - q.r1, c1 - q.c1);
+                int id = f ? rule_formula_keep(f) : 0;
+                free(f);
+                if (!id) continue;
+                q.val = id;
+            }
+            q.r1 = r1, q.c1 = c1, q.r2 = r2, q.c2 = c2;
+            x->sh->rules[x->sh->nrule++] = q;
+        }
+}
+
+static void spread_lists(SX *x)
+{
+    const char *s = x->ranges;
+    int r1, c1, r2, c2;
+    if (x->sh->nlists != x->lists_from + 1 || !next_range(&s, &r1, &c1, &r2, &c2)) return;
+    while (next_range(&s, &r1, &c1, &r2, &c2) && x->sh->nlists < MAXLISTS) {
+        PickList l = x->sh->lists[x->lists_from];
+        l.r1 = r1, l.c1 = c1, l.r2 = r2, l.c2 = c2;
+        x->sh->lists[x->sh->nlists++] = l;
+    }
+}
+
 static void sx_start(void *ud, const char *el, const char **a)
 {
     const char *swapped[24];
@@ -1131,6 +1187,8 @@ static void sx_start(void *ud, const char *el, const char **a)
     }
     if (!strcmp(l, "dataValidation")) {
         const char *t = attr(a, "type"), *ref = attr(a, "sqref");
+        x->lists_from = x->sh->nlists;
+        snprintf(x->ranges, sizeof x->ranges, "%s", ref ? ref : "");
         char one[16], two[16];
         int r1, c1, r2, c2, n = 0;
         memset(&x->list, 0, sizeof x->list);
@@ -1169,6 +1227,8 @@ static void sx_start(void *ud, const char *el, const char **a)
         x->rule = -1;
         x->ranged = 0;
         const char *ref = attr(a, "sqref");
+        x->rules_from = x->sh->nrule;
+        snprintf(x->ranges, sizeof x->ranges, "%s", ref ? ref : "");
         char one[16];
         int n = 0, r1, c1, r2, c2;
         while (ref && *ref && *ref != ':' && *ref != ' ' && n < 15)
@@ -1610,6 +1670,10 @@ static void sx_end(void *ud, const char *el)
         }
         x->iconing = 0;
         x->rule = -1;
+    } else if (!strcmp(l, "conditionalFormatting")) {
+        spread_rules(x);
+    } else if (!strcmp(l, "dataValidation")) {
+        spread_lists(x);
     } else if (!strcmp(l, "formula") && x->in_formula) {
         x->in_formula = 0;
         char *end = NULL, *txt = x->cf.b ? (char *)x->cf.b : "";
