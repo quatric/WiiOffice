@@ -289,6 +289,7 @@ int ed_mail_merge(const char *csv);
 u8 fill_add(u32 rgb);                              /* the number for a cell colour; 0 when there is no room */
 u32 cell_fill(const Para *p, int col);             /* 0xRRGGBB with the top byte set, or 0 */
 float cell_x(const Para *p, int col, float total); /* where a column starts, in a table that wide */
+int ed_column_width(int wider);                    /* the caret's column, taking from or giving to the one beside it */
 float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
 float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
 int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */

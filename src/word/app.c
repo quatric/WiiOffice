@@ -160,6 +160,7 @@ enum {
     CMD_CELLSUM,
     CMD_CELLMERGE,
     CMD_CELLSPLIT,
+    CMD_COLWIDTH,
     CMD_LINESP,
     CMD_INDENT,
     CMD_HANG,
@@ -279,7 +280,7 @@ typedef struct {
     u32 sw;
     int face;
 } PItem;
-static PItem pitems[16];
+static PItem pitems[20];
 static int pn, px_, py_, pw_;
 
 static void popup_close(void)
@@ -288,7 +289,7 @@ static void popup_close(void)
 }
 static void popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 {
-    if (pn >= 16) return;
+    if (pn >= 20) return;
     snprintf(pitems[pn].label, sizeof pitems[pn].label, "%s", l);
     pitems[pn].cmd = cmd;
     pitems[pn].arg = arg;
@@ -1597,6 +1598,8 @@ static void do_cmd(int cmd, int arg)
             popup_add("Insert column left", CMD_COLLEFT, 0, 0xFFFFFFFF, 0);
             popup_add("Insert column right", CMD_COLADD, 0, 0xFFFFFFFF, 0);
             popup_add("Delete column", CMD_COLDEL, 0, 0xFFFFFFFF, 0);
+            popup_add("Widen column", CMD_COLWIDTH, 1, 0xFFFFFFFF, 0);
+            popup_add("Narrow column", CMD_COLWIDTH, 0, 0xFFFFFFFF, 0);
             popup_add("Delete table", CMD_TABLEDEL, 0, 0xFFFFFFFF, 0);
             popup_add("Table to text", CMD_TOTEXT, 0, 0xFFFFFFFF, 0);
             popup_add("Sort rows", CMD_ROWSORT, 0, 0xFFFFFFFF, 0);
@@ -1613,6 +1616,11 @@ static void do_cmd(int cmd, int arg)
         }
         break;
     }
+    case CMD_COLWIDTH:
+        ck(0);
+        if (!ed_column_width(arg)) set_toast("That column cannot go any further.");
+        want_scroll = 1;
+        break;
     case CMD_TOTABLE:
         ck(0);
         if (!ed_text_to_table()) set_toast("Select lines with tabs or commas between the cells.");

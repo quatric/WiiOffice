@@ -2217,6 +2217,38 @@ int ed_merge_cells(int down)
     return 1;
 }
 
+int ed_column_width(int wider)
+{
+    int at = caret.p, cols = D.p[at].tbl, col = 0;
+    if (cols < 2 || cols > 32) return 0;
+    for (int k = 0; k < caret.i && k < D.p[at].len; k++)
+        col += D.p[at].t[k] == '\t';
+    if (col >= cols) col = cols - 1;
+    int other = col + 1 < cols ? col + 1 : col - 1;
+    long wide[32], all = 0, known = 1;
+    for (int k = 0; k < cols; k++)
+        known &= D.p[at].colw[k] != 0;
+    for (int k = 0; k < cols; k++)
+        all += wide[k] = known ? D.p[at].colw[k] : 1000;
+    long step = all / 20, least = all / 20; /* a twentieth of the table at a time */
+    int from = wider ? other : col, to = wider ? col : other;
+    if (wide[from] - step < least) step = wide[from] - least;
+    if (step <= 0) return 0;
+    wide[from] -= step, wide[to] += step;
+    int first = at, last = at;
+    while (first > 0 && D.p[first - 1].tbl == cols)
+        first--;
+    while (last + 1 < D.n && D.p[last + 1].tbl == cols)
+        last++;
+    for (int i = first; i <= last; i++) {
+        for (int k = 0; k < cols; k++)
+            D.p[i].colw[k] = wide[k] > 65535 ? 65535 : wide[k];
+        D.p[i].dirty = 1;
+    }
+    doc_modified = 1;
+    return 1;
+}
+
 int ed_split_cell(void)
 {
     if (!D.p[caret.p].tbl) return 0;
