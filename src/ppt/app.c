@@ -393,12 +393,12 @@ static int load_from(const char *p)
         ui_toast("Could not open that file.");
     return ok;
 }
-static char flist[40][64];
+static char flist[200][64];
 static int fcount;
 static int fsel; /* the file the keyboard is on */
 static void scan_files(void)
 {
-    fcount = ui_scan(DOC_DIR, ".pptx", NULL, flist, 40);
+    fcount = ui_scan(DOC_DIR, ".pptx", NULL, flist, 200);
     recent_order(DOC_DIR, flist, fcount);
     fsel = 0;
 }
@@ -5485,6 +5485,14 @@ static void backstage_draw(void)
             if (ui_btn(170, y, W - 190, 22, NULL, 0, 12, 0, 1)) request(A_OPEN, i);
             gfx_text(0, 13, flist[i], 178, y + 16, C_TEXT);
             if (i == fsel) gfx_frame(170, y, W - 190, 22, RGB(90, 90, 90));
+        }
+        if (fcount > RECENT_ROWS) {
+            char at[40];
+            int top = fsel >= RECENT_ROWS ? fsel - RECENT_ROWS + 1 : 0;
+            snprintf(at, sizeof at, "%d-%d of %d", top + 1, top + RECENT_ROWS, fcount);
+            if (ui_btn(170, 426, 90, 24, "Previous", 0, 12, 0, top > 0)) recent_page(-1, fcount, &fsel);
+            if (ui_btn(266, 426, 90, 24, "Next", 0, 12, 0, top + RECENT_ROWS < fcount)) recent_page(1, fcount, &fsel);
+            gfx_text(0, 12, at, 370, 442, RGB(110, 110, 110));
         }
     }
 }

@@ -68,6 +68,15 @@ void recent_order(const char *dir, char names[][64], int n)
             }
 }
 
+void recent_page(int dir, int n, int *sel)
+{
+    int top = *sel >= RECENT_ROWS ? *sel - RECENT_ROWS + 1 : 0; /* the first row showing */
+    top += dir * RECENT_ROWS;
+    if (top > n - RECENT_ROWS) top = n - RECENT_ROWS;
+    if (top < 0) top = 0;
+    *sel = top + RECENT_ROWS - 1 < n ? top + RECENT_ROWS - 1 : n - 1;
+}
+
 int recent_key(int code, int n, int *sel)
 {
     if (n <= 0) return 0;

@@ -604,17 +604,17 @@ static int load_from(const char *p)
     return ok;
 }
 
-static char flist[40][64];
+static char flist[200][64];
 static int fcount;
 static int fsel; /* the file the keyboard is on */
 static void scan_files(void)
 {
-    static char a[40][64], b[40][64];
-    int na = ui_scan(DOC_DIR, ".xlsx", NULL, a, 40), nb = ui_scan(DOC_DIR, ".csv", NULL, b, 40);
+    static char a[200][64], b[200][64];
+    int na = ui_scan(DOC_DIR, ".xlsx", NULL, a, 200), nb = ui_scan(DOC_DIR, ".csv", NULL, b, 200);
     fcount = 0;
-    for (int i = 0; i < na && fcount < 40; i++)
+    for (int i = 0; i < na && fcount < 200; i++)
         strcpy(flist[fcount++], a[i]);
-    for (int i = 0; i < nb && fcount < 40; i++)
+    for (int i = 0; i < nb && fcount < 200; i++)
         strcpy(flist[fcount++], b[i]);
     recent_order(DOC_DIR, flist, fcount);
     fsel = 0;
@@ -7865,6 +7865,14 @@ static void backstage_draw(void)
             if (ui_btn(170, y, W - 190, 22, NULL, 0, 12, 0, 1)) request(A_OPEN, i);
             gfx_text(0, 13, flist[i], 178, y + 16, C_TEXT);
             if (i == fsel) gfx_frame(170, y, W - 190, 22, RGB(90, 90, 90));
+        }
+        if (fcount > RECENT_ROWS) {
+            char at[40];
+            int top = fsel >= RECENT_ROWS ? fsel - RECENT_ROWS + 1 : 0;
+            snprintf(at, sizeof at, "%d-%d of %d", top + 1, top + RECENT_ROWS, fcount);
+            if (ui_btn(170, 426, 90, 24, "Previous", 0, 12, 0, top > 0)) recent_page(-1, fcount, &fsel);
+            if (ui_btn(266, 426, 90, 24, "Next", 0, 12, 0, top + RECENT_ROWS < fcount)) recent_page(1, fcount, &fsel);
+            gfx_text(0, 12, at, 370, 442, RGB(110, 110, 110));
         }
     }
 }
