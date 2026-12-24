@@ -1508,6 +1508,10 @@ static void put_rpr(Buf *b, Fmt f)
             buf_s(b, t);
         }
     if (f.flags & F_HIDDEN) buf_s(b, "<w:vanish/>");
+    if (f.color) {
+        snprintf(t, sizeof t, "<w:color w:val=\"%06X\"/>", (unsigned)(f.color & 0xFFFFFF));
+        buf_s(b, t);
+    }
     if (f.track) {
         snprintf(t, sizeof t, "<w:spacing w:val=\"%d\"/>", f.track);
         buf_s(b, t);
@@ -1516,25 +1520,21 @@ static void put_rpr(Buf *b, Fmt f)
         snprintf(t, sizeof t, "<w:w w:val=\"%d\"/>", f.scale);
         buf_s(b, t);
     }
+    snprintf(t, sizeof t, "<w:sz w:val=\"%d\"/><w:szCs w:val=\"%d\"/>", f.size2, f.size2);
+    buf_s(b, t);
+    if (f.flags & F_HL) {
+        buf_s(b, "<w:highlight w:val=\"");
+        buf_s(b, hl_words[f.hl < HL_COUNT ? f.hl : 0]);
+        buf_s(b, "\"/>");
+    }
     if (f.flags & F_DBLU)
         buf_s(b, "<w:u w:val=\"double\"/>");
     else if (f.flags & F_U) {
         snprintf(t, sizeof t, "<w:u w:val=\"%s\"/>", ulines[f.uline < NULINES ? f.uline : 0]);
         buf_s(b, t);
     }
-    if (f.flags & F_HL) {
-        buf_s(b, "<w:highlight w:val=\"");
-        buf_s(b, hl_words[f.hl < HL_COUNT ? f.hl : 0]);
-        buf_s(b, "\"/>");
-    }
     if (f.flags & F_SUP) buf_s(b, "<w:vertAlign w:val=\"superscript\"/>");
     if (f.flags & F_SUB) buf_s(b, "<w:vertAlign w:val=\"subscript\"/>");
-    if (f.color) {
-        snprintf(t, sizeof t, "<w:color w:val=\"%06X\"/>", (unsigned)(f.color & 0xFFFFFF));
-        buf_s(b, t);
-    }
-    snprintf(t, sizeof t, "<w:sz w:val=\"%d\"/><w:szCs w:val=\"%d\"/>", f.size2, f.size2);
-    buf_s(b, t);
     buf_s(b, "</w:rPr>");
 }
 
@@ -1614,10 +1614,11 @@ static void write_para(Buf *b, const Para *p, int from, int to)
     }
     if (p->keep & KEEP_NEXT && !framing) buf_s(b, "<w:keepNext/>");
     if (p->keep & KEEP_LINES && !framing) buf_s(b, "<w:keepLines/>");
-    if (framing)
-        buf_s(b, "<w:keepNext/><w:framePr w:dropCap=\"drop\" w:lines=\"3\" w:wrap=\"around\" w:vAnchor=\"text\""
-                 " w:hAnchor=\"text\"/>");
+    if (framing) buf_s(b, "<w:keepNext/>");
     if (p->pagebreak) buf_s(b, "<w:pageBreakBefore/>");
+    if (framing)
+        buf_s(b, "<w:framePr w:dropCap=\"drop\" w:lines=\"3\" w:wrap=\"around\" w:vAnchor=\"text\""
+                 " w:hAnchor=\"text\"/>");
     if (p->list) {
         snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"%d\"/><w:numId w:val=\"%d\"/></w:numPr>", p->indent, p->list);
         buf_s(b, t);
@@ -1646,7 +1647,6 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         buf_s(b, "</w:tabs>");
     }
-    if (p->keep & KEEP_TIGHT) buf_s(b, "<w:contextualSpacing/>");
     snprintf(t, sizeof t, "<w:spacing w:before=\"%d\" w:after=\"%d\"", (int)(p->before * 20), (int)(p->after * 20));
     buf_s(b, t);
     if (p->spread) {
@@ -1674,6 +1674,7 @@ static void write_para(Buf *b, const Para *p, int from, int to)
         }
         buf_s(b, t);
     }
+    if (p->keep & KEEP_TIGHT) buf_s(b, "<w:contextualSpacing/>");
     if (p->align) {
         snprintf(t, sizeof t, "<w:jc w:val=\"%s\"/>",
                  p->align == AL_CENTER  ? "center"
