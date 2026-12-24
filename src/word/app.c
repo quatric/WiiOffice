@@ -125,6 +125,7 @@ enum {
     CMD_ABOUT,
     CMD_EXIT,
     CMD_PAGEBREAK,
+    CMD_DROPCAP,
     CMD_BLANKPAGE,
     CMD_COVER,
     CMD_TXTMENU,
@@ -1599,6 +1600,14 @@ static void do_cmd(int cmd, int arg)
         popup_close();
         reading = 1;
         break;
+    case CMD_DROPCAP: {
+        ck(0);
+        int on = ed_drop_cap();
+        set_toast(on > 0    ? "Drop cap added."
+                  : on == 0 ? "Drop cap removed."
+                            : "Put the cursor in a paragraph of text for a drop cap.");
+        break;
+    }
     case CMD_HEADROW:
         ck(0);
         set_toast(ed_table_heading() ? "The first row now repeats on each page." : "The first row no longer repeats.");
@@ -1960,7 +1969,8 @@ static void ribbon_draw(void)
             px_ = x + 124;
             py_ = TITLE_H + TAB_H + 2;
         }
-        if (btn(x + 186, y, 60, 56, "Contents", 0, 11, 0, 1)) do_cmd(CMD_CONTENTS, 0);
+        if (btn(x + 186, y, 60, 37, "Contents", 0, 11, 0, 1)) do_cmd(CMD_CONTENTS, 0);
+        if (btn(x + 186, y + 38, 60, 18, "Drop cap", 0, 11, D.p[caret.p].drop != 0, 1)) do_cmd(CMD_DROPCAP, 0);
         if (btn(x + 250, y, 44, 56, "Line", 0, 11, 0, 1)) do_cmd(CMD_HLINE, 0);
         if (btn(x + 298, y, 62, 56, "Shade v", 0, 11, D.p[caret.p].shade != 0, 1)) {
             px_ = x + 298;
@@ -2283,13 +2293,15 @@ static void draw_line(int pi, const Para *p, int li, float plx, Pos sa, Pos sb, 
         float pt = char_pt(cp, f);
         float full = f.size2 / 2.0f;
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0) * zoom;
+        float big = i ? 0 : drop_size(p);
+        if (big) pt = big, by = base + drop_fall(p) * zoom;
         float adv;
         if (cp == '\t')
             adv = tab_adv(p, i, xcur);
         else if (cp == '\n')
             adv = 0;
         else
-            adv = gfx_adv_em(face, shown_char(cp, f)) * pt;
+            adv = gfx_adv_em(face, shown_char(cp, f)) * pt + (big ? 3 : 0);
         adv += ln_stretch(l, cp, i);
         if (cp == '\t') {
             int lead = tab_leader(p, i, xcur);

@@ -37,6 +37,7 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
         Fmt f = fmt_of(p->f[i]);
         float size = char_pt(cp, f), full = f.size2 / 2.0f;
         float by = base + (f.flags & F_SUP ? -full * 0.36f : f.flags & F_SUB ? full * 0.14f : 0);
+        if (!i && drop_size(p)) size = drop_size(p), by = base + drop_fall(p);
         float x = line_x_at(p, l, i);
         float adv = cp == '\n' ? 0 : line_x_at(p, l, i + 1) - x;
         u32 col = f.link ? 0x0563C1 : f.color & 0xFFFFFF;
@@ -70,6 +71,20 @@ static void line_out(PdfOut *o, int pi, const Para *p, int li, int page)
                     pdfw_box(o, x + dx, base - (lead == 2 ? 3 : 1), lead == 2 ? 2 : 0.8f, 0.8f, col);
         }
         if (gap) continue;
+        if (!i && drop_size(p)) { /* the PDF's own letter is wider: it is narrowed to the room the layout left */
+            static const u16 wide[26] = {667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833,
+                                         722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611};
+            u8 ch = pdfw_western(shown_char(cp, f));
+            float natural = (ch >= 'A' && ch <= 'Z' ? wide[ch - 'A'] : 778) / 1000.0f * size;
+            float squeeze = adv > 4 ? (adv - 3) / natural * 100 : 100;
+            char op[24];
+            pdfw_words(o, run, n, face, pt, rx, ry, ink);
+            n = 0;
+            pdfw_add(o, op, snprintf(op, sizeof op, "%.1f Tz\n", squeeze < 100 ? squeeze : 100));
+            pdfw_words(o, &ch, 1, face_no(f), size, x, by, col);
+            pdfw_add(o, "100 Tz\n", 7);
+            continue;
+        }
         if (!n) face = face_no(f), pt = size, rx = x, ry = by, ink = col;
         run[n++] = pdfw_western(shown_char(cp, f));
     }

@@ -62,6 +62,7 @@ typedef struct {
     u8 spread;   /* line spacing in tenths; 0 is single */
     u8 indent;   /* steps of half an inch */
     u8 hr;       /* 1 a line across the page under it, 2 a box round it */
+    u8 drop;     /* its first letter stands three lines tall */
     u8 first;    /* 1 its first line starts half an inch in, 2 all the lines after it do */
     u32 shade;   /* 0xRRGGBB behind it, with the top byte set; 0 is none */
     u8 note;     /* 1 + its comment in doc_notes, or 0 */
@@ -274,11 +275,14 @@ int doc_sel_words(void);
 int ed_insert_contents(void); /* 0 when there are no headings */
 int ed_sort_paras(
     int desc); /* the selected paragraphs A to Z, or Z to A, or all; 0 if a table or picture is in the way */
-int ed_first_line(int on); /* 0 when the caret is not at the start of a paragraph that can take it */
-void ed_shade(u32 rgb);    /* the selected paragraphs' background; 0 removes it */
-void ed_toggle_line(void); /* a line under the caret's paragraph */
-void ed_toggle_box(void);  /* a box round the selected paragraphs, or off again */
-void ed_move_para(int by); /* the caret's paragraph up or down */
+float drop_size(const Para *p); /* the size in points of its tall first letter, or 0 when it has none */
+float drop_fall(const Para *p); /* how far below the first baseline that letter stands */
+int ed_drop_cap(void);          /* 1 on, 0 off, -1 when this paragraph can't have one */
+int ed_first_line(int on);      /* 0 when the caret is not at the start of a paragraph that can take it */
+void ed_shade(u32 rgb);         /* the selected paragraphs' background; 0 removes it */
+void ed_toggle_line(void);      /* a line under the caret's paragraph */
+void ed_toggle_box(void);       /* a box round the selected paragraphs, or off again */
+void ed_move_para(int by);      /* the caret's paragraph up or down */
 Pos word_bounds(Pos p, Pos *end);
 float line_x_at(const Para *p, const Ln *l, int idx); /* from page left */
 float para_indent(const Para *p);

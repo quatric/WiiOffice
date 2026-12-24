@@ -308,6 +308,7 @@ typedef struct {
     const char *footxml, *endxml;
     const char *styles; /* styles.xml, for the tab stops a style sets */
     int first_para, cell_idx;
+    int dropped;  /* the paragraph just read was a drop cap: the next one continues it */
     int head_row; /* this table row asked to be repeated */
     int row_new, cell_pars;
     u8 bold_head[3]; /* the file's heading styles are bold */
@@ -709,7 +710,15 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 curfmt = s->base;
                 ed_insert_cp('\n');
             }
+        } else if (s->dropped && !s->in_tbl) {
+            s->dropped = 0;
+            Para *np = &D.p[caret.p];
+            np->drop = 1;
+            np->spread = np->indent = np->first = 0;
+            np->align = AL_LEFT;
+            np->after = 8;
         } else if (!s->first_para) {
+            s->dropped = 0;
             ed_newline();
             Para *np = &D.p[caret.p];
             np->style = ST_NORMAL;
@@ -803,6 +812,9 @@ static void XMLCALL on_start(void *ud, const char *el, const char **a)
                 s->list = 0;
             else if (v)
                 s->list = num_kind(s->numxml, v);
+        } else if (!strcmp(el, "w:framePr")) {
+            const char *d = attr(a, "w:dropCap");
+            s->dropped = d && strcmp(d, "none");
         } else if (!strcmp(el, "w:pageBreakBefore"))
             s->pbbefore = 1;
         else if (!strcmp(el, "w:pBdr"))
@@ -1230,6 +1242,14 @@ int docx_load(const char *path)
     XML_SetCharacterDataHandler(p, on_chars);
     int ok = XML_Parse(p, (char *)xml, xn, 1) != XML_STATUS_ERROR;
     XML_ParserFree(p);
+    for (int i = 0; i < D.n; i++) { /* the tall letter is kept at the size of the words beside it */
+        Para *q = &D.p[i];
+        if (!q->drop || q->len < 2) continue;
+        Fmt f = fmt_of(q->f[0]);
+        f.size2 = fmt_of(q->f[1]).size2;
+        q->f[0] = fmt_intern(f);
+        q->dirty = 1;
+    }
     free(rels);
     if (!inserting && D.p[D.n - 1].tbl) { /* somewhere to type after a table */
         caret.p = D.n - 1;
@@ -1452,14 +1472,39 @@ static Buf feet_xml[2]; /* footnotes.xml and endnotes.xml, the same way */
 static int feet_n[2];
 static int notes_n;
 
+static int framing; /* writing the one-letter paragraph Word frames as a drop cap */
+
 static void write_para(Buf *b, const Para *p, int from, int to)
 {
     char t[160];
+    if (!from && to > 1 && !framing && drop_size(p)) {
+        Para letter = *p, rest = *p;
+        u16 big[1];
+        Fmt f = fmt_of(p->f[0]);
+        f.size2 = (int)(drop_size(p) * 2 + 0.5f);
+        big[0] = fmt_intern(f);
+        letter.f = big;
+        letter.len = 1;
+        letter.drop = 0;
+        letter.after = 0;
+        framing = 1;
+        write_para(b, &letter, 0, 1);
+        framing = 0;
+        rest.drop = 0;
+        rest.before = 0;
+        rest.pagebreak = 0;
+        rest.note = 0;
+        write_para(b, &rest, 1, to);
+        return;
+    }
     buf_s(b, "<w:p><w:pPr>");
     if (p->style > 0 && p->style < ST_COUNT) {
         snprintf(t, sizeof t, "<w:pStyle w:val=\"%s\"/>", style_ids[p->style]);
         buf_s(b, t);
     }
+    if (framing)
+        buf_s(b, "<w:keepNext/><w:framePr w:dropCap=\"drop\" w:lines=\"3\" w:wrap=\"around\" w:vAnchor=\"text\""
+                 " w:hAnchor=\"text\"/>");
     if (p->pagebreak) buf_s(b, "<w:pageBreakBefore/>");
     if (p->list) {
         snprintf(t, sizeof t, "<w:numPr><w:ilvl w:val=\"%d\"/><w:numId w:val=\"%d\"/></w:numPr>", p->indent, p->list);

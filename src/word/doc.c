@@ -143,6 +143,7 @@ static void para_copy_props(Para *d, const Para *s)
     d->spread = s->spread;
     d->indent = s->indent;
     d->first = s->first;
+    d->drop = s->drop;
     d->tabs = s->tabs;
 
     d->tbl = s->tbl;
@@ -327,9 +328,42 @@ float tab_adv(const Para *p, int i, float xcur)
     return to > 0 ? to : 0;
 }
 
+static void touch(int p);
+
+/* the height of one of the lines beside a drop cap, going by the letter after it */
+static float drop_line(const Para *p)
+{
+    Fmt f = fmt_of(p->f[1]);
+    int face = fmt_face(f);
+    return (gfx_ascent_em(face) + gfx_descent_em(face)) * char_pt(p->t[1], f) * LINE_MULT *
+           (p->spread ? p->spread / 10.0f : 1);
+}
+
+float drop_fall(const Para *p)
+{
+    return 2 * drop_line(p);
+}
+
+float drop_size(const Para *p)
+{
+    if (!p->drop || p->tbl || p->list || p->pic || p->len < 2 || p->t[0] <= ' ' || p->t[1] == '\n') return 0;
+    return (drop_fall(p) + 0.7f * char_pt(p->t[1], fmt_of(p->f[1]))) / 0.72f; /* capitals stand 0.72 of the size */
+}
+
+int ed_drop_cap(void)
+{
+    Para *p = &D.p[caret.p];
+    if (p->tbl || p->list || p->pic || (!p->drop && (p->len < 2 || p->t[0] <= ' '))) return -1;
+    p->drop = !p->drop;
+    touch(caret.p);
+    return p->drop;
+}
+
 static float adv_at(const Para *p, int i, float xcur)
 {
     u32 c = p->t[i];
+    float big = i ? 0 : drop_size(p);
+    if (big) return gfx_adv_em(fmt_face(fmt_of(p->f[0])), shown_char(c, fmt_of(p->f[0]))) * big + 3;
     Fmt f = fmt_of(p->f[i]);
     if (c == '\t') return tab_adv(p, i, xcur);
     if (c == '\n') return 0;
@@ -441,7 +475,9 @@ static void para_break(Para *p)
     do {
         float x = 0, brkx = 0;
         /* the first line's indent, or a hanging one on the lines after it */
-        float lead = !p->list && (p->first == 1 ? !start : p->first == 2 && start) ? 36 : 0;
+        float big = drop_size(p);
+        float lead = !big && !p->list && (p->first == 1 ? !start : p->first == 2 && start) ? 36 : 0;
+        if (big && (p->nln == 1 || p->nln == 2)) lead = adv_at(p, 0, 0); /* beside the tall letter */
         float room = avail - lead > 20 ? avail - lead : 20;
         int brk = -1;
         hard = 0;
@@ -488,8 +524,8 @@ static void para_break(Para *p)
             int face = fmt_face(f);
             float pt = fmt_pt(f);
             float a = gfx_ascent_em(face) * pt, d = gfx_descent_em(face) * pt;
-            if (a > asc) asc = a;
-            if (d > desc) desc = d;
+            if (a > asc && !(big && !k)) asc = a;
+            if (d > desc && !(big && !k)) desc = d;
             if (p->t[k] == '\n') continue;
             x += adv_at(p, k, x);
             if (p->t[k] != ' ') wvis = x;
@@ -702,13 +738,18 @@ void doc_layout(void)
             continue;
         }
         if (y > 0) y += p->before;
+        /* a drop cap and the three lines beside it stay together, even when the paragraph is shorter */
+        float tall = drop_size(p) ? 3 * drop_line(p) : 0, used = 0;
+        if (tall && y > 0 && y + tall > contentH + 0.01f) NEXT_COLUMN();
         for (int li = 0; li < p->nln; li++) {
             Ln *l = &p->ln[li];
             if (y + l->h > contentH + 0.01f && y > 0) NEXT_COLUMN();
             l->cx0 = column * across;
             l->absy = page * (PG.h + PAGE_GAP) + PG.mt + y;
             y += l->h;
+            used += l->h;
         }
+        if (used < tall) y += tall - used;
         y += p->after;
     }
     doc_pages = page + 1;
@@ -1031,6 +1072,9 @@ static int raw_split(Pos at)
     b->hr = rest || a->hr == 2 ? a->hr : 0; /* both halves of a boxed paragraph stay boxed */
     if (rest && a->hr != 2) a->hr = 0;
     b->shade = a->shade;
+    /* the tall letter stays with the first one */
+    b->drop = !a->len && rest ? a->drop : 0;
+    if (b->drop) a->drop = 0;
     /* split at its very start, the comment goes with the text */
     b->note = !a->len && rest ? a->note : 0;
     if (b->note) a->note = 0;
@@ -1965,7 +2009,7 @@ static void make_row(int at, int cols)
         p->t[k] = '\t', p->f[k] = f;
     p->len = cols - 1;
     p->tbl = cols;
-    p->list = p->pic = p->style = p->align = p->heads = 0;
+    p->list = p->pic = p->style = p->align = p->heads = p->drop = 0;
     p->before = p->after = 0;
     p->dirty = 1;
 }
