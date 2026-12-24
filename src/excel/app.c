@@ -833,6 +833,8 @@ static const HelpRow help_rows[] = {
     {"F2", "Edit cell"},
     {"Shift+F2", "Comment"},
     {"Ctrl+M", "Merge or split cells"},
+    {"Ctrl+T", "Format as table"},
+    {"Alt+Shift+Right / Left", "Group, ungroup"},
     {"Ctrl+9 / 0", "Hide rows, columns"},
     {"Ctrl+Shift+9 / 0", "Unhide them"},
     {"Enter / Tab", "Move down, right"},
@@ -7430,6 +7432,12 @@ static void handle_key(const input_key_event *ev)
         painting = 0;
         return;
     }
+    if ((ev->mods & INPUT_MOD_ALT) && (ev->mods & INPUT_MOD_SHIFT) && !(ev->mods & INPUT_MOD_CTRL) &&
+        (ev->code == 0x4F || ev->code == 0x50)) {        /* Alt+Shift+Right, Left: group, ungroup */
+        int columns = rmin() == 0 && rmax() == MAXR - 1; /* columns when whole ones are selected, else rows */
+        do_cmd(CMD_GROUP, (columns ? 4 : 0) + (ev->code == 0x50));
+        return;
+    }
     int ctrl = ev->mods & INPUT_MOD_CTRL, shift = ev->mods & INPUT_MOD_SHIFT;
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
@@ -7450,6 +7458,10 @@ static void handle_key(const input_key_event *ev)
                 do_cmd(CMD_AUTOFIT, 0);
             else
                 do_cmd(CMD_ALIGN, c == 'l' ? AL_LEFT : c == 'e' ? AL_CENTER : AL_RIGHT);
+            return;
+        }
+        if (c == 't' && !(ev->mods & INPUT_MOD_ALT)) { /* Ctrl+T: the selection as a table */
+            do_cmd(CMD_ASTABLE, 0);
             return;
         }
         switch (c) {
