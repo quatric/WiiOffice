@@ -185,7 +185,7 @@ typedef struct {
     int in_run, bad_run, hide, run_t, styled;
     char ends[200]; /* how the line of the object being read begins and ends */
     Buf raw;        /* a filling or outline of its own being kept as written */
-    int raw_depth, raw_coloured;
+    int raw_depth, raw_coloured, raw_shading;
     u32 *tone, tone_of; /* the colour just read, which shades that follow it change */
 } P;
 
@@ -798,11 +798,21 @@ static void sl_start(void *ud, const char *el0, const char **a)
         p->raw_coloured = strcmp(el, "gradFill") && strcmp(el, "pattFill"); /* a filling's first colour stands for it */
         raw_tag(&p->raw, el, a);
         p->raw_depth = 1;
+        p->raw_shading = !strcmp(el, "gradFill");
+        if (p->raw_shading) o->shade_way = 2; /* one with no line of its own is shown top to bottom */
         return;
     }
     if (p->raw_depth) {
         raw_tag(&p->raw, el, a);
         p->raw_depth++;
+        if (o && p->raw_shading) { /* the last colour is where the shading ends, "lin" says which way */
+            if (!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr")) o->shade_to = parse_clr(el, a);
+            if (!strcmp(el, "lin")) {
+                const char *v = attr(a, "ang");
+                int deg = v ? atoi(v) / 60000 : 0;
+                o->shade_way = (u8)(1 + (deg % 360 + 360 + 45) % 360 / 90);
+            }
+        }
         if (o && !strcmp(el, "outerShdw")) o->shadow = 1; /* the one effect that is drawn here */
         if (o && !p->raw_coloured && (!strcmp(el, "srgbClr") || !strcmp(el, "schemeClr"))) {
             o->fill = o->clearfill = parse_clr(el, a), o->clear = 0;

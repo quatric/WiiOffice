@@ -72,6 +72,8 @@ typedef struct {
     u8 ends_for, dash_for;
     u16 effects, depth; /* glows, reflections and the like, and 3-D settings, as the file wrote them */
     u8 effects_shadow;  /* whether it had a shadow then: switched since, the effects no longer go */
+    u8 shade_way;       /* a shaded filling runs: 1 to the right, 2 down, 3 to the left, 4 up; 0 is flat */
+    u32 shade_to;       /* and ends in this colour */
     u8 shadow;          /* a filled shape casts one */
     u8 flip;            /* 1 mirrored left to right, 2 top to bottom */
     u16 xid;            /* its id in the file that was loaded */

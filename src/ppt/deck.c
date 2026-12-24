@@ -1291,7 +1291,23 @@ void obj_render(const Obj *o, float ox, float oy, float k, int flags, int edit, 
     switch (o->type) {
     case OB_RECT:
     case OB_TEXT:
-        if (hasfill) srect(x, y, w, h, fc);
+        if (hasfill && o->shade_way && o->paint && o->fill == o->paint_for) { /* shaded: drawn in bands */
+            u32 to = rgba(theme_color(o->shade_to, 1));
+            int way = o->shade_way - 1;
+            for (int i = 0; i < 32; i++) {
+                int at = way >= 2 ? 31 - i : i;
+                u32 c = 0;
+                for (int bit = 0; bit < 32; bit += 8) {
+                    int from = fc >> bit & 255, end = to >> bit & 255;
+                    c |= (u32)(from + (end - from) * at / 31) << bit;
+                }
+                if (way & 1)
+                    srect(x, y + h * i / 32, w, h / 32 + 0.5f, c);
+                else
+                    srect(x + w * i / 32, y, w / 32 + 0.5f, h, c);
+            }
+        } else if (hasfill)
+            srect(x, y, w, h, fc);
         if (hasline) soutline((float[]){x, y, x + w, y, x + w, y + h, x, y + h}, 4, lw, lc, 1);
         break;
     case OB_RRECT: {
