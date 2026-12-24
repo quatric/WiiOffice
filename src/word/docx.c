@@ -961,6 +961,15 @@ static int part_rels(int k, const char *was, const u8 *z, long zn)
     return 0;
 }
 
+/* whether something kept to be written back is XML that can be read: a damaged part would spoil the file */
+static int well_formed(const void *data, long n)
+{
+    XML_Parser p = XML_ParserCreate(NULL);
+    int ok = p && XML_Parse(p, data, (int)n, 1) != XML_STATUS_ERROR;
+    if (p) XML_ParserFree(p);
+    return ok;
+}
+
 /* a reference written again to name the kept copy */
 static void sect_ref(Buf *b, const char *rels, const u8 *z, long zn, const char *el, const char **a)
 {
@@ -975,7 +984,7 @@ static void sect_ref(Buf *b, const char *rels, const u8 *z, long zn, const char 
     int needs = strstr((char *)data, "r:id=") || strstr((char *)data, "r:embed=");
     u8 *was = needs ? zip_extract(z, zn, own, &rn) : NULL;
     int footer = !strcmp(el, "w:footerReference");
-    if (len > 0 && len < 100000 && (!needs || (was && rn < 100000))) {
+    if (len > 0 && len < 100000 && well_formed(data, len) && (!needs || (was && rn < 100000 && well_formed(was, rn)))) {
         int k = 0;
         while (k < nhparts && (hparts[k].footer != footer || strcmp(hparts[k].xml, (char *)data) ||
                                strcmp(hparts[k].was ? hparts[k].was : "", was ? (char *)was : "")))
