@@ -4067,7 +4067,13 @@ static int hit_obj(float px, float py, float k)
             if (sqrtf(cx * cx + cy * cy) < pad + 3) return i;
             continue;
         }
-        if (px >= x - pad && px <= x + w + pad && py >= y - pad && py <= y + h + pad) {
+        float qx = px, qy = py;
+        if (o->rot && o->type != OB_PIC && o->type != OB_TABLE) { /* turn the point back the way the shape was turned */
+            float back = -o->rot / 60000.0f * (float)(M_PI / 180), cx = x + w / 2, cy = y + h / 2;
+            qx = cx + (px - cx) * cosf(back) - (py - cy) * sinf(back);
+            qy = cy + (px - cx) * sinf(back) + (py - cy) * cosf(back);
+        }
+        if (qx >= x - pad && qx <= x + w + pad && qy >= y - pad && qy <= y + h + pad) {
             /* unfilled empty text boxes are only grabbable near their edge/inside text area: keep simple, whole box */
             return i;
         }
