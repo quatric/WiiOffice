@@ -2389,47 +2389,70 @@ static void split_columns(void)
     book_touch();
 }
 
-/* What-If data table: the selection's first column holds values to try, its top row formulas. Each value is put in
- * the cell named in turn and what the formulas then give is written beside it, as plain values */
+/* What-If data table. With one input cell, the selection's first column holds values to try and its top row
+ * formulas. With two ("B1,B2": the one for the top row, then the one for the first column), the corner holds the
+ * formula and the values run along the top and down the side. Results are written as plain values */
+static int table_cell(const char *t, const char *end, int *r, int *c)
+{
+    char name[12];
+    int n = 0;
+    for (; t < end && n < 11; t++)
+        if (*t != ' ' && *t != '$') name[n++] = *t >= 'a' && *t <= 'z' ? *t - 32 : *t;
+    name[n] = 0;
+    return !ref_parse(name, r, c) && *r >= 0 && *c >= 0 && *r < MAXR && *c < MAXC &&
+           (*r < rmin() || *r > rmax() || *c < cmin() || *c > cmax());
+}
+
+/* puts what a cell of the table holds into an input cell; 0 if there is nothing there to try */
+static int table_try(Sheet *sh, int from_r, int from_c, int r, int c)
+{
+    char value[600];
+    cell_input_text(sh, from_r, from_c, value, sizeof value);
+    if (!value[0]) return 0;
+    Val v = cell_value(sh, from_r, from_c); /* what it shows, if it is itself worked out */
+    if (value[0] == '=' && v.t == V_NUM) snprintf(value, sizeof value, "%.15g", v.n);
+    sheet_set_input(sh, r, c, value);
+    return 1;
+}
+
+static void table_put(Sheet *sh, int r, int c, Val got)
+{
+    char out[280] = "";
+    if (got.t == V_NUM)
+        snprintf(out, sizeof out, "%.15g", got.n);
+    else if (got.t == V_BOOL)
+        snprintf(out, sizeof out, "%s", got.n != 0 ? "TRUE" : "FALSE");
+    else if (got.t == V_STR || got.t == V_ERR)
+        snprintf(out, sizeof out, "%s%s", got.s[0] == '=' ? "'" : "", got.s);
+    sheet_set_input(sh, r, c, out);
+}
+
 static void on_osk_table(const char *t)
 {
     Sheet *sh = SH();
-    int r, c, r1 = rmin(), c1 = cmin(), r2 = rmax(), c2 = cmax();
-    char name[12];
-    int n = 0;
-    for (; *t && n < 11; t++)
-        if (*t != ' ' && *t != '$') name[n++] = *t >= 'a' && *t <= 'z' ? *t - 32 : *t;
-    name[n] = 0;
-    if (ref_parse(name, &r, &c) || r < 0 || c < 0 || r >= MAXR || c >= MAXC) {
-        ui_toast("That is not a cell.");
-        return;
-    }
-    if (r >= r1 && r <= r2 && c >= c1 && c <= c2) {
-        ui_toast("The input cell has to be outside the table.");
+    int r, c, rb = 0, cb = 0, r1 = rmin(), c1 = cmin(), r2 = rmax(), c2 = cmax();
+    const char *comma = strchr(t, ',');
+    if (!table_cell(t, comma ? comma : t + strlen(t), &r, &c) ||
+        (comma && !table_cell(comma + 1, comma + strlen(comma), &rb, &cb))) {
+        ui_toast("Name a cell outside the table, or two as B1,B2.");
         return;
     }
     ckpt();
-    char was[600], value[600];
+    char was[600], was_b[600] = "";
     cell_input_text(sh, r, c, was, sizeof was);
+    if (comma) cell_input_text(sh, rb, cb, was_b, sizeof was_b);
     for (int i = r1 + 1; i <= r2; i++) {
-        cell_input_text(sh, i, c1, value, sizeof value);
-        if (!value[0]) continue;
-        Val v = cell_value(sh, i, c1); /* what it shows, if it is itself worked out */
-        if (value[0] == '=' && v.t == V_NUM) snprintf(value, sizeof value, "%.15g", v.n);
-        sheet_set_input(sh, r, c, value);
-        for (int k = c1 + 1; k <= c2; k++) {
-            Val got = cell_value(sh, r1, k);
-            char out[280] = "";
-            if (got.t == V_NUM)
-                snprintf(out, sizeof out, "%.15g", got.n);
-            else if (got.t == V_BOOL)
-                snprintf(out, sizeof out, "%s", got.n != 0 ? "TRUE" : "FALSE");
-            else if (got.t == V_STR || got.t == V_ERR)
-                snprintf(out, sizeof out, "%s%s", got.s[0] == '=' ? "'" : "", got.s);
-            sheet_set_input(sh, i, k, out);
-        }
+        if (!comma) {
+            if (!table_try(sh, i, c1, r, c)) continue;
+            for (int k = c1 + 1; k <= c2; k++)
+                table_put(sh, i, k, cell_value(sh, r1, k));
+        } else
+            for (int k = c1 + 1; k <= c2; k++)
+                if (table_try(sh, r1, k, r, c) && table_try(sh, i, c1, rb, cb))
+                    table_put(sh, i, k, cell_value(sh, r1, c1));
     }
     sheet_set_input(sh, r, c, was);
+    if (comma) sheet_set_input(sh, rb, cb, was_b);
     sheet_extent(sh);
     book_touch();
 }
@@ -4716,7 +4739,7 @@ static void do_cmd(int cmd, int arg)
         if (rmax() <= rmin() || cmax() <= cmin() || rmax() - rmin() > 500 || cmax() - cmin() > 20)
             ui_toast("Select values down the left and formulas along the top, with room between.");
         else
-            ui_osk("Which cell do the values go in?", "", 0, 11, on_osk_table);
+            ui_osk("Input cell (two: top row, side, as B1,B2)", "", 0, 24, on_osk_table);
         break;
     case CMD_TRACE:
         show_trace = !show_trace;
