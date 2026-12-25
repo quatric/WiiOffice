@@ -329,6 +329,8 @@ int sheet_delete_blank_rows(Sheet *sh, int r1, int r2, int apply);
 /* typed cells with spare spaces, tidied as TRIM() would when apply is set; returns how many there are */
 int sheet_trim_spaces(Sheet *sh, int r1, int c1, int r2, int c2, int apply);
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, int desc);
+/* brings the rows whose cell in key_col is filled as style "like" is to the top, otherwise keeping their order */
+void sheet_sort_fill(Sheet *sh, int r1, int c1, int r2, int c2, int key_col, u16 like);
 void sheet_extent(Sheet *sh);
 double date_serial_today(void);
 /* where to start a line of text tw long and size tall, turned as a cell's textRotation says, inside a box:

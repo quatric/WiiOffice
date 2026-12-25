@@ -5120,6 +5120,25 @@ int sheet_shift_cells(Sheet *sh, int r1, int c1, int r2, int c2, int down, int d
     return 1;
 }
 
+static int by_colour; /* sorting by fill instead of by value: rows of this colour first */
+static int want_fill;
+static u32 want_colour;
+
+static int has_colour(const Cell *x)
+{
+    CStyle st = style_get(x ? x->style : 0);
+    return !st.hasfill == !want_fill && (!want_fill || st.fill == want_colour);
+}
+
+void sheet_sort_fill(Sheet *sh, int r1, int c1, int r2, int c2, int key, u16 like)
+{
+    CStyle st = style_get(like);
+    want_fill = st.hasfill, want_colour = st.fill;
+    by_colour = 1;
+    sheet_sort(sh, r1, c1, r2, c2, key, 0);
+    by_colour = 0;
+}
+
 /* sort rows r1..r2 by key_col (stable insertion sort; formulas keep their text) */
 void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
 {
@@ -5145,7 +5164,9 @@ void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
         while (j >= 0) {
             Val jv = rows[idx[j] * w + key - c1] ? cell_value(sh, r1 + idx[j], key) : (Val){V_EMPTY};
             int cmp;
-            if (jv.t == V_EMPTY && kv.t == V_EMPTY)
+            if (by_colour)
+                cmp = has_colour(rows[k * w + key - c1]) - has_colour(rows[idx[j] * w + key - c1]);
+            else if (jv.t == V_EMPTY && kv.t == V_EMPTY)
                 cmp = 0;
             else if (jv.t == V_EMPTY)
                 cmp = 1;
@@ -5153,7 +5174,7 @@ void sheet_sort(Sheet *sh, int r1, int c1, int r2, int c2, int key, int desc)
                 cmp = -1;
             else
                 cmp = cmp_vals(jv, kv);
-            if (desc && jv.t != V_EMPTY && kv.t != V_EMPTY) cmp = -cmp;
+            if (desc && !by_colour && jv.t != V_EMPTY && kv.t != V_EMPTY) cmp = -cmp;
             if (cmp > 0) {
                 idx[j + 1] = idx[j];
                 j--;

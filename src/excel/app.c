@@ -3858,6 +3858,9 @@ static void do_sort(int desc)
     if (desc == 2) { /* by every column, the leftmost mattering most: the sort keeps ties in the order they were */
         for (int c = c2; c >= c1; c--)
             sheet_sort(SH(), r1, c1, r2, c2, c, 0);
+    } else if (desc == 3) { /* the current cell's fill colour first */
+        const Cell *at = sheet_cell(SH(), ar, ac, 0);
+        sheet_sort_fill(SH(), r1, c1, r2, c2, ac, at ? at->style : 0);
     } else
         sheet_sort(SH(), r1, c1, r2, c2, ac, desc);
     sr = r1;
@@ -4621,6 +4624,7 @@ static void do_cmd(int cmd, int arg)
         ui_popup_add("Sort A to Z", CMD_SORT, 0, 0xFFFFFFFF, 0);
         ui_popup_add("Sort Z to A", CMD_SORT, 1, 0xFFFFFFFF, 0);
         ui_popup_add("By columns, left first", CMD_SORT, 2, 0xFFFFFFFF, 0);
+        ui_popup_add("This cell's colour on top", CMD_SORT, 3, 0xFFFFFFFF, 0);
         break;
     case CMD_CLEAR:
         do_clear();
