@@ -778,6 +778,7 @@ static const HelpRow help_rows[] = {
     {"F5", "Go to page"},
     {"Shift+F5", "Back to the last change"},
     {"F7", "Spelling"},
+    {"Ctrl+Alt+PgDn / PgUp", "Next, previous heading"},
     {"Ctrl+Shift+E", "Track changes"},
     {"Ctrl+Shift+G", "Word count"},
     {"F9", "Update the contents list"},
@@ -3407,6 +3408,17 @@ static void handle_key(const input_key_event *ev)
             do_cmd(CMD_SYMBOL, sign);
             return;
         }
+    }
+    if (ctrl && (ev->mods & INPUT_MOD_ALT) && (ev->code == 0x4E || ev->code == 0x4B)) { /* the next, last heading */
+        int step = ev->code == 0x4E ? 1 : -1;
+        for (int i = caret.p + step; i >= 0 && i < D.n; i += step) {
+            if (D.p[i].style == ST_NORMAL || !D.p[i].len || D.p[i].tbl) continue;
+            caret.p = i, caret.i = 0, anchor = caret;
+            want_scroll = 1;
+            return;
+        }
+        set_toast(step > 0 ? "No more headings below." : "No more headings above.");
+        return;
     }
     if (ctrl && (ev->mods & INPUT_MOD_ALT) && ev->code == 0x19) { /* Ctrl+Alt+V */
         ck(0);

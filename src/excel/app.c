@@ -2580,12 +2580,22 @@ static void on_osk_rule(const char *s)
 /* AutoFilter: the first filled cell of the column is its heading */
 static char filter_vals[300][40];
 static int filter_col, filter_head;
+static u16 filter_like; /* the style of the cell that was current when the list was opened */
+
+static int filled_like(Sheet *sh, int r, int c)
+{
+    const Cell *x = sheet_cell(sh, r, c, 0);
+    CStyle a = style_get(x ? x->style : 0), b = style_get(filter_like);
+    return !a.hasfill == !b.hasfill && (!a.hasfill || a.fill == b.fill);
+}
 
 static void filter_menu(void)
 {
     Sheet *sh = SH();
     int n = 0;
     filter_col = ac;
+    const Cell *now = sheet_cell(sh, ar, ac, 0);
+    filter_like = now ? now->style : 0;
     for (filter_head = 0; filter_head <= sh->maxr && !sh->cells[filter_head][ac]; filter_head++) {
     }
     if (filter_head >= sh->maxr) {
@@ -2594,6 +2604,7 @@ static void filter_menu(void)
     }
     ui_popup_open(px_, py_);
     ui_popup_add("(Show all)", CMD_FILTER, -1, 0xFFFFFFFF, 0);
+    ui_popup_add("(This cell's colour)", CMD_FILTER, -2, 0xFFFFFFFF, 0);
     for (int r = filter_head + 1; r <= sh->maxr && n < 300; r++) {
         char t[40];
         cell_display(sh, r, ac, t, sizeof t);
@@ -2614,7 +2625,7 @@ static void keep_filter(Sheet *sh, int which)
 {
     Merge *m = &sh->afilter[0];
     if (!sh->nafilter || filter_col < m->c1 || filter_col > m->c2 || m->r1 != filter_head) {
-        if (which < 0) return;
+        if (which == -1) return;
         int c1 = filter_col, c2 = filter_col; /* the run of headings this one stands in */
         while (c1 > 0 && sheet_cell(sh, filter_head, c1 - 1, 0))
             c1--;
@@ -2648,7 +2659,7 @@ static void filter_apply(int which)
     for (int r = filter_head + 1; r <= sh->maxr && r < MAXR; r++) {
         char t[40];
         cell_display(sh, r, filter_col, t, sizeof t);
-        int keep = which < 0 || !strcmp(t, filter_vals[which]);
+        int keep = which == -2 ? filled_like(sh, r, filter_col) : which < 0 || !strcmp(t, filter_vals[which]);
         total++;
         shown += keep;
         if (!keep)
