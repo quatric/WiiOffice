@@ -122,6 +122,7 @@ enum {
     CMD_SHADE,
     CMD_MARKS,
     CMD_RULER,
+    CMD_NAV,
     CMD_PAGEBG,
     CMD_PAGEBORDER,
     CMD_WATERMARK,
@@ -267,14 +268,20 @@ static void set_toast(const char *m)
     toast_ttl = 180;
 }
 
+static int show_nav; /* the list of headings down the left */
+static int nav_w(void);
 static int view_x(void)
 {
-    return 0;
+    return nav_w();
 }
 #define RULER_H 14
 static int show_ruler;
 static int reading; /* Read Mode: the page fills the screen and nothing can change it */
 
+static int nav_w(void)
+{
+    return show_nav && !reading ? 152 : 0;
+}
 static int view_y(void)
 {
     if (reading) return 0;
@@ -1277,6 +1284,9 @@ static void do_cmd(int cmd, int arg)
         PG.bg = arg ? (u32)arg | 0x1000000 : 0;
         doc_modified = 1;
         break;
+    case CMD_NAV:
+        show_nav = !show_nav;
+        break;
     case CMD_RULER:
         show_ruler = !show_ruler;
         break;
@@ -1767,7 +1777,7 @@ static void do_cmd(int cmd, int arg)
         set_zoom(arg / 100.0f * 1.3333f);
         break;
     case CMD_FIT:
-        set_zoom(arg ? (view_h() - 20) / PG.h : (view_w() - 24) / PG.w);
+        set_zoom(arg ? (view_h() - 20) / PG.h : (view_w() - nav_w() - 24) / PG.w);
         if (arg) { /* the page at the top of the window, all of it showing */
             int page = (int)(scroll_y / ((PG.h + PAGE_GAP) * zoom) + 0.5f);
             scroll_y = page * (PG.h + PAGE_GAP) * zoom;
@@ -2459,7 +2469,8 @@ static void ribbon_draw(void)
         if (btn(x + 84, y + 28, 100, 26, "Collapse Ribbon", 0, 10, 0, 1)) ribbon_open = 0;
         if (btn(x + 190, y, 80, 26, "Whole Page", 0, 11, 0, 1)) do_cmd(CMD_FIT, 1);
         if (btn(x + 190, y + 28, 80, 26, "Read Mode", 0, 11, 0, 1)) do_cmd(CMD_READ, 0);
-        x += 278;
+        if (btn(x + 274, y, 80, 26, "Navigation", 0, 11, show_nav, 1)) do_cmd(CMD_NAV, 0);
+        x += 362;
         group_label(x0, x - x0, "Fit");
     }
     ribscroll_end(&rib, x, ry, RIB_H);
@@ -2527,9 +2538,9 @@ static void chrome_draw(void)
 /* ----------------------------------------------------------- document */
 static float page_left(void)
 {
-    float pw = PG.w * zoom, vw = view_w();
-    if (pw + 24 <= vw) return (vw - pw) / 2;
-    return 12 - scroll_x;
+    float pw = PG.w * zoom, vw = view_w() - nav_w();
+    if (pw + 24 <= vw) return nav_w() + (vw - pw) / 2;
+    return nav_w() + 12 - scroll_x;
 }
 static float sy(float absy)
 {
@@ -2542,7 +2553,7 @@ static void clamp_scroll(void)
     if (maxy < 0) maxy = 0;
     if (scroll_y > maxy) scroll_y = maxy;
     if (scroll_y < 0) scroll_y = 0;
-    float maxx = PG.w * zoom + 24 - view_w();
+    float maxx = PG.w * zoom + 24 - (view_w() - nav_w());
     if (maxx < 0) maxx = 0;
     if (scroll_x > maxx) scroll_x = maxx;
     if (scroll_x < 0) scroll_x = 0;
@@ -2556,9 +2567,9 @@ static void ensure_caret_visible(void)
     if (top < scroll_y) scroll_y = top - 20;
     if (bot > scroll_y + view_h()) scroll_y = bot - view_h();
     float cx = x * zoom;
-    if (PG.w * zoom + 24 > view_w()) {
+    if (PG.w * zoom + 24 > view_w() - nav_w()) {
         if (cx < scroll_x + 20) scroll_x = cx - 40;
-        if (cx > scroll_x + view_w() - 30) scroll_x = cx - view_w() + 60;
+        if (cx > scroll_x + view_w() - nav_w() - 30) scroll_x = cx - view_w() + nav_w() + 60;
     }
     clamp_scroll();
 }
@@ -2797,6 +2808,78 @@ static void draw_heading_again(const Para *p, float pl)
         h->ln[li].absy -= down, h->ln[li].cx0 -= over;
 }
 
+#define NAV_ROW 17
+static int nav_first; /* the first heading shown */
+
+static int nav_heading(int i)
+{
+    return D.p[i].style != ST_NORMAL && D.p[i].len && !D.p[i].tbl;
+}
+
+/* the heading the caret is under, counted among the headings; -1 above the first */
+static int nav_current(void)
+{
+    int n = -1;
+    for (int i = 0; i <= caret.p && i < D.n; i++)
+        n += nav_heading(i);
+    return n;
+}
+
+static void nav_draw(void)
+{
+    if (!nav_w()) return;
+    int vy = view_y(), vh = view_h(), rows = vh / NAV_ROW - 1, now = nav_current(), n = 0;
+    static int last = -2;
+    if (now != last) { /* keeps the current one in sight when it changes, and leaves the wheel alone otherwise */
+        if (now >= 0 && now < nav_first) nav_first = now;
+        if (now >= nav_first + rows) nav_first = now - rows + 1;
+        last = now;
+    }
+    int total = 0;
+    for (int i = 0; i < D.n; i++)
+        total += nav_heading(i);
+    if (nav_first > total - rows) nav_first = total - rows;
+    if (nav_first < 0) nav_first = 0;
+    gfx_rect(0, vy, nav_w() - 2, vh, RGB(243, 243, 243));
+    gfx_rect(nav_w() - 2, vy, 1, vh, RGB(190, 190, 190));
+    gfx_text(0, 12, "Navigation", 8, vy + 13, RGB(43, 87, 154));
+    for (int i = 0; i < D.n; i++) {
+        if (!nav_heading(i)) continue;
+        int row = n++ - nav_first;
+        if (row < 0 || row >= rows) continue;
+        const Para *p = &D.p[i];
+        char name[64];
+        int len = 0, in = p->style >= ST_H2 ? p->style - ST_H1 : 0;
+        for (int k = 0; k < p->len && len < 22 - 2 * in; k++) {
+            if (fmt_of(p->f[k]).rev >> 8) continue; /* struck out */
+            name[len++] = p->t[k] >= 32 && p->t[k] < 127 ? (char)p->t[k] : '?';
+        }
+        name[len] = 0;
+        float y = vy + (row + 1) * NAV_ROW;
+        if (n - 1 == now) gfx_rect(2, y, nav_w() - 6, NAV_ROW, RGB(205, 220, 243));
+        gfx_text(0, 11, name, 8 + in * 10, y + 12, RGB(40, 40, 40));
+    }
+    if (!total) gfx_text(0, 11, "No headings yet.", 8, vy + NAV_ROW + 12, RGB(110, 110, 110));
+}
+
+/* a click in the pane goes to the heading under it. 1 if the pointer is on the pane at all */
+static int nav_pointer(void)
+{
+    if (!nav_w() || !cursor_on || mx >= nav_w() || my < view_y() || my >= view_y() + view_h()) return 0;
+    if (ui_click) {
+        int want = nav_first + (int)((my - view_y()) / NAV_ROW) - 1, n = 0;
+        for (int i = 0; i < D.n && want >= nav_first; i++) {
+            if (!nav_heading(i) || n++ != want) continue;
+            caret.p = i, caret.i = 0, anchor = caret;
+            float cx, cy, ch;
+            if (pos_to_view(caret, &cx, &cy, &ch))
+                scroll_y = cy * zoom, clamp_scroll(); /* the heading goes to the top of the window */
+            break;
+        }
+    }
+    return 1;
+}
+
 static void doc_draw(void)
 {
     if (edit_due) edited = caret, edit_due = 0;
@@ -2896,6 +2979,7 @@ static void doc_draw(void)
     if (moving == 2 && pos_to_view(moving_to, &cx, &cy, &ch)) /* where it will drop */
         gfx_rect((int)(pl + cx * zoom), sy(cy), 2.5f, ch * zoom, RGB(120, 120, 120));
     gfx_unclip();
+    nav_draw();
 }
 
 /* the comment on the paragraph the caret is in, along the foot of the page area */
@@ -3789,6 +3873,7 @@ static int box_under(Pos p)
 
 static void click_in_doc(void)
 {
+    if (nav_pointer()) return;
     static int last_click_frame = -100;
     static Pos last_pos;
     int in = cursor_on && mx >= view_x() && mx < view_w() && my >= view_y() && my < view_y() + view_h();
@@ -4093,7 +4178,10 @@ int main(int argc, char **argv)
         int wheel = 0, dx, dy;
         INPUT_MouseDelta(&dx, &dy, &wheel);
         if (wheel && !osk) {
-            scroll_y -= wheel * 40;
+            if (nav_w() && cursor_on && mx < nav_w())
+                nav_first -= wheel * 3; /* the list of headings, not the page */
+            else
+                scroll_y -= wheel * 40;
             clamp_scroll();
         }
 
