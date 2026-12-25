@@ -106,6 +106,7 @@ enum {
     CMD_SPILL,
     CMD_TRACE,
     CMD_WATCH,
+    CMD_DATATABLE,
     CMD_SUBTOTAL,
     CMD_SUMMARY,
     CMD_AUTOSUM,
@@ -2388,6 +2389,51 @@ static void split_columns(void)
     book_touch();
 }
 
+/* What-If data table: the selection's first column holds values to try, its top row formulas. Each value is put in
+ * the cell named in turn and what the formulas then give is written beside it, as plain values */
+static void on_osk_table(const char *t)
+{
+    Sheet *sh = SH();
+    int r, c, r1 = rmin(), c1 = cmin(), r2 = rmax(), c2 = cmax();
+    char name[12];
+    int n = 0;
+    for (; *t && n < 11; t++)
+        if (*t != ' ' && *t != '$') name[n++] = *t >= 'a' && *t <= 'z' ? *t - 32 : *t;
+    name[n] = 0;
+    if (ref_parse(name, &r, &c) || r < 0 || c < 0 || r >= MAXR || c >= MAXC) {
+        ui_toast("That is not a cell.");
+        return;
+    }
+    if (r >= r1 && r <= r2 && c >= c1 && c <= c2) {
+        ui_toast("The input cell has to be outside the table.");
+        return;
+    }
+    ckpt();
+    char was[600], value[600];
+    cell_input_text(sh, r, c, was, sizeof was);
+    for (int i = r1 + 1; i <= r2; i++) {
+        cell_input_text(sh, i, c1, value, sizeof value);
+        if (!value[0]) continue;
+        Val v = cell_value(sh, i, c1); /* what it shows, if it is itself worked out */
+        if (value[0] == '=' && v.t == V_NUM) snprintf(value, sizeof value, "%.15g", v.n);
+        sheet_set_input(sh, r, c, value);
+        for (int k = c1 + 1; k <= c2; k++) {
+            Val got = cell_value(sh, r1, k);
+            char out[280] = "";
+            if (got.t == V_NUM)
+                snprintf(out, sizeof out, "%.15g", got.n);
+            else if (got.t == V_BOOL)
+                snprintf(out, sizeof out, "%s", got.n != 0 ? "TRUE" : "FALSE");
+            else if (got.t == V_STR || got.t == V_ERR)
+                snprintf(out, sizeof out, "%s%s", got.s[0] == '=' ? "'" : "", got.s);
+            sheet_set_input(sh, i, k, out);
+        }
+    }
+    sheet_set_input(sh, r, c, was);
+    sheet_extent(sh);
+    book_touch();
+}
+
 /* Goal Seek: change one cell until the formula in another gives the number wanted */
 static double goal_target;
 static int goal_r, goal_c;
@@ -4666,6 +4712,12 @@ static void do_cmd(int cmd, int arg)
     case CMD_WATCH:
         watch_toggle();
         break;
+    case CMD_DATATABLE:
+        if (rmax() <= rmin() || cmax() <= cmin() || rmax() - rmin() > 500 || cmax() - cmin() > 20)
+            ui_toast("Select values down the left and formulas along the top, with room between.");
+        else
+            ui_osk("Which cell do the values go in?", "", 0, 11, on_osk_table);
+        break;
     case CMD_TRACE:
         show_trace = !show_trace;
         ui_toast(show_trace ? "Blue: what this cell reads. Red: what reads it." : "Trace off.");
@@ -5738,7 +5790,8 @@ static void ribbon_draw(void)
         if (ui_btn(x + 138, y + 28, 56, 24, "Trace", 0, 11, show_trace, 1)) do_cmd(CMD_TRACE, 0);
         if (ui_btn(x + 198, y, 52, 24, "Iterate", 0, 11, B.iterate != 0, 1)) do_cmd(CMD_ITERATE, 0);
         if (ui_btn(x + 198, y + 28, 52, 24, "Watch", 0, 11, nwatch > 0, 1)) do_cmd(CMD_WATCH, 0);
-        x += 254;
+        if (ui_btn(x + 254, y, 68, 52, "Data Table", 0, 11, 0, 1)) do_cmd(CMD_DATATABLE, 0);
+        x += 326;
         ui_group_label(x0, x - x0, "What-If");
     } else if (cur_tab == TAB_DATA) {
         x0 = x;
