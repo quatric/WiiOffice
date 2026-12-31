@@ -38,6 +38,6 @@ def cluster():
     return trim(out)
 
 
-lockup(128, 48, cluster(), ("Wii", "Office")).save(META / "icon.png")
+lockup(128, 48, cluster(), ("Wii", "Office"), tight=True).save(META / "icon.png")
 for app, one in (("Word", WORD), ("Excel", EXCEL), ("Point", POINT)):
-    lockup(128, 48, tile(*one, 600), ("Wii", app)).save(META / f"Wii{app}.png")
+    lockup(128, 48, tile(*one, 600), ("Wii", app), tight=True).save(META / f"Wii{app}.png")

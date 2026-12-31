@@ -34,7 +34,7 @@ def square(art, side, margin=0.04, background=CLEAR, pixel=False):
     return out
 
 
-def lockup(width, height, art, lines, background=CLEAR, pixel=False):
+def lockup(width, height, art, lines, background=CLEAR, pixel=False, tight=False):
     H = 1600  # drawn large and scaled down
     art = fit(art, H * 2, H, pixel)
     font = ImageFont.truetype(FONT, 100)
@@ -49,16 +49,21 @@ def lockup(width, height, art, lines, background=CLEAR, pixel=False):
     w = font.getlength("W")
     text_w = max(font.getlength(line) for line in lines)
     rule = max(2, round(0.035 * H))
+    gap, pad = w, w
+    if tight:
+        # no outer padding (nothing sits beside an icon), and narrower gaps if that fills the height
+        pad = 0.04 * H  # room for the glow
+        gap = max(0.4 * w, min(w, (width / height * H - art.width - rule - text_w) / 2))
 
-    canvas = Image.new("RGBA", (round(art.width + 4 * w + rule + text_w), round(H + 2 * w)), CLEAR)
+    canvas = Image.new("RGBA", (round(art.width + 2 * gap + 2 * pad + rule + text_w), round(H + 2 * pad)), CLEAR)
     ink = Image.new("RGBA", canvas.size, CLEAR)
     draw = ImageDraw.Draw(ink)
-    x, mid = w, canvas.height / 2
+    x, mid = pad, canvas.height / 2
     canvas.alpha_composite(art, (round(x), round(mid - art.height / 2)))
-    x += art.width + w
+    x += art.width + gap
     rule_h = (H + max(block, text_h)) / 2
     draw.rectangle([x, mid - rule_h / 2, x + rule, mid + rule_h / 2], fill="black")
-    x += rule + w
+    x += rule + gap
     for i, line in enumerate(lines):
         draw.text((x, mid - block / 2 + cap + i * step), line, font=font, fill="black", anchor="ls")
 
@@ -71,6 +76,8 @@ def lockup(width, height, art, lines, background=CLEAR, pixel=False):
     canvas.alpha_composite(halo)
     canvas.alpha_composite(ink)
 
+    if tight:
+        canvas = canvas.crop(canvas.getchannel("A").point(lambda v: 255 if v > 24 else 0).getbbox())
     out = Image.new("RGBA", (width, height), background)
     scale = min(width / canvas.width, height / canvas.height)
     small = canvas.resize((round(canvas.width * scale), round(canvas.height * scale)), Image.LANCZOS)
