@@ -11,6 +11,19 @@ Word, Excel and PowerPoint-style apps for the Nintendo Wii, written in C for dev
 Input: Wii Remote pointer, USB keyboard/mouse, and an on-screen keyboard
 (libwiiinput, libwiiosk). Updates come from GitHub releases (libwiiupdate).
 
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/launcher.png" alt="Launcher" width="100%"><br><sub>Launcher</sub></td>
+    <td><img src="docs/screenshots/wiiword.png" alt="WiiWord" width="100%"><br><sub>WiiWord</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/wiiexcel.png" alt="WiiExcel" width="100%"><br><sub>WiiExcel</sub></td>
+    <td><img src="docs/screenshots/wiipoint.png" alt="WiiPoint" width="100%"><br><sub>WiiPoint</sub></td>
+  </tr>
+</table>
+
 ## Build
 
 Needs devkitPPC, libogc2 and the portlibs freetype, expat, zlib, png, bz2, brotli.
