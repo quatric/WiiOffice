@@ -11,6 +11,7 @@
 #include <input_wii.h>
 #include <wiiosk.h>
 #include <wiiupdate.h>
+#include "print.h"
 #include "ui.h"
 #include "deck.h"
 
@@ -69,6 +70,7 @@ enum {
     CMD_UPDATE,
     CMD_ABOUT,
     CMD_EXIT,
+    CMD_PRINT,
     CMD_DELOBJ,
     CMD_DUPOBJ,
     CMD_COPY,
@@ -231,6 +233,7 @@ static void perform(int act, int arg)
     }
 }
 static void do_cmd(int cmd, int arg);
+static int print_req; /* the print screen opens between frames */
 static void on_osk_name(const char *t);
 static void on_modal(int res)
 {
@@ -909,6 +912,11 @@ static void do_cmd(int cmd, int arg)
         backstage = 1;
         bs_page = 1;
         break;
+    case CMD_PRINT:
+        stop_edit();
+        backstage = 0;
+        print_req = 1;
+        break;
     case CMD_EXIT:
         request(A_EXIT, 0);
         break;
@@ -1477,6 +1485,9 @@ static void handle_key(const input_key_event *ev)
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
         switch (c) {
+        case 'p':
+            do_cmd(CMD_PRINT, 0);
+            return;
         case 's':
             do_cmd(CMD_SAVE, 0);
             return;
@@ -1658,11 +1669,22 @@ static void status_draw(void)
     gfx_text(0, 11, THEMES[DK.theme].name, W - 14 - gfx_text_w(0, 11, THEMES[DK.theme].name), y + 14, C_WHITE);
 }
 
+/* a slide on paper, fitted inside a margin */
+static void print_slide(void *user, int page, int w, int h)
+{
+    (void)user;
+    const float k = 4; /* units a point */
+    float m = w * 0.047f;
+    float s = fminf((w - 2 * m) / (DK.w * k), (h - 2 * m) / (DK.h * k));
+    gfx_soft_view(s, (w - DK.w * k * s) / 2, (h - DK.h * k * s) / 2);
+    slide_render(DK.s[page], 0, 0, k, 0, NULL, 0, 0);
+}
+
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 7, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
+    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Print", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_PRINT, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -1807,6 +1829,10 @@ int main(int argc, char **argv)
             status_draw();
         }
         ui_end();
+        if (print_req) {
+            print_req = 0;
+            print_screen("Print presentation", DK.n, cur, 0, print_slide, NULL);
+        }
     }
 #ifdef SUITE
     /* Back to the launcher: start clean next time, and keep the Remotes connected. */

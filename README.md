@@ -11,6 +11,12 @@ Word, Excel and PowerPoint-style apps for the Nintendo Wii, written in C for dev
 Input: Wii Remote pointer, USB keyboard/mouse, and an on-screen keyboard
 (libwiiinput, libwiiosk). Updates come from GitHub releases (libwiiupdate).
 
+## Printing
+
+All three apps print to a network printer, from File > Print or Ctrl+P, in
+color or black and white. The print screen finds printers on the network (or
+takes an IP address) and sets paper size, copies and pages.
+
 ## Screenshots
 
 <table>

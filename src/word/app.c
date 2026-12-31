@@ -16,6 +16,7 @@
 #include <wiiosk.h>
 #include <wiiosk_input_wii.h>
 #include <wiiupdate.h>
+#include "print.h"
 #include "gfx.h"
 #include "doc.h"
 #include "docx.h"
@@ -80,6 +81,7 @@ enum {
     CMD_UPDATE,
     CMD_ABOUT,
     CMD_EXIT,
+    CMD_PRINT,
     CMD_PAGEBREAK,
     CMD_DATE,
     CMD_MARGIN,
@@ -196,6 +198,7 @@ static void popup_add(const char *l, int cmd, int arg, u32 sw, int face)
 }
 
 static void do_cmd(int cmd, int arg);
+static int print_req; /* the print screen opens between frames */
 
 static void popup_draw(void)
 {
@@ -496,6 +499,10 @@ static void do_cmd(int cmd, int arg)
         scan_files();
         backstage = 1;
         bs_page = 1;
+        break;
+    case CMD_PRINT:
+        backstage = 0;
+        print_req = 1;
         break;
     case CMD_EXIT:
         request(A_EXIT, 0);
@@ -972,6 +979,26 @@ static void doc_draw(void)
     gfx_unclip();
 }
 
+/* a page on paper: the screen's drawing, at four units a point */
+static void print_page(void *user, int page, int w, int h)
+{
+    (void)user;
+    const float k = 4;
+    float s = fminf(w / (PG.w * k), h / (PG.h * k));
+    gfx_soft_view(s, (w - PG.w * k * s) / 2, (h - PG.h * k * s) / 2);
+    float old_zoom = zoom, old_scroll = scroll_y, top = page * (PG.h + PAGE_GAP);
+    Pos none = {0, 0};
+    zoom = k;
+    scroll_y = view_y() + 10 + top * k; /* puts this page's top at 0 */
+    for (int pi = 0; pi < D.n; pi++) {
+        const Para *p = &D.p[pi];
+        for (int li = 0; li < p->nln; li++)
+            if (p->ln[li].absy >= top - 0.5f && p->ln[li].absy < top + PG.h) draw_line(pi, p, li, 0, none, none, 0);
+    }
+    zoom = old_zoom;
+    scroll_y = old_scroll;
+}
+
 /* scrollbar */
 static int sb_drag;
 static void scrollbar(void)
@@ -1045,9 +1072,9 @@ static void backstage_draw(void)
     static const struct {
         const char *l;
         int cmd;
-    } items[] = {{"Info", CMD_ABOUT},     {"New", CMD_NEW},       {"Open", CMD_OPEN}, {"Save", CMD_SAVE},
-                 {"Save As", CMD_SAVEAS}, {"Update", CMD_UPDATE}, {"Exit", CMD_EXIT}};
-    for (int i = 0; i < 7; i++) {
+    } items[] = {{"Info", CMD_ABOUT},     {"New", CMD_NEW},     {"Open", CMD_OPEN},     {"Save", CMD_SAVE},
+                 {"Save As", CMD_SAVEAS}, {"Print", CMD_PRINT}, {"Update", CMD_UPDATE}, {"Exit", CMD_EXIT}};
+    for (int i = 0; i < 8; i++) {
         float y = 50 + i * 32;
         int hv = hover(0, y, 150, 30);
         int sel = (i == 0 && bs_page == 0) || (i == 2 && bs_page == 1);
@@ -1189,6 +1216,9 @@ static void handle_key(const input_key_event *ev)
         switch (c) {
         case 's':
             do_cmd(CMD_SAVE, 0);
+            return;
+        case 'p':
+            do_cmd(CMD_PRINT, 0);
             return;
         case 'o':
             do_cmd(CMD_OPEN, 0);
@@ -1552,6 +1582,13 @@ int main(int argc, char **argv)
         }
         draw_cursor();
         gfx_end();
+        if (print_req) {
+            print_req = 0;
+            doc_layout();
+            float top = scroll_y / zoom;
+            int here = (int)(top / (PG.h + PAGE_GAP));
+            print_screen("Print document", doc_pages, here, PG.w < 600, print_page, NULL);
+        }
     }
 #ifdef SUITE
     /* Back to the launcher: start clean next time, and keep the Remotes connected. */

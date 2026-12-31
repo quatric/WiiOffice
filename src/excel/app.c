@@ -11,6 +11,7 @@
 #include <input_wii.h>
 #include <wiiosk.h>
 #include <wiiupdate.h>
+#include "print.h"
 #include "ui.h"
 #include "sheet.h"
 #include "xlsx.h"
@@ -65,6 +66,7 @@ enum {
     CMD_UPDATE,
     CMD_ABOUT,
     CMD_EXIT,
+    CMD_PRINT,
     CMD_EXPORTCSV,
     CMD_INSERT,
     CMD_DELETE,
@@ -326,6 +328,7 @@ static void perform(int act, int arg)
     }
 }
 static void do_cmd(int cmd, int arg);
+static int print_req; /* the print screen opens between frames */
 static void on_osk_name(const char *t);
 static void on_modal(int res)
 {
@@ -930,6 +933,11 @@ static void do_cmd(int cmd, int arg)
         backstage = 1;
         bs_page = 1;
         break;
+    case CMD_PRINT:
+        if (editing) end_edit(1, 0, 0);
+        backstage = 0;
+        print_req = 1;
+        break;
     case CMD_EXIT:
         request(A_EXIT, 0);
         break;
@@ -1458,6 +1466,112 @@ static void draw_chart(Chart *ch, float x, float y, float w, float h, int select
 }
 
 /* ------------------------------------------------------------ grid */
+/* ---- printing: the used cells and the charts, shrunk to the paper's width ---- */
+#define PR_W     690.f /* printable area in sheet pixels (96 an inch), A4 or Letter */
+#define PR_H     950.f
+#define PR_PAGES 50
+
+static struct {
+    float fit, width;
+    int pages, first[PR_PAGES + 1]; /* first row of each page */
+} pr;
+
+static float col_px(int c)
+{
+    return cw(c) / zoom;
+}
+static float row_px(int r)
+{
+    return rh(r) / zoom;
+}
+
+static int print_layout(void)
+{
+    Sheet *sh = SH();
+    sheet_extent(sh);
+    float width = 0, bottom = 0, y = 0;
+    for (int c = 0; c <= sh->maxc; c++)
+        width += col_px(c);
+    for (int r = 0; r <= sh->maxr; r++)
+        bottom += row_px(r);
+    for (int i = 0; i < sh->nchart; i++) {
+        const Chart *ch = &sh->charts[i];
+        if (ch->x + ch->w > width) width = ch->x + ch->w;
+        if (ch->y + ch->h > bottom) bottom = ch->y + ch->h;
+    }
+    pr.width = width;
+    pr.fit = width > PR_W ? PR_W / width : 1;
+    float page_h = PR_H / pr.fit, start = 0;
+    pr.pages = 1;
+    pr.first[0] = 0;
+    int r = 0;
+    for (; r < MAXR && y < bottom; r++) {
+        if (y + row_px(r) - start > page_h && r > pr.first[pr.pages - 1]) {
+            if (pr.pages == PR_PAGES) break;
+            pr.first[pr.pages++] = r;
+            start = y;
+        }
+        y += row_px(r);
+    }
+    pr.first[pr.pages] = r;
+    return pr.pages;
+}
+
+static void print_cells(void *user, int page, int w, int h)
+{
+    (void)user;
+    Sheet *sh = SH();
+    int a4 = h > w * 1.35f;
+    float ppi = w / (a4 ? 8.27f : 8.5f), s = ppi / 96 * pr.fit;
+    float top = 0, height = 0;
+    for (int r = 0; r < pr.first[page]; r++)
+        top += row_px(r);
+    for (int r = pr.first[page]; r < pr.first[page + 1]; r++)
+        height += row_px(r);
+    gfx_soft_view(s, (w - pr.width * s) / 2, ppi / 2 - top * s);
+
+    float y = top;
+    for (int r = pr.first[page]; r < pr.first[page + 1]; r++) {
+        float rowh = row_px(r), x = 0;
+        for (int c = 0; c <= sh->maxc; c++) {
+            float colw = col_px(c);
+            Cell *cell = sh->cells[r][c];
+            if (cell) {
+                CStyle st = style_get(cell->style);
+                if (st.hasfill) gfx_rect(x, y, colw, rowh, (st.fill << 8) | 255);
+                if (st.border) gfx_frame(x, y, colw, rowh, RGB(0, 0, 0));
+                char t[128];
+                Val v = cell_value(sh, r, c);
+                val_text(&v, st.numfmt, t, sizeof t);
+                if (t[0]) {
+                    int face = FACE(0, st.flags & S_B, st.flags & S_I);
+                    float tw = gfx_text_w(face, 14, t), room = colw, tx = x + 3;
+                    int align = st.align;
+                    if (align == AL_GENERAL) align = v.t == V_NUM ? AL_RIGHT : v.t == V_STR ? AL_LEFT : AL_CENTER;
+                    /* long text runs on over empty neighbours */
+                    for (int n = c + 1; align == AL_LEFT && tw + 6 > room && n <= sh->maxc && !sh->cells[r][n]; n++)
+                        room += col_px(n);
+                    if (align == AL_RIGHT) tx = x + colw - tw - 3;
+                    if (align == AL_CENTER) tx = x + (colw - tw) / 2;
+                    u32 col = st.color ? (st.color << 8) | 255 : RGB(0, 0, 0);
+                    gfx_clip((int)x, (int)y, (int)room, (int)rowh + 1);
+                    gfx_text(face, 14, t, tx, y + rowh - 5, col);
+                    if (st.flags & S_U) gfx_rect(tx, y + rowh - 3, tw, 1, col);
+                    gfx_unclip();
+                }
+            }
+            x += colw;
+        }
+        y += rowh;
+    }
+    gfx_clip(0, (int)top, (int)pr.width + 2, (int)height + 1);
+    for (int i = 0; i < sh->nchart; i++) {
+        Chart *ch = &sh->charts[i];
+        if (ch->y < top + height && ch->y + ch->h > top) draw_chart(ch, ch->x, ch->y, ch->w, ch->h, 0);
+    }
+    gfx_unclip();
+}
+
 static void col_header_label(int c, char *o)
 {
     col_name(c, o);
@@ -2145,6 +2259,9 @@ static void handle_key(const input_key_event *ev)
     if (ctrl) {
         char c = ev->ch >= 'A' && ev->ch <= 'Z' ? ev->ch + 32 : ev->ch;
         switch (c) {
+        case 'p':
+            do_cmd(CMD_PRINT, 0);
+            return;
         case 's':
             do_cmd(CMD_SAVE, 0);
             return;
@@ -2308,9 +2425,10 @@ static void ensure_visible(void)
 
 static void backstage_draw(void)
 {
-    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Export CSV", "Update", "Exit"};
-    static const int cmds[] = {CMD_ABOUT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXPORTCSV, CMD_UPDATE, CMD_EXIT};
-    int r = ui_backstage(items, 8, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
+    static const char *items[] = {"Info", "New", "Open", "Save", "Save As", "Print", "Export CSV", "Update", "Exit"};
+    static const int cmds[] = {CMD_ABOUT, CMD_NEW,       CMD_OPEN,   CMD_SAVE, CMD_SAVEAS,
+                               CMD_PRINT, CMD_EXPORTCSV, CMD_UPDATE, CMD_EXIT};
+    int r = ui_backstage(items, 9, bs_page == 0 ? 0 : bs_page == 1 ? 2 : -1);
     if (r == -2)
         backstage = 0;
     else if (r >= 0) {
@@ -2469,6 +2587,11 @@ int main(int argc, char **argv)
             status_draw();
         }
         ui_end();
+        if (print_req) {
+            print_req = 0;
+            int pages = print_layout();
+            print_screen("Print sheet", pages, 0, 0, print_cells, NULL);
+        }
     }
 #ifdef SUITE
     /* Back to the launcher: start clean next time, and keep the Remotes connected. */
