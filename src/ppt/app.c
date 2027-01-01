@@ -16,7 +16,7 @@
 #include "deck.h"
 
 #define APP_NAME    "WiiPoint"
-#define APP_VERSION "0.3.0"
+#define APP_VERSION "0.4.0"
 #define UPD_OWNER   "quatric"
 #ifdef SUITE
 #define UPD_REPO "WiiOffice"
