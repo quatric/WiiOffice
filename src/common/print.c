@@ -178,11 +178,16 @@ void print_screen(const char *title, int pages, int current, int a4, PrintDraw d
             if ((ui.down & WPAD_BUTTON_A) && !ui.cursor_on) act = sel;
             if (ui.down & (WPAD_BUTTON_B | WPAD_BUTTON_HOME)) open = 0;
             while (ui_key(&ev)) {
-                if (ev.code == 0x52) sel = (sel + NROWS - 1) % NROWS;      /* up */
-                else if (ev.code == 0x51) sel = (sel + 1) % NROWS;         /* down */
-                else if (ev.code == 0x50) act = sel, dir = -1;             /* left */
-                else if (ev.code == 0x4F || ev.code == 0x28) act = sel;    /* right, Enter */
-                else if (ev.code == 0x29) open = 0;                        /* Esc */
+                if (ev.code == 0x52)
+                    sel = (sel + NROWS - 1) % NROWS; /* up */
+                else if (ev.code == 0x51)
+                    sel = (sel + 1) % NROWS; /* down */
+                else if (ev.code == 0x50)
+                    act = sel, dir = -1; /* left */
+                else if (ev.code == 0x4F || ev.code == 0x28)
+                    act = sel; /* right, Enter */
+                else if (ev.code == 0x29)
+                    open = 0; /* Esc */
             }
         }
         draw_screen(title, sel);
