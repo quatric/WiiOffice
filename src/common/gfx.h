@@ -33,4 +33,10 @@ float gfx_glyph(int face, int px, u32 cp, float x, float baseline, u32 color);
 float gfx_text(int face, int px, const char *s, float x, float baseline, u32 color);
 float gfx_text_w(int face, int px, const char *s);
 u32 gfx_utf8_next(const char **p);
+
+/* Printing: draw into rows y0..y0+rows of a page of width x page_h RGB pixels. */
+void gfx_soft_begin(u8 *rgb, int width, int y0, int rows, int page_h);
+void gfx_soft_view(float scale, float ox, float oy); /* drawing units to page pixels */
+void gfx_soft_end(void);
+void gfx_soft_free(void); /* after the job */
 #endif
